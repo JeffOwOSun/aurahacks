@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+BUILD="$ROOT/build"
+
+# Auto-detect Android SDK & NDK across macOS (Homebrew / Android Studio) and Linux
+if [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME" ]; then
+  SDK="$ANDROID_HOME"
+elif [ -n "${ANDROID_SDK_ROOT:-}" ] && [ -d "$ANDROID_SDK_ROOT" ]; then
+  SDK="$ANDROID_SDK_ROOT"
+elif [ -d "/opt/homebrew/share/android-commandlinetools" ]; then
+  SDK="/opt/homebrew/share/android-commandlinetools"
+elif [ -d "$HOME/Library/Android/sdk" ]; then
+  SDK="$HOME/Library/Android/sdk"
+elif [ -d "$HOME/Android/Sdk" ]; then
+  SDK="$HOME/Android/Sdk"
+else
+  echo "ERROR: Android SDK not found. Set ANDROID_HOME or install android-commandlinetools + ndk."
+  exit 1
+fi
+
+BT="$(ls -d "$SDK/build-tools/"* 2>/dev/null | sort -V | tail -n 1)"
+PLATFORM="$(ls -d "$SDK/platforms/android-"*/android.jar 2>/dev/null | sort -V | tail -n 1)"
+NDK="$(ls -d "$SDK/ndk/"* 2>/dev/null | sort -V | tail -n 1)"
+CC="$(ls "$NDK"/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android34-clang 2>/dev/null | head -n 1)"
+if [ -z "$BT" ] || [ -z "$PLATFORM" ] || [ -z "$CC" ]; then
+  echo "ERROR: Missing Android build-tools, platform android.jar, or NDK clang in $SDK"
+  exit 1
+fi
+KEYSTORE="$HOME/.android/debug.keystore"
+PKG="com.xreal.aurahacks"
+
+# Auto-detect XREAL Aura Puck serial (safe when multiple Android devices are connected)
+if [ -n "${ADB_SERIAL:-}" ]; then
+  SERIAL="$ADB_SERIAL"
+else
+  SERIAL="$(adb devices -l | awk '/axrpuck|Android_XR_Puck/{print $1; exit}')"
+fi
+if [ -z "$SERIAL" ]; then
+  echo "ERROR: XREAL Aura Puck (axrpuck) not found in 'adb devices -l'"
+  adb devices -l
+  exit 1
+fi
+ADB=(adb -s "$SERIAL")
+echo "=== Target Puck: $SERIAL ==="
+
+rm -rf "$BUILD"
+mkdir -p "$BUILD/res_flat" "$BUILD/gen" "$BUILD/classes" "$BUILD/dex"
+
+echo "=== [1/6] Compiling native ARM64 daemon (aura_inputd) ==="
+"$CC" -O2 -Wall -Wextra -Werror "$ROOT/daemon/aura_inputd.c" -lm -o "$BUILD/aura_inputd"
+
+echo "=== [2/6] Compiling Android resources & Java sources ==="
+"$BT/aapt2" compile --dir "$ROOT/app/res" -o "$BUILD/res.zip"
+"$BT/aapt2" link \
+  -o "$BUILD/app_unsigned.apk" \
+  -I "$PLATFORM" \
+  --manifest "$ROOT/app/AndroidManifest.xml" \
+  --java "$BUILD/gen" \
+  --min-sdk-version 34 \
+  --target-sdk-version 34 \
+  "$BUILD/res.zip"
+
+find "$ROOT/app/src" "$BUILD/gen" -name "*.java" > "$BUILD/sources.txt"
+javac --release 11 -classpath "$PLATFORM" -d "$BUILD/classes" @"$BUILD/sources.txt"
+
+echo "=== [3/6] Dexing, packaging & signing APK ==="
+"$BT/d8" --min-api 34 --lib "$PLATFORM" --output "$BUILD/dex" $(find "$BUILD/classes" -name "*.class")
+cp "$BUILD/app_unsigned.apk" "$BUILD/app_dex.apk"
+(cd "$BUILD/dex" && zip -q -u "$BUILD/app_dex.apk" classes.dex)
+"$BT/zipalign" -f 4 "$BUILD/app_dex.apk" "$BUILD/app_aligned.apk"
+
+if [ ! -f "$KEYSTORE" ]; then
+  keytool -genkeypair -v -keystore "$KEYSTORE" -storepass android -alias androiddebugkey \
+    -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+fi
+"$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:android --key-pass pass:android \
+  --out "$BUILD/AuraHacks.apk" "$BUILD/app_aligned.apk"
+
+echo "=== [4/6] Installing APK & granting permissions on Puck ==="
+"${ADB[@]}" install -r "$BUILD/AuraHacks.apk"
+"${ADB[@]}" shell cmd appops set "$PKG" SYSTEM_ALERT_WINDOW allow
+"${ADB[@]}" shell cmd appops set "$PKG" WRITE_SETTINGS allow
+"${ADB[@]}" shell pm grant "$PKG" android.permission.WRITE_SECURE_SETTINGS || true
+"${ADB[@]}" shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
+
+# Enable AuraAccessibilityService so HUD renders in head-following MIRROR_ACCESSIBILITY_OVERLAY
+A11Y_SVC="${PKG}/.AuraAccessibilityService"
+CUR_A11Y="$("${ADB[@]}" shell settings get secure enabled_accessibility_services | tr -d '\r\n')"
+if [[ -z "$CUR_A11Y" || "$CUR_A11Y" == "null" ]]; then
+  NEW_A11Y="$A11Y_SVC"
+elif [[ "$CUR_A11Y" != *"$A11Y_SVC"* ]]; then
+  NEW_A11Y="${CUR_A11Y}:${A11Y_SVC}"
+else
+  NEW_A11Y="$CUR_A11Y"
+fi
+"${ADB[@]}" shell "settings put secure enabled_accessibility_services '$NEW_A11Y'"
+"${ADB[@]}" shell "settings put secure accessibility_enabled 1"
+echo "Enabled head-following HUD layer: $A11Y_SVC"
+
+# Prepend our two Quick Settings tiles if not already present
+CUR_TILES="$("${ADB[@]}" shell settings get secure sysui_qs_tiles | tr -d '\r\n')"
+HAND_TILE="custom(${PKG}/.HandGestureTileService)"
+AIR_TILE="custom(${PKG}/.AirMouseTileService)"
+NEW_TILES="$CUR_TILES"
+if [[ "$NEW_TILES" != *"$AIR_TILE"* ]]; then
+  NEW_TILES="${AIR_TILE},${NEW_TILES}"
+fi
+if [[ "$NEW_TILES" != *"$HAND_TILE"* ]]; then
+  NEW_TILES="${HAND_TILE},${NEW_TILES}"
+fi
+if [[ "$NEW_TILES" != "$CUR_TILES" ]]; then
+  "${ADB[@]}" shell "settings put secure sysui_qs_tiles '$NEW_TILES'"
+  echo "Added Quick Settings tiles: 手势开关, 空鼠增强"
+fi
+
+echo "=== [5/6] Installing KernelSU Root auto-start service (/data/adb/service.d/99_aurahacks.sh) ==="
+"${ADB[@]}" push "$BUILD/aura_inputd" /data/local/tmp/aura_inputd
+"${ADB[@]}" shell chmod 755 /data/local/tmp/aura_inputd
+
+if "${ADB[@]}" shell 'su -c id' >/dev/null 2>&1; then
+  "${ADB[@]}" push "$ROOT/99_aurahacks.sh" /data/local/tmp/99_aurahacks.sh
+  "${ADB[@]}" shell 'su -c "
+    mkdir -p /data/adb/aurahacks /data/adb/service.d
+    pkill -x aura_inputd 2>/dev/null || true
+    sleep 0.3
+    cp /data/local/tmp/aura_inputd /data/adb/aurahacks/aura_inputd
+    chmod 755 /data/adb/aurahacks/aura_inputd
+    cp -f /data/local/tmp/99_aurahacks.sh /data/adb/service.d/99_aurahacks.sh
+    chmod 755 /data/adb/service.d/99_aurahacks.sh
+    [ -f /data/adb/aurahacks/bypass.conf ] || echo \"1 80\" > /data/adb/aurahacks/bypass.conf
+    nohup /data/adb/aurahacks/aura_inputd </dev/null >/data/adb/aurahacks/aura_inputd.log 2>&1 &
+    settings put system multi_audio_focus_enabled 1 </dev/null >/dev/null 2>&1 || true
+    service call audio 153 i32 1 </dev/null >/dev/null 2>&1 || true
+  "'
+  echo "Deployed Root daemon + KernelSU service.d permanent auto-start!"
+else
+  "${ADB[@]}" shell "pkill -x aura_inputd || true"
+  sleep 0.3
+  "${ADB[@]}" shell "setsid /data/local/tmp/aura_inputd </dev/null >/data/local/tmp/aura_inputd.log 2>&1 &"
+fi
+
+echo "=== [6/6] Starting AuraHacks app & live verification ==="
+sleep 0.6
+"${ADB[@]}" shell am start -n "${PKG}/.MainActivity"
+sleep 1.2
+"${ADB[@]}" shell 'su -c "
+  ps -A | grep -E \"aura_inputd|aurahacks\" || true
+  echo \"=== DAEMON LOG ===\"
+  tail -n 20 /data/adb/aurahacks/aura_inputd.log 2>/dev/null || cat /data/local/tmp/aura_inputd.log
+  echo \"=== MULTI AUDIO FOCUS ===\"
+  dumpsys audio | grep -i \"Multi Audio Focus\" | head -n 3
+  echo \"=== BYPASS CHARGING STATUS ===\"
+  echo \"charge_control_en=\$(cat /sys/class/qcom-battery/charge_control_en) end=\$(cat /sys/class/power_supply/battery/charge_control_end_threshold)% restrict=\$(cat /sys/class/qcom-battery/restrict_chg) cur_cap=\$(cat /sys/class/qcom-battery/restrict_cur)uA status=\$(cat /sys/class/power_supply/battery/status) usb2_cur=\$(cat /sys/class/power_supply/usb-2/current_now)uA\"
+"'
+echo "Done! Root daemon & AuraService now auto-start permanently on every reboot."

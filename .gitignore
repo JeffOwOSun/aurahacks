@@ -1,0 +1,21 @@
+# Build artifacts & compiled binaries
+build/
+mac_ultrawide/AuraDesk
+*.apk
+*.img
+*.img.gz
+Image-ksu
+
+# Proprietary vendor dumps, personal backups & locally generated patched vendor blobs
+# (All patched modules/images are reproduced from the user's own device via scripts!)
+research_dump/
+puck_backup/
+dpin_ultrawide/*.bin
+dpin_ultrawide/*.zip
+kernel_build/xreal-aura-kernel-patches/
+
+# OS, editor & temporary files
+.DS_Store
+*.log
+__pycache__/
+*.pyc

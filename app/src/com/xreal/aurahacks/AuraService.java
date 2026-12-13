@@ -1,0 +1,1064 @@
+package com.xreal.aurahacks;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.database.ContentObserver;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.media.AudioManager;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.provider.Settings;
+import android.util.Log;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * Core background service:
+ *  - Connects to native aura_inputd on 127.0.0.1:19837
+ *  - Reads Puck's icm45686 200Hz Gyro + Accel for roll-invariant 3DoF Air Mouse
+ *  - Updates spatial TouchpadOverlayView (live fingers + gestures)
+ *  - Drives XREAL 3-mode Temple HUD (Brightness / Electrochromic Dimming / Volume)
+ */
+public class AuraService extends Service implements SensorEventListener {
+    private static final String TAG = "AuraHacks.Service";
+    private static final String CHANNEL_ID = "aurahacks_svc";
+    private static final int NOTIF_ID = 1001;
+    private static final int DAEMON_PORT = 19837;
+
+    public static final String ACTION_START = "com.xreal.aurahacks.START";
+    public static final String ACTION_SYNC_CONFIG = "com.xreal.aurahacks.SYNC_CONFIG";
+    public static final String ACTION_PREVIEW_HUD = "com.xreal.aurahacks.PREVIEW_HUD";
+    public static final String ACTION_PREVIEW_TOUCHPAD = "com.xreal.aurahacks.PREVIEW_TOUCHPAD";
+    public static final String ACTION_RECENTER_CURSOR = "com.xreal.aurahacks.RECENTER_CURSOR";
+    public static final String ACTION_SET_HAND = "com.xreal.aurahacks.SET_HAND";
+    public static final String EXTRA_DISABLE_HAND = "disable_hand";
+    public static final String ACTION_SET_HZ = "com.xreal.aurahacks.SET_HZ";
+    public static final String EXTRA_HZ_MODE = "hz_mode";
+    public static final String ACTION_QUERY_BATT = "com.xreal.aurahacks.QUERY_BATT";
+    public static final String ACTION_STOP = "com.xreal.aurahacks.STOP";
+
+    public static volatile boolean isRunning = false;
+    public static volatile boolean isDaemonConnected = false;
+    public static volatile String activeGyroName = "未初始化";
+    public static volatile String activeHeadGyroName = "未连接";
+    public static volatile String lastGestureLabel = "-";
+    public static volatile boolean isFlipPaused = false;
+    public static volatile String batteryTelemetry = "等待 Root 电池数据…";
+    public static volatile String activeHzMode = "auto";
+    public static volatile Runnable onStatusChanged = null;
+
+    // Empirically measured on XREAL Aura Android XR: 200 REL_X = 0.07396 rad -> 2704 counts/rad
+    private static final float HEAD_COUNTS_PER_RAD = 2704.0f;
+
+    private SensorManager sensorManager;
+    private Sensor puckGyro;
+    private Sensor puckAccel;
+    private Sensor headGyro;
+    private Sensor headAccel;
+    private SensorManager.DynamicSensorCallback dynamicSensorCb;
+    private AudioManager audioManager;
+    private Vibrator vibrator;
+    private OverlayManager overlayManager;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    // Gravity-compensated Air Mouse state (Puck IMU)
+    private final float[] gravity = new float[]{0f, 0f, 9.81f};
+    private boolean hasGravity = false;
+    private long lastGyroNs = 0;
+    private float accX = 0f, accY = 0f;
+    private final AtomicInteger pendingDx = new AtomicInteger(0);
+    private final AtomicInteger pendingDy = new AtomicInteger(0);
+
+    // Single-handed wrist-flick / shake-to-recenter detector on 200Hz Puck gyro
+    private int lastShakeDir = 0;
+    private int shakeReversals = 0;
+    private long lastShakePeakMs = 0;
+    private long lastShakeTriggerMs = 0;
+    private volatile boolean isDraggingNow = false;
+
+    // AuraPointer-inspired Flip-to-Pause & 4-level Click Stabilization state
+    private final FlipGesture flipGesture = new FlipGesture();
+    private volatile boolean flipHolding = false;
+    private static final double[] HOLD_RADIUS = {
+            0.0, Math.toRadians(0.13), Math.toRadians(0.32), Math.toRadians(0.65)
+    };
+    private static final double[] SLOW_RESPONSE_SEC = {0.0, 0.018, 0.036, 0.055};
+    private double lagYaw = 0.0, lagPitch = 0.0;
+    private double heldYaw = 0.0, heldPitch = 0.0;
+    private boolean reanchorAfterTurn = false;
+    private long quietNanos = 0L;
+    private int prevStabilityLevel = -1;
+
+    // Glasses Head IMU state (for 1:1 eye-locked / edge-drag cursor compensation)
+    private final float[] headGravity = new float[]{0f, 9.81f, 0f};
+    private boolean hasHeadGravity = false;
+    private int headAccelLogCount = 0;
+    private int headGyroLogCount = 0;
+    private final float[] headGyroBias = new float[]{0f, 0f, 0f};
+    private boolean hasHeadBias = false;
+    private long lastHeadGyroNs = 0;
+    private float headAccX = 0f, headAccY = 0f;
+    private final AtomicInteger pendingHeadDx = new AtomicInteger(0);
+    private final AtomicInteger pendingHeadDy = new AtomicInteger(0);
+
+    // Cached config for lock-free sensor thread access
+    private volatile boolean cfgAirMouse = true;
+    private volatile float cfgAirSens = 1.0f;
+    private volatile boolean cfgInvX = false;
+    private volatile boolean cfgInvY = false;
+    private volatile int cfgHeadFollow = 0; // 0=off (default), 1=1:1 eye-locked, 2=edge-drag
+    private volatile boolean cfgShakeRecenter = true;
+    private volatile boolean cfgFlipPause = true;
+    private volatile int cfgStability = 2; // 0=Off, 1=Light, 2=Balanced(default), 3=Strong
+    private volatile boolean cfgHandDisabled = false;
+    private volatile long lastMouseBounceMs = 0L;
+
+    // Anti-hijack ContentObserver: bounces any hand-mode auto-switch straight back to MOUSE (4)
+    private ContentObserver inputPointerObserver;
+
+    // Temple HUD mode (0=Brightness, 1=Dimming, 2=Volume)
+    private int templeMode = TempleHudView.MODE_BRIGHTNESS;
+
+    // Socket & IO threads
+    private final AtomicBoolean alive = new AtomicBoolean(false);
+    private volatile Socket socket;
+    private final LinkedBlockingQueue<String> cmdQueue = new LinkedBlockingQueue<>(128);
+    private Thread ioThread;
+    private Thread gyroFlushThread;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        isRunning = true;
+        sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+        overlayManager = new OverlayManager(this);
+
+        createNotifChannel();
+        startForegroundCompat();
+        overlayManager.attachIfAllowed();
+
+        AuraAccessibilityService.onConnectionChanged = () -> {
+            if (overlayManager != null) overlayManager.onAccessibilityStateChanged();
+            notifyUi();
+        };
+
+        inputPointerObserver = new ContentObserver(mainHandler) {
+            @Override
+            public void onChange(boolean selfChange) {
+                if (!cfgHandDisabled) return;
+                try {
+                    int mode = Settings.System.getInt(getContentResolver(), "input_pointer", 1);
+                    // Modes 1(RAYCAST_HANDS), 3(HEAD_WITH_HANDS), 5(EYE_WITH_HANDS), 10(HAND_GESTURE_CONTROL), 11(DIRECT_HANDS)
+                    if (mode == 1 || mode == 3 || mode == 5 || mode == 10 || mode == 11) {
+                        long now = System.currentTimeMillis();
+                        if (now - lastMouseBounceMs >= 220) {
+                            lastMouseBounceMs = now;
+                            Log.i(TAG, "Blocked auto-switch to hand mode " + mode + " -> re-locking MOUSE (4)");
+                            enqueueCmd("LOCK_MOUSE");
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+        };
+        try {
+            getContentResolver().registerContentObserver(
+                    Settings.System.getUriFor("input_pointer"), false, inputPointerObserver);
+        } catch (Throwable t) {
+            Log.w(TAG, "registerContentObserver(input_pointer) failed", t);
+        }
+
+        // One-time migration: turn off head-follow & persistent debug yellow box so
+        // TouchpadOverlayView auto-hides on lift and re-anchors to current 6DoF head pose!
+        if (!Prefs.getBool(this, "migrated_v2_no_headfollow", false)) {
+            Prefs.putBool(this, "migrated_v2_no_headfollow", true);
+            Prefs.putInt(this, Prefs.KEY_HEAD_FOLLOW, 0);
+            Prefs.putBool(this, Prefs.KEY_SHOW_BOUNDS, false);
+        }
+
+        initSensors();
+        reloadCachedPrefs();
+
+        alive.set(true);
+        startDaemonThreads();
+        notifyUi();
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = (intent != null) ? intent.getAction() : ACTION_START;
+        if (ACTION_STOP.equals(action)) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        reloadCachedPrefs();
+        overlayManager.attachIfAllowed();
+        overlayManager.updateAirMouseVisual(cfgAirMouse);
+        overlayManager.updateOverlayConfig(
+                Prefs.getBool(this, Prefs.KEY_SHOW_OVERLAY, true),
+                Prefs.getBool(this, Prefs.KEY_OVERLAY_ALWAYS, false),
+                Prefs.getBool(this, Prefs.KEY_OVERLAY_CENTER, true),
+                Prefs.getInt(this, Prefs.KEY_OVERLAY_ALPHA, 58),
+                Prefs.getInt(this, Prefs.KEY_OVERLAY_Y_PCT, 78),
+                Prefs.getInt(this, Prefs.KEY_EDGE_DEADZONE, 10),
+                Prefs.getBool(this, Prefs.KEY_SHOW_BOUNDS, false)
+        );
+        pushAllConfigToDaemon();
+
+        if (ACTION_PREVIEW_HUD.equals(action)) {
+            showCurrentTempleHud();
+        } else if (ACTION_PREVIEW_TOUCHPAD.equals(action)) {
+            overlayManager.previewTouchpad();
+        } else if (ACTION_RECENTER_CURSOR.equals(action)) {
+            enqueueCmd("RECENTER_CURSOR");
+        } else if (ACTION_SET_HAND.equals(action) && intent != null) {
+            boolean disable = intent.getBooleanExtra(EXTRA_DISABLE_HAND, false);
+            cfgHandDisabled = disable;
+            Prefs.putBool(this, Prefs.KEY_HAND_DISABLED, disable);
+            enqueueCmd("HAND " + (disable ? 1 : 0));
+            mainHandler.postDelayed(this::notifyUi, 400);
+        } else if (ACTION_SET_HZ.equals(action) && intent != null) {
+            String hz = intent.getStringExtra(EXTRA_HZ_MODE);
+            if (hz != null) {
+                activeHzMode = hz;
+                Prefs.putString(this, Prefs.KEY_REFRESH_MODE, hz);
+                enqueueCmd("HZ " + hz);
+                overlayManager.showTempleBanner("刷新率已切换: " + ("auto".equals(hz) ? "Auto (60/72/90Hz)" : hz + " Hz"));
+                notifyUi();
+            }
+        } else if (ACTION_QUERY_BATT.equals(action)) {
+            enqueueCmd("BATT_QUERY");
+        }
+        return START_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        isRunning = false;
+        isDaemonConnected = false;
+        alive.set(false);
+        AuraAccessibilityService.onConnectionChanged = null;
+        try {
+            if (inputPointerObserver != null) {
+                getContentResolver().unregisterContentObserver(inputPointerObserver);
+            }
+        } catch (Throwable ignored) {}
+        try {
+            if (sensorManager != null) {
+                sensorManager.unregisterListener(this);
+                if (dynamicSensorCb != null) {
+                    sensorManager.unregisterDynamicSensorCallback(dynamicSensorCb);
+                }
+            }
+        } catch (Throwable ignored) {}
+        closeSocketQuietly();
+        if (overlayManager != null) overlayManager.detach();
+        notifyUi();
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    private void createNotifChannel() {
+        NotificationChannel ch = new NotificationChannel(
+                CHANNEL_ID, "AuraHacks 后台服务", NotificationManager.IMPORTANCE_LOW);
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm != null) nm.createNotificationChannel(ch);
+    }
+
+    private void startForegroundCompat() {
+        Intent launch = new Intent(this, MainActivity.class);
+        PendingIntent pi = PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE);
+        Notification notif = new Notification.Builder(this, CHANNEL_ID)
+                .setContentTitle("AuraHacks 运行中")
+                .setContentText("空鼠激光 · 触控板叠加层 · 镜框三选一菜单")
+                .setSmallIcon(R.drawable.ic_tile_airmouse)
+                .setContentIntent(pi)
+                .setOngoing(true)
+                .build();
+        startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+    }
+
+    private void initSensors() {
+        // Explicitly select Puck's onboard TDK icm45686 IMU (never the glasses frame IMU!)
+        List<Sensor> gyros = sensorManager.getSensorList(Sensor.TYPE_GYROSCOPE);
+        for (Sensor s : gyros) {
+            if (s.getName().toLowerCase(Locale.US).contains("icm45686")) {
+                puckGyro = s;
+                break;
+            }
+        }
+        if (puckGyro == null) puckGyro = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+
+        List<Sensor> accels = sensorManager.getSensorList(Sensor.TYPE_ACCELEROMETER);
+        for (Sensor s : accels) {
+            if (s.getName().toLowerCase(Locale.US).contains("icm45686")) {
+                puckAccel = s;
+                break;
+            }
+        }
+        if (puckAccel == null) puckAccel = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+
+        if (puckGyro != null) {
+            activeGyroName = puckGyro.getName();
+            // 5000us = 200Hz (smooth and battery-friendly)
+            sensorManager.registerListener(this, puckGyro, 5000);
+            Log.i(TAG, "Registered Puck gyro: " + puckGyro.getName());
+        } else {
+            activeGyroName = "未找到陀螺仪";
+        }
+        if (puckAccel != null) {
+            sensorManager.registerListener(this, puckAccel, SensorManager.SENSOR_DELAY_GAME);
+        }
+
+        attachHeadSensors();
+        if (sensorManager.isDynamicSensorDiscoverySupported()) {
+            dynamicSensorCb = new SensorManager.DynamicSensorCallback() {
+                @Override
+                public void onDynamicSensorConnected(Sensor sensor) {
+                    tryAttachHeadSensor(sensor);
+                }
+
+                @Override
+                public void onDynamicSensorDisconnected(Sensor sensor) {
+                    if (sensor == headGyro) {
+                        headGyro = null;
+                        activeHeadGyroName = "已断开";
+                        notifyUi();
+                    } else if (sensor == headAccel) {
+                        headAccel = null;
+                    }
+                }
+            };
+            sensorManager.registerDynamicSensorCallback(dynamicSensorCb, mainHandler);
+        }
+    }
+
+    private void attachHeadSensors() {
+        try {
+            List<Sensor> dyn = sensorManager.getDynamicSensorList(Sensor.TYPE_ALL);
+            for (Sensor s : dyn) {
+                tryAttachHeadSensor(s);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "getDynamicSensorList failed", t);
+        }
+        // Fallback scan in standard uncalibrated lists
+        if (headGyro == null) {
+            for (Sensor s : sensorManager.getSensorList(Sensor.TYPE_GYROSCOPE_UNCALIBRATED)) {
+                tryAttachHeadSensor(s);
+            }
+        }
+        if (headAccel == null) {
+            for (Sensor s : sensorManager.getSensorList(Sensor.TYPE_ACCELEROMETER_UNCALIBRATED)) {
+                tryAttachHeadSensor(s);
+            }
+        }
+    }
+
+    private void tryAttachHeadSensor(Sensor s) {
+        if (s == null) return;
+        String name = s.getName().toLowerCase(Locale.US);
+        int type = s.getType();
+        if (headGyro == null && name.contains("main gyroscope")
+                && (type == Sensor.TYPE_GYROSCOPE_UNCALIBRATED || type == Sensor.TYPE_GYROSCOPE)) {
+            headGyro = s;
+            lastHeadGyroNs = 0;
+            headGyroLogCount = 0;
+            boolean ok = sensorManager.registerListener(this, headGyro, 5000);
+            activeHeadGyroName = ok ? (s.getName() + " ✓") : "注册失败";
+            Log.i(TAG, "Registered Glasses Head Gyro: " + s.getName() + " ok=" + ok);
+            notifyUi();
+        } else if (headAccel == null && name.contains("main accelerometer")
+                && (type == Sensor.TYPE_ACCELEROMETER_UNCALIBRATED || type == Sensor.TYPE_ACCELEROMETER)) {
+            headAccel = s;
+            headAccelLogCount = 0;
+            boolean ok = sensorManager.registerListener(this, headAccel, SensorManager.SENSOR_DELAY_GAME);
+            Log.i(TAG, "Registered Glasses Head Accel: " + s.getName() + " ok=" + ok);
+        }
+    }
+
+    private void reloadCachedPrefs() {
+        cfgAirMouse = Prefs.getBool(this, Prefs.KEY_AIR_MOUSE, true);
+        cfgAirSens = Prefs.getFloat(this, Prefs.KEY_AIR_SENS, 1.0f);
+        cfgInvX = Prefs.getBool(this, Prefs.KEY_INVERT_X, false);
+        cfgInvY = Prefs.getBool(this, Prefs.KEY_INVERT_Y, false);
+        cfgHeadFollow = Prefs.getInt(this, Prefs.KEY_HEAD_FOLLOW, 0);
+        cfgShakeRecenter = Prefs.getBool(this, Prefs.KEY_SHAKE_RECENTER, true);
+        cfgFlipPause = Prefs.getBool(this, Prefs.KEY_FLIP_PAUSE, true);
+        cfgStability = Math.max(0, Math.min(3, Prefs.getInt(this, Prefs.KEY_STABILITY, 2)));
+        cfgHandDisabled = HandGestureHelper.isHandGesturesDisabled(this);
+        activeHzMode = Prefs.getString(this, Prefs.KEY_REFRESH_MODE, "auto");
+        if (!cfgFlipPause && isFlipPaused) {
+            isFlipPaused = false;
+            flipHolding = false;
+            flipGesture.reset();
+        }
+    }
+
+    private void pushAllConfigToDaemon() {
+        enqueueCmd("CFG custom_pad " + (Prefs.getBool(this, Prefs.KEY_CUSTOM_PAD, true) ? 1 : 0));
+        enqueueCmd("CFG air_mouse " + (Prefs.getBool(this, Prefs.KEY_AIR_MOUSE, true) ? 1 : 0));
+        enqueueCmd("CFG touch_clutch " + (Prefs.getBool(this, Prefs.KEY_TOUCH_CLUTCH, false) ? 1 : 0));
+        enqueueCmd("CFG temple_hud " + (Prefs.getBool(this, Prefs.KEY_TEMPLE_HUD, true) ? 1 : 0));
+        enqueueCmd("CFG edge_deadzone " + Prefs.getInt(this, Prefs.KEY_EDGE_DEADZONE, 10));
+        enqueueCmd("CFG palm_major " + Prefs.getInt(this, Prefs.KEY_PALM_MAJOR, 115));
+        enqueueCmd("CFG palm_pressure " + Prefs.getInt(this, Prefs.KEY_PALM_PRESSURE, 500));
+        enqueueCmd("CFG long_press_ms " + Prefs.getInt(this, Prefs.KEY_LONG_PRESS_MS, 420));
+        enqueueCmd(String.format(Locale.US, "CFG pad_sens %.2f", Prefs.getFloat(this, Prefs.KEY_PAD_SENS, 1.15f)));
+        enqueueCmd(String.format(Locale.US, "CFG scroll_sens %.2f", Prefs.getFloat(this, Prefs.KEY_SCROLL_SENS, 1.0f)));
+        enqueueCmd("CFG invert_scroll " + (Prefs.getBool(this, Prefs.KEY_INVERT_SCROLL, false) ? 1 : 0));
+        enqueueCmd("CFG scroll_inertia " + (Prefs.getBool(this, Prefs.KEY_SCROLL_INERTIA, true) ? 1 : 0));
+        enqueueCmd("CFG viewport_clamp " + (Prefs.getBool(this, Prefs.KEY_VIEWPORT_CLAMP, true) ? 1 : 0));
+        enqueueCmd("CFG head_follow " + Prefs.getInt(this, Prefs.KEY_HEAD_FOLLOW, 0));
+        enqueueCmd("CFG puck_btn_recenter " + (Prefs.getBool(this, Prefs.KEY_PUCK_BTN_RECENTER, true) ? 1 : 0));
+        enqueueCmd("MULTI_AUDIO " + (Prefs.getBool(this, Prefs.KEY_MULTI_AUDIO, true) ? 1 : 0));
+        enqueueCmd("BYPASS " + (Prefs.getBool(this, Prefs.KEY_BYPASS_CHARGING, true) ? 1 : 0)
+                + " " + Prefs.getInt(this, Prefs.KEY_BYPASS_LIMIT, 80));
+        enqueueCmd("BATT_QUERY");
+        int vpScale = Prefs.getInt(this, Prefs.KEY_VIEWPORT_SCALE, 100);
+        int vpW = Math.round(2640f * vpScale / 100f);
+        int vpH = Math.round(1620f * vpScale / 100f);
+        enqueueCmd("CFG viewport_w " + vpW);
+        enqueueCmd("CFG viewport_h " + vpH);
+    }
+
+    private void enqueueCmd(String line) {
+        if (!cmdQueue.offer(line + "\n")) {
+            cmdQueue.poll();
+            cmdQueue.offer(line + "\n");
+        }
+    }
+
+    @Override
+    public void onSensorChanged(SensorEvent event) {
+        // 1. Glasses Head IMU (dynamic sensors) handled FIRST so they never mix with Puck IMU!
+        if (event.sensor == headAccel) {
+            float ax = event.values[0], ay = event.values[1], az = event.values[2];
+            if (!hasHeadGravity) {
+                headGravity[0] = ax;
+                headGravity[1] = ay;
+                headGravity[2] = az;
+                hasHeadGravity = true;
+            } else {
+                final float alpha = 0.85f;
+                headGravity[0] = alpha * headGravity[0] + (1f - alpha) * ax;
+                headGravity[1] = alpha * headGravity[1] + (1f - alpha) * ay;
+                headGravity[2] = alpha * headGravity[2] + (1f - alpha) * az;
+            }
+            if (headAccelLogCount < 12) {
+                headAccelLogCount++;
+                if (headAccelLogCount == 1 || headAccelLogCount == 10) {
+                    Log.i(TAG, String.format(Locale.US, "HeadIMU accel#%d=(%.3f, %.3f, %.3f)",
+                            headAccelLogCount, headGravity[0], headGravity[1], headGravity[2]));
+                }
+            }
+            return;
+        }
+
+        if (event.sensor == headGyro) {
+            long ts = event.timestamp;
+            if (lastHeadGyroNs == 0) {
+                lastHeadGyroNs = ts;
+                return;
+            }
+            float dt = (ts - lastHeadGyroNs) * 1e-9f;
+            lastHeadGyroNs = ts;
+            if (dt <= 0f || dt > 0.1f) return;
+
+            float rx = event.values[0], ry = event.values[1], rz = event.values[2];
+            float bx = (event.values.length >= 6) ? event.values[3] : 0f;
+            float by = (event.values.length >= 6) ? event.values[4] : 0f;
+            float bz = (event.values.length >= 6) ? event.values[5] : 0f;
+            float rawWx = rx - bx, rawWy = ry - by, rawWz = rz - bz;
+
+            if (headGyroLogCount < 12) {
+                headGyroLogCount++;
+                if (headGyroLogCount == 1 || headGyroLogCount == 10) {
+                    Log.i(TAG, String.format(Locale.US, "HeadIMU gyro#%d raw=(%.4f,%.4f,%.4f) bias=(%.4f,%.4f,%.4f)",
+                            headGyroLogCount, rx, ry, rz, bx, by, bz));
+                }
+            }
+
+            // Gentle dt-scaled stationary zero-bias tracker (tau ~ 2.5s) so uncalibrated gyro
+            // removes static ~0.01 rad/s offset without ever absorbing slow deliberate head turns
+            if (!hasHeadBias) {
+                if (Math.abs(rawWx) < 0.06f && Math.abs(rawWy) < 0.06f && Math.abs(rawWz) < 0.06f) {
+                    headGyroBias[0] = rawWx;
+                    headGyroBias[1] = rawWy;
+                    headGyroBias[2] = rawWz;
+                    hasHeadBias = true;
+                }
+            } else {
+                float dx0 = rawWx - headGyroBias[0];
+                float dy0 = rawWy - headGyroBias[1];
+                float dz0 = rawWz - headGyroBias[2];
+                if (dx0 * dx0 + dy0 * dy0 + dz0 * dz0 < 0.0009f) { // < 0.03 rad/s truly stationary
+                    float bAlpha = Math.min(0.05f, dt * 0.4f);
+                    headGyroBias[0] += bAlpha * dx0;
+                    headGyroBias[1] += bAlpha * dy0;
+                    headGyroBias[2] += bAlpha * dz0;
+                }
+            }
+
+            if (cfgHeadFollow == 0 || !isDaemonConnected) return;
+
+            float wx = rawWx - headGyroBias[0];
+            float wy = rawWy - headGyroBias[1];
+            float wz = rawWz - headGyroBias[2];
+
+            // Gravity-projected head yaw (100% independent of IMU PCB mount angle!)
+            float gx = headGravity[0], gy = headGravity[1], gz = headGravity[2];
+            float gNorm = (float) Math.sqrt(gx * gx + gy * gy + gz * gz);
+            float headYawRate, headPitchRate;
+            if (gNorm > 2.0f) {
+                float ux = gx / gNorm, uy = gy / gNorm, uz = gz / gNorm;
+                headYawRate = wx * ux + wy * uy + wz * uz;
+
+                // Standard Android HMD frame: +X right, +Y up, -Z forward.
+                // (Verified against live HeadIMU accel log on deploy.)
+                float fx = 0f, fy = 0f, fz = -1f;
+                if (Math.abs(uz) > 0.85f) {
+                    fx = 0f; fy = 1f; fz = 0f;
+                }
+                // right = normalize(forward x up)
+                float rvx = fy * uz - fz * uy;
+                float rvy = fz * ux - fx * uz;
+                float rvz = fx * uy - fy * ux;
+                float rNorm = (float) Math.sqrt(rvx * rvx + rvy * rvy + rvz * rvz);
+                if (rNorm > 0.05f) {
+                    headPitchRate = (wx * rvx + wy * rvy + wz * rvz) / rNorm;
+                } else {
+                    headPitchRate = wx;
+                }
+            } else {
+                headYawRate = wy;
+                headPitchRate = wx;
+            }
+
+            // Tiny deadzone to kill resting micro-jitter while keeping ultra-slow pans 1:1
+            float speed = (float) Math.sqrt(headYawRate * headYawRate + headPitchRate * headPitchRate);
+            if (speed < 0.008f) return;
+
+            // Turning head RIGHT => headYawRate < 0 => carry cursor RIGHT (+REL_X)
+            // Tilting head UP    => headPitchRate > 0 => carry cursor UP (-REL_Y)
+            float hdx = -headYawRate * dt * HEAD_COUNTS_PER_RAD;
+            float hdy = -headPitchRate * dt * HEAD_COUNTS_PER_RAD;
+
+            headAccX += hdx;
+            headAccY += hdy;
+            int ix = (int) headAccX;
+            int iy = (int) headAccY;
+            if (ix != 0 || iy != 0) {
+                headAccX -= ix;
+                headAccY -= iy;
+                pendingHeadDx.addAndGet(ix);
+                pendingHeadDy.addAndGet(iy);
+            }
+            return;
+        }
+
+        // 2. Puck onboard IMU (Air Mouse)
+        int type = event.sensor.getType();
+        if (type == Sensor.TYPE_ACCELEROMETER) {
+            if (!hasGravity) {
+                gravity[0] = event.values[0];
+                gravity[1] = event.values[1];
+                gravity[2] = event.values[2];
+                hasGravity = true;
+            } else {
+                // Low-pass filter to isolate gravity direction
+                final float alpha = 0.85f;
+                gravity[0] = alpha * gravity[0] + (1f - alpha) * event.values[0];
+                gravity[1] = alpha * gravity[1] + (1f - alpha) * event.values[1];
+                gravity[2] = alpha * gravity[2] + (1f - alpha) * event.values[2];
+            }
+            // AuraPointer Flip-to-Pause / Resume on touchpad normal (+Z face up, -Z face down)
+            if (cfgFlipPause && cfgAirMouse) {
+                float gn = (float) Math.sqrt(gravity[0] * gravity[0] + gravity[1] * gravity[1] + gravity[2] * gravity[2]);
+                if (gn > 2.0f) {
+                    float faceUp = gravity[2] / gn;
+                    FlipGesture.Result r = flipGesture.sample(event.timestamp, faceUp);
+                    if (r == FlipGesture.Result.TOGGLE) {
+                        isFlipPaused = !isFlipPaused;
+                        flipHolding = false;
+                        lagYaw = lagPitch = heldYaw = heldPitch = 0.0;
+                        accX = accY = 0f;
+                        final boolean nowPaused = isFlipPaused;
+                        Log.i(TAG, "Flip-to-Pause toggled -> paused=" + nowPaused);
+                        mainHandler.post(() -> {
+                            playHapticTick();
+                            overlayManager.showTempleBanner(nowPaused
+                                    ? "⏸ 空鼠已暂停（再次翻转恢复 · 触控板仍可用）"
+                                    : "▶ 空鼠已恢复");
+                            lastGestureLabel = nowPaused ? "翻转暂停空鼠" : "翻转恢复空鼠";
+                            notifyUi();
+                        });
+                    } else {
+                        flipHolding = (r == FlipGesture.Result.HOLD);
+                    }
+                }
+            } else {
+                flipHolding = false;
+                flipGesture.reset();
+            }
+            return;
+        }
+
+        if (type == Sensor.TYPE_GYROSCOPE) {
+            long ts = event.timestamp;
+            if (lastGyroNs == 0) {
+                lastGyroNs = ts;
+                return;
+            }
+            float dt = (ts - lastGyroNs) * 1e-9f;
+            lastGyroNs = ts;
+            if (dt <= 0f || dt > 0.1f || !cfgAirMouse || !isDaemonConnected) return;
+
+            float wx = event.values[0];
+            float wy = event.values[1];
+            float wz = event.values[2];
+
+            // Roll-invariant gravity-projected world yaw & pitch!
+            float gx = gravity[0], gy = gravity[1], gz = gravity[2];
+            float gNorm = (float) Math.sqrt(gx * gx + gy * gy + gz * gz);
+            float yawRate, pitchRate;
+            if (gNorm > 2.0f) {
+                float ux = gx / gNorm, uy = gy / gNorm, uz = gz / gNorm;
+                yawRate = wx * ux + wy * uy + wz * uz;
+
+                // Forward axis of puck is +Y (pointing toward screen).
+                // Blend toward -Z if puck is pointed nearly straight vertically.
+                float fx = 0f, fy = 1f, fz = 0f;
+                if (Math.abs(uy) > 0.90f) {
+                    fx = 0f; fy = 0f; fz = -1f;
+                }
+                // right = normalize(forward x up)
+                float rx = fy * uz - fz * uy;
+                float ry = fz * ux - fx * uz;
+                float rz = fx * uy - fy * ux;
+                float rNorm = (float) Math.sqrt(rx * rx + ry * ry + rz * rz);
+                if (rNorm > 0.05f) {
+                    pitchRate = (wx * rx + wy * ry + wz * rz) / rNorm;
+                } else {
+                    pitchRate = wx;
+                }
+            } else {
+                yawRate = wz;
+                pitchRate = wx;
+            }
+
+            // Single-handed wrist-flick / shake-to-recenter detector (works even while clamped at edge!)
+            if (cfgShakeRecenter && !isDraggingNow && Math.abs(yawRate) >= 3.9f) {
+                long nowMs = ts / 1_000_000L;
+                int dir = (yawRate > 0f) ? 1 : -1;
+                if (dir != lastShakeDir) {
+                    if (lastShakeDir != 0 && (nowMs - lastShakePeakMs) <= 290) {
+                        shakeReversals++;
+                        if (shakeReversals >= 2 && (nowMs - lastShakeTriggerMs) >= 950) {
+                            lastShakeTriggerMs = nowMs;
+                            shakeReversals = 0;
+                            lastShakeDir = 0;
+                            Log.i(TAG, "Wrist shake detected -> RECENTER_SHAKE");
+                            enqueueCmd("RECENTER_SHAKE");
+                            return;
+                        }
+                    } else {
+                        shakeReversals = 0;
+                    }
+                    lastShakeDir = dir;
+                    lastShakePeakMs = nowMs;
+                } else {
+                    lastShakePeakMs = nowMs;
+                }
+            }
+
+            // Pause aiming immediately while Flip-to-Pause is active or mid-flip
+            if (isFlipPaused || flipHolding) {
+                lagYaw = lagPitch = heldYaw = heldPitch = 0.0;
+                accX = accY = 0f;
+                quietNanos = 0L;
+                reanchorAfterTurn = false;
+                return;
+            }
+
+            // 4-Level AuraPointer Click Stabilization (adaptive smoothing + radial target hold zone)
+            double yawDelta = -yawRate * dt;
+            double pitchDelta = -pitchRate * dt;
+            int stab = cfgStability;
+            if (stab != prevStabilityLevel) {
+                lagYaw = lagPitch = heldYaw = heldPitch = 0.0;
+                quietNanos = 0L;
+                reanchorAfterTurn = false;
+                prevStabilityLevel = stab;
+            }
+            if (stab > 0) {
+                lagYaw += yawDelta;
+                lagPitch += pitchDelta;
+                double turnSize = Math.min(1.0, Math.hypot(lagYaw, lagPitch) / Math.toRadians(2.0));
+                double response = SLOW_RESPONSE_SEC[stab] * (1.0 - turnSize) + 0.005 * turnSize;
+                double blend = -Math.expm1(-dt / response);
+                yawDelta = lagYaw * blend;
+                pitchDelta = lagPitch * blend;
+                lagYaw -= yawDelta;
+                lagPitch -= pitchDelta;
+
+                // Re-anchor radial hold zone once wrist rests for 100ms after a deliberate turn
+                double angularSpeed = Math.hypot(yawDelta, pitchDelta) / dt;
+                if (angularSpeed > Math.toRadians(5.0)) reanchorAfterTurn = true;
+                long dtNs = (long) (dt * 1e9f);
+                quietNanos = (angularSpeed < Math.toRadians(1.5) && reanchorAfterTurn) ? (quietNanos + dtNs) : 0L;
+                if (quietNanos >= 100_000_000L) {
+                    heldYaw = heldPitch = 0.0;
+                    accX = accY = 0f;
+                    reanchorAfterTurn = false;
+                    quietNanos = 0L;
+                }
+
+                heldYaw += yawDelta;
+                heldPitch += pitchDelta;
+                double dist = Math.hypot(heldYaw, heldPitch);
+                double radius = HOLD_RADIUS[stab];
+                if (dist <= radius) return;
+                double excess = (dist - radius) / dist;
+                yawDelta = heldYaw * excess;
+                pitchDelta = heldPitch * excess;
+                heldYaw -= yawDelta;
+                heldPitch -= pitchDelta;
+            } else {
+                // Level 0 (Off): original light micro-tremor deadzone
+                float speed0 = (float) Math.sqrt(yawRate * yawRate + pitchRate * pitchRate);
+                if (speed0 < 0.025f) return;
+            }
+
+            // Smooth dynamic acceleration: pinpoint slow aim + brisk cross-screen flicks
+            float effSpeed = (float) (Math.hypot(yawDelta, pitchDelta) / dt);
+            float accel = 1.0f + 0.32f * Math.min(effSpeed, 3.5f);
+            float gain = 1150f * cfgAirSens * accel;
+
+            float dx = (float) (yawDelta * gain) * (cfgInvX ? -1f : 1f);
+            float dy = (float) (pitchDelta * gain) * (cfgInvY ? -1f : 1f);
+
+            accX += dx;
+            accY += dy;
+            int ix = (int) accX;
+            int iy = (int) accY;
+            if (ix != 0 || iy != 0) {
+                accX -= ix;
+                accY -= iy;
+                pendingDx.addAndGet(ix);
+                pendingDy.addAndGet(iy);
+            }
+        }
+    }
+
+    @Override
+    public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+
+    private void startDaemonThreads() {
+        // Dedicated 125Hz flush thread for outgoing gyro deltas & commands
+        gyroFlushThread = new Thread(() -> {
+            while (alive.get()) {
+                try {
+                    Socket s = socket;
+                    if (s != null && s.isConnected() && !s.isClosed()) {
+                        OutputStream os = s.getOutputStream();
+                        StringBuilder sb = new StringBuilder();
+                        int dx = pendingDx.getAndSet(0);
+                        int dy = pendingDy.getAndSet(0);
+                        if (dx != 0 || dy != 0) {
+                            sb.append("M ").append(dx).append(' ').append(dy).append('\n');
+                        }
+                        int hdx = pendingHeadDx.getAndSet(0);
+                        int hdy = pendingHeadDy.getAndSet(0);
+                        if (hdx != 0 || hdy != 0) {
+                            sb.append("H ").append(hdx).append(' ').append(hdy).append('\n');
+                        }
+                        String cmd;
+                        while ((cmd = cmdQueue.poll()) != null) {
+                            sb.append(cmd);
+                        }
+                        if (sb.length() > 0) {
+                            os.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+                            os.flush();
+                        }
+                    }
+                    Thread.sleep(8);
+                } catch (Throwable t) {
+                    closeSocketQuietly();
+                    try { Thread.sleep(200); } catch (InterruptedException ignored) {}
+                }
+            }
+        }, "AuraGyroFlush");
+        gyroFlushThread.start();
+
+        // Connection & incoming event reader thread
+        ioThread = new Thread(() -> {
+            while (alive.get()) {
+                try {
+                    Socket s = new Socket();
+                    s.connect(new InetSocketAddress("127.0.0.1", DAEMON_PORT), 1200);
+                    s.setTcpNoDelay(true);
+                    socket = s;
+                    isDaemonConnected = true;
+                    notifyUi();
+                    pushAllConfigToDaemon();
+                    enqueueCmd("RECENTER_CURSOR");
+                    if (cfgHandDisabled) {
+                        enqueueCmd("HAND 1");
+                    }
+                    Log.i(TAG, "Connected to aura_inputd");
+
+                    BufferedReader br = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
+                    String line;
+                    while (alive.get() && (line = br.readLine()) != null) {
+                        handleDaemonLine(line);
+                    }
+                } catch (Throwable t) {
+                    // Retry cleanly every 1.2s
+                } finally {
+                    isDaemonConnected = false;
+                    closeSocketQuietly();
+                    notifyUi();
+                }
+                try { Thread.sleep(1200); } catch (InterruptedException ignored) {}
+            }
+        }, "AuraDaemonReader");
+        ioThread.start();
+    }
+
+    private void closeSocketQuietly() {
+        Socket s = socket;
+        socket = null;
+        if (s != null) {
+            try { s.close(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void handleDaemonLine(String line) {
+        if (line.startsWith("T ")) {
+            // Format: T <state> <dragging> <lp_pct> <air_on> <count> [slot,x,y,pressure,major,isPalm ...]
+            String[] parts = line.split(" ");
+            if (parts.length < 6) return;
+            try {
+                int state = Integer.parseInt(parts[1]);
+                boolean dragging = Integer.parseInt(parts[2]) != 0;
+                isDraggingNow = dragging;
+                int lpPct = Integer.parseInt(parts[3]);
+                boolean airOn = Integer.parseInt(parts[4]) != 0;
+                int count = Integer.parseInt(parts[5]);
+                List<TouchpadOverlayView.Finger> list = new ArrayList<>(count);
+                for (int i = 0; i < count && (6 + i) < parts.length; i++) {
+                    String[] f = parts[6 + i].split(",");
+                    if (f.length >= 6) {
+                        TouchpadOverlayView.Finger finger = new TouchpadOverlayView.Finger();
+                        finger.slot = Integer.parseInt(f[0]);
+                        finger.x = Integer.parseInt(f[1]);
+                        finger.y = Integer.parseInt(f[2]);
+                        finger.pressure = Integer.parseInt(f[3]);
+                        finger.major = Integer.parseInt(f[4]);
+                        finger.isPalm = Integer.parseInt(f[5]) != 0;
+                        list.add(finger);
+                    }
+                }
+                overlayManager.updateTouchFrame(state, dragging, lpPct, airOn, list);
+            } catch (Throwable ignored) {}
+        } else if (line.startsWith("V ")) {
+            // Format: V <cx> <cy> <vp_w> <vp_h> <clamp_mask> <clamp_on>
+            String[] parts = line.split(" ");
+            if (parts.length >= 7) {
+                try {
+                    int cx = Integer.parseInt(parts[1]);
+                    int cy = Integer.parseInt(parts[2]);
+                    int vpW = Integer.parseInt(parts[3]);
+                    int vpH = Integer.parseInt(parts[4]);
+                    int mask = Integer.parseInt(parts[5]);
+                    boolean clampOn = Integer.parseInt(parts[6]) != 0;
+                    overlayManager.updateViewportBounds(cx, cy, vpW, vpH, mask, clampOn);
+                } catch (Throwable ignored) {}
+            }
+        } else if (line.startsWith("AIR_STATE ")) {
+            boolean airOn = !"0".equals(line.substring(10).trim());
+            cfgAirMouse = airOn;
+            Prefs.putBool(this, Prefs.KEY_AIR_MOUSE, airOn);
+            overlayManager.updateAirMouseVisual(airOn);
+            notifyUi();
+        } else if (line.startsWith("G ")) {
+            // Format: G <gest_id> <label>
+            int sp1 = line.indexOf(' ');
+            int sp2 = line.indexOf(' ', sp1 + 1);
+            if (sp2 > sp1) {
+                try {
+                    int gid = Integer.parseInt(line.substring(sp1 + 1, sp2));
+                    String label = line.substring(sp2 + 1);
+                    lastGestureLabel = label;
+                    overlayManager.showGesture(gid, label);
+                    notifyUi();
+                } catch (Throwable ignored) {}
+            }
+        } else if (line.startsWith("K ")) {
+            String keyCmd = line.substring(2).trim();
+            mainHandler.post(() -> handleTempleCommand(keyCmd));
+        } else if (line.startsWith("HAND_STATE ")) {
+            mainHandler.postDelayed(this::notifyUi, 350);
+        } else if (line.startsWith("BATT_STAT ")) {
+            // BATT_STAT <cap> <status> <batt_ma> <usb_ma> <temp_tenths> <bypass_en> <end_pct>
+            String[] p = line.split(" ");
+            if (p.length >= 8) {
+                try {
+                    String cap = p[1];
+                    String st = p[2].replace('_', ' ');
+                    int bma = Integer.parseInt(p[3]);
+                    int uma = Integer.parseInt(p[4]);
+                    float tempC = Integer.parseInt(p[5]) / 10f;
+                    boolean byp = "1".equals(p[6]);
+                    String endPct = p[7];
+                    batteryTelemetry = String.format(Locale.US,
+                            "电量 %s%% (%s) · 电池 %dmA · USB供电 %dmA · %.1f°C · 旁路%s(上限%s%%)",
+                            cap, st, bma, uma, tempC, byp ? "已开✓" : "关", endPct);
+                    notifyUi();
+                } catch (Throwable ignored) {}
+            }
+        } else if (line.startsWith("HZ_STATE ")) {
+            activeHzMode = line.substring(9).trim();
+            notifyUi();
+        }
+    }
+
+    // ---------------- XREAL 3-Mode Temple Button Controller ----------------
+
+    private void handleTempleCommand(String cmd) {
+        if (cmd.startsWith("RECENTER_HAPTIC")) {
+            playHapticTick();
+            String[] parts = cmd.split(" ");
+            if (parts.length >= 2) {
+                try {
+                    int volRestore = Integer.parseInt(parts[1]);
+                    if (volRestore != 0) {
+                        int dir = volRestore > 0 ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
+                        int steps = Math.min(3, Math.abs(volRestore));
+                        for (int i = 0; i < steps; i++) {
+                            audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0);
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+            return;
+        }
+        if ("RECENTER".equals(cmd)) {
+            overlayManager.showTempleBanner("⌖ 已居中 Recenter");
+            return;
+        }
+        if ("CYCLE".equals(cmd)) {
+            // Small temple button short press: cycle Brightness -> Dimming -> Volume
+            templeMode = (templeMode + 1) % 3;
+            showCurrentTempleHud();
+            return;
+        }
+        if ("UP".equals(cmd) || "DOWN".equals(cmd)) {
+            boolean up = "UP".equals(cmd);
+            // Bring up HUD and adjust the currently selected parameter!
+            if (templeMode == TempleHudView.MODE_BRIGHTNESS) {
+                adjustBrightness(up ? +25 : -25);
+            } else if (templeMode == TempleHudView.MODE_DIMMING) {
+                adjustDimming(up);
+            } else {
+                adjustVolume(up);
+            }
+            showCurrentTempleHud();
+        }
+    }
+
+    private int getBrightnessPct() {
+        try {
+            int val = Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 140);
+            return Math.round(val * 100f / 255f);
+        } catch (Throwable t) {
+            return 55;
+        }
+    }
+
+    private void adjustBrightness(int delta) {
+        try {
+            ContentResolver cr = getContentResolver();
+            Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+            int cur = Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS, 140);
+            int next = Math.max(12, Math.min(255, cur + delta));
+            Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS, next);
+        } catch (Throwable t) {
+            Log.e(TAG, "adjustBrightness failed", t);
+        }
+    }
+
+    private int getVolumePct() {
+        int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+        int max = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+        return Math.round(cur * 100f / max);
+    }
+
+    private void adjustVolume(boolean up) {
+        audioManager.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
+                0 // Flag 0 = silent UI so stock volume bar does not clash with XREAL 3-mode HUD
+        );
+    }
+
+    private void adjustDimming(boolean up) {
+        int levels = Math.max(2, Prefs.getInt(this, Prefs.KEY_DIMMING_LEVELS, 3));
+        int idx = Prefs.getInt(this, Prefs.KEY_DIMMING_INDEX, 0);
+        // Stock MACRO_1 cycles forward (+1 mod levels); stepping backward injects (levels - 1) pulses
+        int taps = up ? 1 : (levels - 1);
+        idx = (idx + (up ? 1 : levels - 1)) % levels;
+        Prefs.putInt(this, Prefs.KEY_DIMMING_INDEX, idx);
+        enqueueCmd("DIM " + taps);
+    }
+
+    private void playHapticTick() {
+        try {
+            if (vibrator != null && vibrator.hasVibrator()) {
+                vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK));
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void showCurrentTempleHud() {
+        int levels = Math.max(2, Prefs.getInt(this, Prefs.KEY_DIMMING_LEVELS, 3));
+        int idx = Prefs.getInt(this, Prefs.KEY_DIMMING_INDEX, 0) % levels;
+        overlayManager.showTempleHud(templeMode, getBrightnessPct(), idx, levels, getVolumePct());
+    }
+
+    private void notifyUi() {
+        Runnable cb = onStatusChanged;
+        if (cb != null) mainHandler.post(cb);
+    }
+}

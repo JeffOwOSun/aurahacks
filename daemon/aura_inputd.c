@@ -1,0 +1,1723 @@
+/*
+ * aura_inputd.c - Native Android XR Puck input daemon for XREAL Aura
+ *
+ * Runs under adb shell (uid=2000, groups=input,uhid). No root required.
+ * Features:
+ *  1. Exclusively grabs IQS9150 touchpad when custom_pad_enabled=1:
+ *     - Palm rejection (touch_major & pressure filtering)
+ *     - Bottom-left corner: Left Click (or press-drag)
+ *     - Bottom-right corner: Right Click
+ *     - Right edge strip: Vertical Scrollbar (smooth hi-res wheel)
+ *     - Long press (>= 420ms stationary): Right Click (replaces stock long-press drag)
+ *     - Tap-then-tap-and-hold: Drag (works seamlessly with Air Mouse + touchpad!)
+ *     - Double-tap quick release: Double Click
+ *     - 1-finger move in main area: fine cursor move; 2-finger swipe: V/H scroll
+ *     - Streams live multitouch finger coordinates + gesture events to Android Overlay!
+ *  2. Accepts 200Hz Air Mouse gyro delta packets from AuraService over localhost TCP
+ *     and injects native kernel EV_REL mouse events via /dev/uinput.
+ *  3. Exclusively grabs frames-virtual-keyboard when temple_hud_enabled=1:
+ *     - Short-press MACRO_1 (code 353): cycles XREAL 3-mode HUD (Brightness/Dimming/Volume)
+ *     - Long-press MACRO_1 (>= 550ms): forwards native Recenter to virtual frames keyboard
+ *     - VOLUME_UP (225) / VOLUME_DOWN (224): adjusts active HUD mode (with auto-repeat)
+ *     - MACRO_2 (139): forwarded 1:1 natively (All Apps / Camera / Gemini)
+ *     - Supports injecting dimming step pulses via virtual 0x18d1:0x9410 keyboard.
+ */
+
+#define _GNU_SOURCE
+#include <arpa/inet.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <linux/uinput.h>
+#include <math.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+#define SERVER_PORT 19837
+#define MAX_SLOTS 7
+#define TP_MAX_X 1440.0f
+#define TP_MAX_Y 2880.0f
+
+// Frame virtual keyboard evdev keycodes (from Vendor_18d1_Product_9410.kl)
+#define EV_FRAME_MACRO_2    139  // KEY_MENU -> MACRO_2 (Home)
+#define EV_FRAME_VOL_DOWN   224  // KEY_BRIGHTNESSDOWN -> VOLUME_DOWN
+#define EV_FRAME_VOL_UP     225  // KEY_BRIGHTNESSUP -> VOLUME_UP
+#define EV_FRAME_MACRO_1    353  // KEY_SELECT -> MACRO_1 (Small X button)
+
+// Gesture constants sent to overlay
+#define GEST_NONE              0
+#define GEST_LEFT_CLICK        1
+#define GEST_RIGHT_CLICK       2
+#define GEST_DOUBLE_CLICK      3
+#define GEST_LONG_PRESS_RIGHT  4
+#define GEST_DRAG_START        5
+#define GEST_DRAG_END          6
+#define GEST_SIDE_SCROLL       7
+#define GEST_TWO_FINGER_SCROLL 8
+#define GEST_PALM_REJECT       9
+#define GEST_BOTTOM_LEFT_CLICK 10
+#define GEST_BOTTOM_RIGHT_CLICK 11
+#define GEST_BOTTOM_HSCROLL    12
+#define GEST_RECENTER_CURSOR   13
+#define GEST_AIR_MOUSE_TOGGLE  14
+
+// Clamp edge bitmask for visual viewport boundary overlay
+#define CLAMP_LEFT   1
+#define CLAMP_RIGHT  2
+#define CLAMP_TOP    4
+#define CLAMP_BOTTOM 8
+
+static volatile sig_atomic_t g_running = 1;
+
+static void handle_sig(int sig) {
+    (void)sig;
+    g_running = 0;
+}
+
+static int64_t now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+}
+
+// Config (updatable live from Android app)
+typedef struct {
+    int custom_pad_enabled;      // 1 = grab IQS9150 & run custom gestures
+    int air_mouse_enabled;       // 1 = accept GYRO packets
+    int air_mouse_touch_clutch;  // 1 = air mouse only moves while >=1 valid finger on pad
+    int temple_hud_enabled;      // 1 = grab frames-virtual-keyboard for 3-mode HUD
+    int edge_deadzone;           // outer edge palm rejection margin in % (0..22, default 10)
+    int palm_max_major;          // backup flat-palm major threshold (default 115)
+    int palm_min_pressure;       // default 500 (0..65535)
+    int long_press_ms;           // default 420
+    float pad_sensitivity;       // default 1.15
+    float scroll_sensitivity;    // default 1.0
+    int invert_scroll;           // default 0 (natural vs traditional)
+    int scroll_inertia;          // 1 = smooth kinetic fling momentum on release
+    int viewport_clamp;          // 1 = confine cursor inside optical viewport so over-tilt calibrates
+    int viewport_w;              // virtual viewport width in REL_X counts (calibrated: 2640 = ~56 deg)
+    int viewport_h;              // virtual viewport height in REL_Y counts (calibrated: 1620 = ~35 deg)
+    int head_follow_mode;        // 0 = off (world space), 1 = 1:1 eye-locked, 2 = edge-drag only
+    int puck_btn_recenter;       // 1 = double-press Puck Vol-/Vol+ or chord recenters air mouse
+} Config;
+
+static Config g_cfg = {
+    .custom_pad_enabled = 1,
+    .air_mouse_enabled = 1,
+    .air_mouse_touch_clutch = 0,
+    .temple_hud_enabled = 1,
+    .edge_deadzone = 10,
+    .palm_max_major = 115,
+    .palm_min_pressure = 500,
+    .long_press_ms = 420,
+    .pad_sensitivity = 1.15f,
+    .scroll_sensitivity = 1.0f,
+    .invert_scroll = 0,
+    .scroll_inertia = 1,
+    .viewport_clamp = 1,
+    .viewport_w = 2640,
+    .viewport_h = 1620,
+    .head_follow_mode = 0,
+    .puck_btn_recenter = 1,
+};
+
+// Hand-gesture suppression lock state (keeps MOUSE mode continuously armed against idle hand takeover)
+static bool g_hand_disabled = false;
+static int64_t g_last_mouse_ev_ms = 0;
+static int g_keepalive_phase = 0;
+
+// Virtual viewport cursor position for over-tilt clamping & calibration
+static float g_cur_x = 0.0f;
+static float g_cur_y = 0.0f;
+static int g_clamp_mask = 0;
+static int64_t g_last_vp_send_ms = 0;
+
+static void send_client_line(const char *line);
+
+static void send_viewport_frame(int64_t now, bool force) {
+    if (!force && (now - g_last_vp_send_ms) < 16) return; // ~60Hz cap
+    g_last_vp_send_ms = now;
+    char buf[160];
+    snprintf(buf, sizeof(buf), "V %d %d %d %d %d %d\n",
+             (int)lroundf(g_cur_x), (int)lroundf(g_cur_y),
+             g_cfg.viewport_w, g_cfg.viewport_h,
+             g_clamp_mask, g_cfg.viewport_clamp ? 1 : 0);
+    send_client_line(buf);
+}
+
+// Uinput fds
+static int g_umouse_fd = -1;
+static int g_ukbd_fd = -1;
+
+// Input device fds
+static int g_tp_fd = -1;
+static int g_kb_fd = -1;
+static int g_puck_gpio_fd = -1;  // passive monitor on Puck gpio-keys (NO grab)
+static int g_puck_volup_fd = -1; // passive monitor on Puck pmic_resin (NO grab)
+static bool g_tp_grabbed = false;
+static bool g_kb_grabbed = false;
+
+// Client TCP socket
+static int g_srv_fd = -1;
+static int g_cli_fd = -1;
+
+static void uinput_emit(int fd, uint16_t type, uint16_t code, int32_t val) {
+    if (fd < 0) return;
+    struct input_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = type;
+    ev.code = code;
+    ev.value = val;
+    ssize_t r = write(fd, &ev, sizeof(ev));
+    (void)r;
+}
+
+static void uinput_sync(int fd) {
+    uinput_emit(fd, EV_SYN, SYN_REPORT, 0);
+}
+
+static void mouse_move_raw(int dx, int dy) {
+    if (dx == 0 && dy == 0) return;
+    if (dx != 0) uinput_emit(g_umouse_fd, EV_REL, REL_X, dx);
+    if (dy != 0) uinput_emit(g_umouse_fd, EV_REL, REL_Y, dy);
+    uinput_sync(g_umouse_fd);
+    g_last_mouse_ev_ms = now_ms();
+}
+
+static void mouse_move(int dx, int dy) {
+    if (dx == 0 && dy == 0) return;
+    int64_t now = now_ms();
+    if (g_cfg.viewport_clamp) {
+        float half_w = (float)g_cfg.viewport_w * 0.5f;
+        float half_h = (float)g_cfg.viewport_h * 0.5f;
+        float nx = g_cur_x + (float)dx;
+        float ny = g_cur_y + (float)dy;
+        int mask = 0;
+        if (nx <= -half_w) { nx = -half_w; mask |= CLAMP_LEFT; }
+        if (nx >=  half_w) { nx =  half_w; mask |= CLAMP_RIGHT; }
+        if (ny <= -half_h) { ny = -half_h; mask |= CLAMP_TOP; }
+        if (ny >=  half_h) { ny =  half_h; mask |= CLAMP_BOTTOM; }
+        g_clamp_mask = mask;
+        int ex = (int)lroundf(nx - g_cur_x);
+        int ey = (int)lroundf(ny - g_cur_y);
+        g_cur_x += (float)ex;
+        g_cur_y += (float)ey;
+        if (ex != 0 || ey != 0) {
+            mouse_move_raw(ex, ey);
+        }
+        send_viewport_frame(now, mask != 0);
+    } else {
+        g_cur_x += (float)dx;
+        g_cur_y += (float)dy;
+        g_clamp_mask = 0;
+        mouse_move_raw(dx, dy);
+        send_viewport_frame(now, false);
+    }
+}
+
+static void handle_head_delta(int hdx, int hdy) {
+    if (hdx == 0 && hdy == 0) return;
+    if (g_cfg.head_follow_mode == 0) return;
+    int64_t now = now_ms();
+    if (g_cfg.head_follow_mode == 1) {
+        // 1:1 Eye-locked mode: carry world-space XR mouse cursor along with head rotation!
+        // Virtual eye-space position (g_cur_x, g_cur_y) remains unchanged relative to eyes!
+        mouse_move_raw(hdx, hdy);
+    } else if (g_cfg.head_follow_mode == 2) {
+        // Edge-drag mode: cursor stays steady in world while inside eye box;
+        // once head turns far enough to touch edge, drag cursor along with eye boundary!
+        float half_w = (float)g_cfg.viewport_w * 0.5f;
+        float half_h = (float)g_cfg.viewport_h * 0.5f;
+        float nx = g_cur_x - (float)hdx;
+        float ny = g_cur_y - (float)hdy;
+        int drag_x = 0, drag_y = 0;
+        int mask = 0;
+        if (nx < -half_w) { drag_x = (int)lroundf(-half_w - nx); nx = -half_w; mask |= CLAMP_LEFT; }
+        if (nx >  half_w) { drag_x = (int)lroundf( half_w - nx); nx =  half_w; mask |= CLAMP_RIGHT; }
+        if (ny < -half_h) { drag_y = (int)lroundf(-half_h - ny); ny = -half_h; mask |= CLAMP_TOP; }
+        if (ny >  half_h) { drag_y = (int)lroundf( half_h - ny); ny =  half_h; mask |= CLAMP_BOTTOM; }
+        g_cur_x = nx;
+        g_cur_y = ny;
+        g_clamp_mask = mask;
+        if (drag_x != 0 || drag_y != 0) {
+            mouse_move_raw(drag_x, drag_y);
+        }
+        send_viewport_frame(now, mask != 0);
+    }
+}
+
+static void recenter_virtual_cursor(void) {
+    g_cur_x = 0.0f;
+    g_cur_y = 0.0f;
+    g_clamp_mask = 0;
+    // Trigger Android XR's native gaze-center mouse shake-recenter (net delta = 0, ~126ms crisp burst)
+    for (int i = 0; i < 6; i++) {
+        int dir = (i % 2 == 0) ? 1 : -1;
+        for (int step = 0; step < 3; step++) {
+            mouse_move_raw(dir * 115, 0);
+            usleep(7000);
+        }
+    }
+    send_viewport_frame(now_ms(), true);
+}
+
+static int g_shake_disabled_applied = -1;
+
+static void run_shell_bg(const char *cmd) {
+    pid_t pid = fork();
+    if (pid == 0) {
+        int dn = open("/dev/null", O_RDWR);
+        if (dn >= 0) {
+            dup2(dn, 0);
+            dup2(dn, 1);
+            dup2(dn, 2);
+            if (dn > 2) close(dn);
+        }
+        execl("/system/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        _exit(127);
+    }
+}
+
+static void set_shake_recenter_disabled(int disabled) {
+    (void)disabled;
+    // Always keep native shake-recenter enabled (0) so a cursor that drifts off-FOV
+    // can always be rescued instantly by shaking or 3-finger tapping.
+    if (g_shake_disabled_applied == 0) return;
+    g_shake_disabled_applied = 0;
+    run_shell_bg("settings put system cursor_shake_recenter_disabled 0");
+}
+
+static void mouse_button(uint16_t btn, int down) {
+    uinput_emit(g_umouse_fd, EV_KEY, btn, down ? 1 : 0);
+    uinput_sync(g_umouse_fd);
+    g_last_mouse_ev_ms = now_ms();
+}
+
+static void mouse_click(uint16_t btn) {
+    mouse_button(btn, 1);
+    usleep(18000);
+    mouse_button(btn, 0);
+}
+
+static void mouse_wheel(int v_hi, int h_hi) {
+    if (v_hi == 0 && h_hi == 0) return;
+    static int v_acc = 0, h_acc = 0;
+    if (v_hi != 0) {
+        uinput_emit(g_umouse_fd, EV_REL, REL_WHEEL_HI_RES, v_hi);
+        v_acc += v_hi;
+        while (v_acc >= 120) {
+            uinput_emit(g_umouse_fd, EV_REL, REL_WHEEL, 1);
+            v_acc -= 120;
+        }
+        while (v_acc <= -120) {
+            uinput_emit(g_umouse_fd, EV_REL, REL_WHEEL, -1);
+            v_acc += 120;
+        }
+    }
+    if (h_hi != 0) {
+        uinput_emit(g_umouse_fd, EV_REL, REL_HWHEEL_HI_RES, h_hi);
+        h_acc += h_hi;
+        while (h_acc >= 120) {
+            uinput_emit(g_umouse_fd, EV_REL, REL_HWHEEL, 1);
+            h_acc -= 120;
+        }
+        while (h_acc <= -120) {
+            uinput_emit(g_umouse_fd, EV_REL, REL_HWHEEL, -1);
+            h_acc += 120;
+        }
+    }
+    uinput_sync(g_umouse_fd);
+    g_last_mouse_ev_ms = now_ms();
+}
+
+static void ukbd_key(uint16_t code, int val) {
+    uinput_emit(g_ukbd_fd, EV_KEY, code, val);
+    uinput_sync(g_ukbd_fd);
+}
+
+static int setup_uinput_mouse(void) {
+    int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
+    if (fd < 0) {
+        perror("open /dev/uinput (mouse)");
+        return -1;
+    }
+    ioctl(fd, UI_SET_EVBIT, EV_KEY);
+    ioctl(fd, UI_SET_KEYBIT, BTN_LEFT);
+    ioctl(fd, UI_SET_KEYBIT, BTN_RIGHT);
+    ioctl(fd, UI_SET_KEYBIT, BTN_MIDDLE);
+
+    ioctl(fd, UI_SET_EVBIT, EV_REL);
+    ioctl(fd, UI_SET_RELBIT, REL_X);
+    ioctl(fd, UI_SET_RELBIT, REL_Y);
+    ioctl(fd, UI_SET_RELBIT, REL_WHEEL);
+    ioctl(fd, UI_SET_RELBIT, REL_HWHEEL);
+    ioctl(fd, UI_SET_RELBIT, REL_WHEEL_HI_RES);
+    ioctl(fd, UI_SET_RELBIT, REL_HWHEEL_HI_RES);
+
+    struct uinput_setup us;
+    memset(&us, 0, sizeof(us));
+    us.id.bustype = BUS_USB;
+    us.id.vendor = 0x18d1;
+    us.id.product = 0x9499;
+    us.id.version = 1;
+    snprintf(us.name, sizeof(us.name), "AuraHacks AirMouse");
+
+    if (ioctl(fd, UI_DEV_SETUP, &us) < 0 || ioctl(fd, UI_DEV_CREATE) < 0) {
+        perror("UI_DEV_CREATE mouse");
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static int setup_uinput_kbd(void) {
+    int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
+    if (fd < 0) {
+        perror("open /dev/uinput (kbd)");
+        return -1;
+    }
+    ioctl(fd, UI_SET_EVBIT, EV_KEY);
+    ioctl(fd, UI_SET_KEYBIT, EV_FRAME_MACRO_1);
+    ioctl(fd, UI_SET_KEYBIT, EV_FRAME_MACRO_2);
+    ioctl(fd, UI_SET_KEYBIT, EV_FRAME_VOL_UP);
+    ioctl(fd, UI_SET_KEYBIT, EV_FRAME_VOL_DOWN);
+    ioctl(fd, UI_SET_KEYBIT, KEY_VOLUMEUP);
+    ioctl(fd, UI_SET_KEYBIT, KEY_VOLUMEDOWN);
+
+    // Match Vendor_18d1_Product_9410.kl so Android maps 353->MACRO_1, 139->MACRO_2, 224/225->VOL
+    struct uinput_setup us;
+    memset(&us, 0, sizeof(us));
+    us.id.bustype = BUS_USB;
+    us.id.vendor = 0x18d1;
+    us.id.product = 0x9410;
+    us.id.version = 1;
+    snprintf(us.name, sizeof(us.name), "AuraHacks FramesBridge");
+
+    if (ioctl(fd, UI_DEV_SETUP, &us) < 0 || ioctl(fd, UI_DEV_CREATE) < 0) {
+        perror("UI_DEV_CREATE kbd");
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static int find_input_device(const char *target_name) {
+    char path[64], name[128];
+    for (int i = 0; i < 32; i++) {
+        snprintf(path, sizeof(path), "/dev/input/event%d", i);
+        int fd = open(path, O_RDONLY | O_NONBLOCK);
+        if (fd < 0) continue;
+        memset(name, 0, sizeof(name));
+        if (ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name) >= 0) {
+            if (strcmp(name, target_name) == 0) {
+                fprintf(stderr, "[aura_inputd] Found '%s' at %s\n", target_name, path);
+                return fd;
+            }
+        }
+        close(fd);
+    }
+    return -1;
+}
+
+static void update_grabs(void) {
+    if (g_tp_fd >= 0) {
+        bool want = (g_cfg.custom_pad_enabled != 0);
+        if (want && !g_tp_grabbed) {
+            if (ioctl(g_tp_fd, EVIOCGRAB, 1) == 0) {
+                g_tp_grabbed = true;
+                fprintf(stderr, "[aura_inputd] Grabbed IQS9150 touchpad\n");
+            }
+        } else if (!want && g_tp_grabbed) {
+            ioctl(g_tp_fd, EVIOCGRAB, 0);
+            g_tp_grabbed = false;
+            fprintf(stderr, "[aura_inputd] Released IQS9150 touchpad\n");
+        }
+    }
+    if (g_kb_fd >= 0) {
+        bool want = (g_cfg.temple_hud_enabled != 0);
+        if (want && !g_kb_grabbed) {
+            if (ioctl(g_kb_fd, EVIOCGRAB, 1) == 0) {
+                g_kb_grabbed = true;
+                fprintf(stderr, "[aura_inputd] Grabbed frames-virtual-keyboard\n");
+            }
+        } else if (!want && g_kb_grabbed) {
+            ioctl(g_kb_fd, EVIOCGRAB, 0);
+            g_kb_grabbed = false;
+            fprintf(stderr, "[aura_inputd] Released frames-virtual-keyboard\n");
+        }
+    }
+}
+
+static void send_client_line(const char *line) {
+    if (g_cli_fd < 0) return;
+    size_t len = strlen(line);
+    ssize_t w = send(g_cli_fd, line, len, MSG_NOSIGNAL | MSG_DONTWAIT);
+    if (w < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+        close(g_cli_fd);
+        g_cli_fd = -1;
+    }
+}
+
+static void send_gesture_event(int gest_id, const char *label) {
+    char buf[128];
+    snprintf(buf, sizeof(buf), "G %d %s\n", gest_id, label);
+    send_client_line(buf);
+}
+
+// ---------------- Touchpad State Machine ----------------
+
+typedef struct {
+    int tracking_id;
+    int x;
+    int y;
+    int start_x;
+    int start_y;
+    int last_x;
+    int last_y;
+    int pressure;
+    int max_pressure;
+    int major;
+    int64_t down_time;
+    bool active;
+    bool just_down;
+    bool is_palm;
+} Slot;
+
+typedef enum {
+    TP_IDLE = 0,
+    TP_SINGLE_CANDIDATE,     // 1 finger down in main area (could be tap, long-press right, or move)
+    TP_BOTTOM_LEFT,          // 1 finger down in bottom-left zone
+    TP_BOTTOM_RIGHT,         // 1 finger down in bottom-right zone
+    TP_SIDE_SCROLL,          // 1 finger down in right side scrollbar
+    TP_MOVE,                 // 1 finger moving cursor in main area
+    TP_LONG_PRESS_FIRED,     // long-press right-click already fired; ignore until lift
+    TP_DOUBLE_TAP_CANDIDATE, // 2nd tap landed within window -> drag on move/hold, or double-click on quick lift
+    TP_DRAGGING,             // BTN_LEFT held down! Air mouse & pad both drag!
+    TP_TWO_FINGER_SCROLL,    // 2 fingers scrolling
+    TP_BOTTOM_HSCROLL,       // 1 finger horizontal scroll along very bottom strip (below L/R click)
+    TP_AIR_TOGGLE,           // 1 finger down in top-left Air Mouse toggle zone
+} TpState;
+
+static Slot g_slots[MAX_SLOTS];
+static int g_cur_slot = 0;
+static TpState g_tp_state = TP_IDLE;
+static int g_primary_slot = -1;
+static bool g_left_btn_held = false;
+static int64_t g_state_start_ms = 0;
+
+// Pending single tap (waiting briefly to distinguish single-tap vs tap-then-tap-and-drag)
+static bool g_pending_tap = false;
+static int64_t g_pending_tap_time = 0;
+static int g_pending_tap_x = 0;
+static int g_pending_tap_y = 0;
+
+// Fractional accumulators for smooth cursor & scrolling
+static float g_move_acc_x = 0.0f, g_move_acc_y = 0.0f;
+static float g_scroll_acc_v = 0.0f, g_scroll_acc_h = 0.0f;
+static float g_two_last_x = 0.0f, g_two_last_y = 0.0f;
+static int g_cand_air_dx = 0, g_cand_air_dy = 0;
+
+// Kinetic scroll inertia (fling momentum)
+static float g_fling_vel_v = 0.0f;
+static float g_fling_vel_h = 0.0f;
+static float g_fling_acc_v = 0.0f;
+static float g_fling_acc_h = 0.0f;
+static bool g_fling_active = false;
+static int64_t g_last_scroll_move_ms = 0;
+static int64_t g_prev_scroll_sample_ms = 0;
+
+static int64_t g_last_overlay_send_ms = 0;
+
+static void stop_scroll_fling(void) {
+    g_fling_active = false;
+    g_fling_vel_v = 0.0f;
+    g_fling_vel_h = 0.0f;
+    g_fling_acc_v = 0.0f;
+    g_fling_acc_h = 0.0f;
+}
+
+static void record_scroll_velocity(int64_t now, float dv, float dh) {
+    if (dv == 0.0f && dh == 0.0f) return;
+    int64_t dt = (g_prev_scroll_sample_ms > 0) ? (now - g_prev_scroll_sample_ms) : 16;
+    if (dt < 4) dt = 4;
+    if (dt > 80) dt = 16;
+    g_prev_scroll_sample_ms = now;
+    g_last_scroll_move_ms = now;
+
+    // Normalize instantaneous velocity to hi-res wheel units per 16ms frame
+    float scale = 16.0f / (float)dt;
+    float inst_v = dv * scale;
+    float inst_h = dh * scale;
+    if (inst_v > 260.0f) inst_v = 260.0f;
+    if (inst_v < -260.0f) inst_v = -260.0f;
+    if (inst_h > 260.0f) inst_h = 260.0f;
+    if (inst_h < -260.0f) inst_h = -260.0f;
+
+    g_fling_vel_v = 0.55f * g_fling_vel_v + 0.45f * inst_v;
+    g_fling_vel_h = 0.55f * g_fling_vel_h + 0.45f * inst_h;
+}
+
+static void release_drag_if_held(void) {
+    if (g_left_btn_held) {
+        mouse_button(BTN_LEFT, 0);
+        g_left_btn_held = false;
+        send_gesture_event(GEST_DRAG_END, "拖动结束");
+    }
+}
+
+static void get_deadzone_margins(float *dz_l, float *dz_r, float *dz_y) {
+    float l = (g_cfg.edge_deadzone > 0) ? (g_cfg.edge_deadzone / 100.0f) : 0.0f;
+    if (l > 0.25f) l = 0.25f;
+    *dz_l = l;
+    *dz_r = l * 0.50f;
+    *dz_y = l * 0.45f;
+}
+
+static bool is_in_edge_deadzone(int x, int y) {
+    if (g_cfg.edge_deadzone <= 0) return false;
+    float dz_l, dz_r, dz_y;
+    get_deadzone_margins(&dz_l, &dz_r, &dz_y);
+    float nx = x / TP_MAX_X;
+    float ny = y / TP_MAX_Y;
+    return (nx < dz_l || nx > (1.0f - dz_r) || ny < dz_y || ny > (1.0f - dz_y));
+}
+
+static bool is_in_air_toggle(int x, int y) {
+    float dz_l, dz_r, dz_y;
+    get_deadzone_margins(&dz_l, &dz_r, &dz_y);
+    float nx = x / TP_MAX_X;
+    float ny = y / TP_MAX_Y;
+    return (nx >= dz_l && nx <= (dz_l + 0.38f) && ny >= dz_y && ny <= (dz_y + 0.13f));
+}
+
+static bool is_in_bottom_hscroll(int x, int y) {
+    (void)x;
+    float dz_l, dz_r, dz_y;
+    get_deadzone_margins(&dz_l, &dz_r, &dz_y);
+    float ny = y / TP_MAX_Y;
+    return (ny >= (1.0f - dz_y - 0.13f) && ny <= (1.0f - dz_y));
+}
+
+static bool is_in_side_scroll(int x, int y) {
+    // Full-height right vertical scrollbar just inside right edge deadzone!
+    float dz_l, dz_r, dz_y;
+    get_deadzone_margins(&dz_l, &dz_r, &dz_y);
+    float nx = x / TP_MAX_X;
+    float ny = y / TP_MAX_Y;
+    float hscroll_top = 1.0f - dz_y - 0.13f;
+    return (nx >= (1.0f - dz_r - 0.18f) && nx <= (1.0f - dz_r) && ny >= dz_y && ny < hscroll_top);
+}
+
+static int count_valid_fingers(int *first_idx, int *second_idx) {
+    int cnt = 0;
+    if (first_idx) *first_idx = -1;
+    if (second_idx) *second_idx = -1;
+    for (int i = 0; i < MAX_SLOTS; i++) {
+        if (g_slots[i].active && !g_slots[i].is_palm) {
+            if (cnt == 0 && first_idx) *first_idx = i;
+            else if (cnt == 1 && second_idx) *second_idx = i;
+            cnt++;
+        }
+    }
+    return cnt;
+}
+
+static void send_touch_overlay_frame(int64_t now, bool force) {
+    if (g_cli_fd < 0) return;
+    if (!force && (now - g_last_overlay_send_ms) < 16) return; // ~60Hz cap
+    g_last_overlay_send_ms = now;
+
+    // Compute long-press progress (0..100) for visual ring
+    int lp_pct = 0;
+    if (g_tp_state == TP_SINGLE_CANDIDATE) {
+        int64_t elapsed = now - g_state_start_ms;
+        if (elapsed > 100 && g_cfg.long_press_ms > 100) {
+            lp_pct = (int)((elapsed - 100) * 100 / (g_cfg.long_press_ms - 100));
+            if (lp_pct < 0) lp_pct = 0;
+            if (lp_pct > 100) lp_pct = 100;
+        }
+    }
+
+    char buf[512];
+    int pos = snprintf(buf, sizeof(buf), "T %d %d %d %d",
+                       (int)g_tp_state, g_left_btn_held ? 1 : 0, lp_pct,
+                       g_cfg.air_mouse_enabled ? 1 : 0);
+    int n_active = 0;
+    for (int i = 0; i < MAX_SLOTS; i++) {
+        if (g_slots[i].active) n_active++;
+    }
+    pos += snprintf(buf + pos, sizeof(buf) - pos, " %d", n_active);
+    for (int i = 0; i < MAX_SLOTS; i++) {
+        if (g_slots[i].active) {
+            pos += snprintf(buf + pos, sizeof(buf) - pos, " %d,%d,%d,%d,%d,%d",
+                            i, g_slots[i].x, g_slots[i].y, g_slots[i].pressure,
+                            g_slots[i].major, g_slots[i].is_palm ? 1 : 0);
+        }
+    }
+    pos += snprintf(buf + pos, sizeof(buf) - pos, "\n");
+    send_client_line(buf);
+}
+
+static void process_tp_syn(int64_t now) {
+    // 0. Initialize start/last coordinates cleanly on newly pressed slots + Edge Palm Deadzone!
+    for (int i = 0; i < MAX_SLOTS; i++) {
+        if (g_slots[i].active && g_slots[i].just_down) {
+            g_slots[i].start_x = g_slots[i].last_x = g_slots[i].x;
+            g_slots[i].start_y = g_slots[i].last_y = g_slots[i].y;
+            g_slots[i].just_down = false;
+            if (is_in_edge_deadzone(g_slots[i].x, g_slots[i].y)) {
+                g_slots[i].is_palm = true;
+                send_gesture_event(GEST_PALM_REJECT, "边缘防误触");
+            }
+        }
+    }
+
+    // 1. Backup flat-palm rejection on large center slaps or >= 4 simultaneous contacts
+    int total_raw = 0;
+    for (int i = 0; i < MAX_SLOTS; i++) {
+        if (g_slots[i].active) total_raw++;
+    }
+    for (int i = 0; i < MAX_SLOTS; i++) {
+        if (!g_slots[i].active || g_slots[i].is_palm) continue;
+        if (g_slots[i].major > g_cfg.palm_max_major || total_raw >= 4) {
+            g_slots[i].is_palm = true;
+            send_gesture_event(GEST_PALM_REJECT, "掌心防误触");
+        }
+    }
+
+    int f1 = -1, f2 = -1;
+    int n_valid = count_valid_fingers(&f1, &f2);
+
+    // 2. Transitions when all valid fingers lifted
+    if (n_valid == 0) {
+        if (g_tp_state == TP_AIR_TOGGLE) {
+            g_cfg.air_mouse_enabled = g_cfg.air_mouse_enabled ? 0 : 1;
+            fprintf(stderr, "[aura_inputd] Top-left toggle -> air_mouse=%d\n", g_cfg.air_mouse_enabled);
+            send_client_line(g_cfg.air_mouse_enabled ? "AIR_STATE 1\n" : "AIR_STATE 0\n");
+            send_gesture_event(GEST_AIR_MOUSE_TOGGLE,
+                               g_cfg.air_mouse_enabled ? "空鼠已开启" : "空鼠已关闭");
+        } else if (g_tp_state == TP_SINGLE_CANDIDATE) {
+            Slot *s = (g_primary_slot >= 0) ? &g_slots[g_primary_slot] : NULL;
+            int64_t dur = now - g_state_start_ms;
+            if (dur < 280 && s && s->max_pressure >= g_cfg.palm_min_pressure) {
+                // Short window distinguishes single left-click vs double-tap-and-drag on touchpad!
+                g_pending_tap = true;
+                g_pending_tap_time = now;
+                g_pending_tap_x = s->x;
+                g_pending_tap_y = s->y;
+            }
+        } else if (g_tp_state == TP_DOUBLE_TAP_CANDIDATE) {
+            mouse_click(BTN_LEFT);
+            usleep(40000);
+            mouse_click(BTN_LEFT);
+            send_gesture_event(GEST_DOUBLE_CLICK, "双击");
+        } else if (g_tp_state == TP_DRAGGING) {
+            release_drag_if_held();
+        } else if (g_tp_state == TP_SIDE_SCROLL || g_tp_state == TP_BOTTOM_HSCROLL || g_tp_state == TP_TWO_FINGER_SCROLL) {
+            if (g_cfg.scroll_inertia && (now - g_last_scroll_move_ms) <= 85 &&
+                (fabsf(g_fling_vel_v) >= 7.0f || fabsf(g_fling_vel_h) >= 7.0f)) {
+                g_fling_active = true;
+                g_fling_acc_v = 0.0f;
+                g_fling_acc_h = 0.0f;
+            } else {
+                stop_scroll_fling();
+            }
+        }
+
+        g_tp_state = TP_IDLE;
+        g_primary_slot = -1;
+        g_prev_scroll_sample_ms = 0;
+        g_cand_air_dx = g_cand_air_dy = 0;
+        g_move_acc_x = g_move_acc_y = 0.0f;
+        g_scroll_acc_v = g_scroll_acc_h = 0.0f;
+        send_touch_overlay_frame(now, true);
+        return;
+    }
+
+    // 2b. Three valid fingers down briefly -> Recenter cursor!
+    if (n_valid == 3 && g_tp_state != TP_DRAGGING && g_tp_state != TP_LONG_PRESS_FIRED) {
+        g_pending_tap = false;
+        g_tp_state = TP_LONG_PRESS_FIRED; // consume until lift
+        recenter_virtual_cursor();
+        send_gesture_event(GEST_RECENTER_CURSOR, "三指光标回中");
+        send_touch_overlay_frame(now, true);
+        return;
+    }
+
+    // 3. Two valid fingers -> 2-finger V/H scroll (unless actively dragging)
+    if (n_valid >= 2 && g_tp_state != TP_DRAGGING) {
+        float cx = 0.5f * (g_slots[f1].x + g_slots[f2].x);
+        float cy = 0.5f * (g_slots[f1].y + g_slots[f2].y);
+        if (g_tp_state != TP_TWO_FINGER_SCROLL) {
+            g_pending_tap = false;
+            g_tp_state = TP_TWO_FINGER_SCROLL;
+            g_two_last_x = cx;
+            g_two_last_y = cy;
+            g_scroll_acc_v = g_scroll_acc_h = 0.0f;
+            send_gesture_event(GEST_TWO_FINGER_SCROLL, "双指滚动");
+        } else {
+            float dx = cx - g_two_last_x;
+            float dy = cy - g_two_last_y;
+            g_two_last_x = cx;
+            g_two_last_y = cy;
+            float sign = g_cfg.invert_scroll ? -1.0f : 1.0f;
+            float dv = dy * 0.45f * g_cfg.scroll_sensitivity * sign;
+            float dh = -dx * 0.45f * g_cfg.scroll_sensitivity * sign;
+            record_scroll_velocity(now, dv, dh);
+            g_scroll_acc_v += dv;
+            g_scroll_acc_h += dh;
+            int vi = (int)g_scroll_acc_v;
+            int hi = (int)g_scroll_acc_h;
+            if (vi != 0 || hi != 0) {
+                g_scroll_acc_v -= vi;
+                g_scroll_acc_h -= hi;
+                mouse_wheel(vi, hi);
+            }
+        }
+        send_touch_overlay_frame(now, false);
+        return;
+    }
+
+    // 4. Single valid finger
+    Slot *s = &g_slots[f1];
+    int dx_raw = s->x - s->last_x;
+    int dy_raw = s->y - s->last_y;
+    s->last_x = s->x;
+    s->last_y = s->y;
+
+    if (g_tp_state == TP_IDLE) {
+        // Instant touch-brake: touching pad anywhere immediately stops kinetic scroll coasting!
+        stop_scroll_fling();
+        g_prev_scroll_sample_ms = now;
+        g_primary_slot = f1;
+        g_state_start_ms = now;
+        s->start_x = s->x;
+        s->start_y = s->y;
+        g_move_acc_x = g_move_acc_y = 0.0f;
+        g_scroll_acc_v = g_scroll_acc_h = 0.0f;
+
+        g_cand_air_dx = g_cand_air_dy = 0;
+        if (is_in_air_toggle(s->x, s->y)) {
+            g_pending_tap = false;
+            g_tp_state = TP_AIR_TOGGLE;
+        } else if (is_in_bottom_hscroll(s->x, s->y)) {
+            g_pending_tap = false;
+            g_tp_state = TP_BOTTOM_HSCROLL;
+            send_gesture_event(GEST_BOTTOM_HSCROLL, "底部左右滑");
+        } else if (is_in_side_scroll(s->x, s->y)) {
+            g_pending_tap = false;
+            g_tp_state = TP_SIDE_SCROLL;
+            send_gesture_event(GEST_SIDE_SCROLL, "侧边上下滑");
+        } else if (g_pending_tap && (now - g_pending_tap_time) <= 260) {
+            // Second tap landed within double-tap-drag window (pure trackpad mode)
+            int dist_x = abs(s->x - g_pending_tap_x);
+            int dist_y = abs(s->y - g_pending_tap_y);
+            if (dist_x < 350 && dist_y < 450) {
+                g_pending_tap = false;
+                g_tp_state = TP_DOUBLE_TAP_CANDIDATE;
+            } else {
+                g_pending_tap = false;
+                mouse_click(BTN_LEFT);
+                send_gesture_event(GEST_LEFT_CLICK, "左键单击");
+                g_tp_state = TP_SINGLE_CANDIDATE;
+            }
+        } else {
+            if (g_pending_tap) {
+                g_pending_tap = false;
+                mouse_click(BTN_LEFT);
+                send_gesture_event(GEST_LEFT_CLICK, "左键单击");
+            }
+            g_tp_state = TP_SINGLE_CANDIDATE;
+        }
+        send_touch_overlay_frame(now, true);
+        return;
+    }
+
+    // Active single-finger states
+    int total_dx = abs(s->x - s->start_x);
+    int total_dy = abs(s->y - s->start_y);
+    int total_dist = (int)hypotf((float)total_dx, (float)total_dy);
+
+    switch (g_tp_state) {
+        case TP_SIDE_SCROLL: {
+            float sign = g_cfg.invert_scroll ? -1.0f : 1.0f;
+            float dv = dy_raw * 0.55f * g_cfg.scroll_sensitivity * sign;
+            record_scroll_velocity(now, dv, 0.0f);
+            g_scroll_acc_v += dv;
+            int vi = (int)g_scroll_acc_v;
+            if (vi != 0) {
+                g_scroll_acc_v -= vi;
+                mouse_wheel(vi, 0);
+            }
+            break;
+        }
+
+        case TP_AIR_TOGGLE:
+            // If finger slides (> 65 raw units) out of toggle box, switch to normal cursor move
+            if (total_dist > 65) {
+                g_tp_state = TP_MOVE;
+                send_touch_overlay_frame(now, true);
+                return;
+            }
+            break;
+
+        case TP_BOTTOM_HSCROLL: {
+            float sign = g_cfg.invert_scroll ? -1.0f : 1.0f;
+            float dh = -dx_raw * 0.55f * g_cfg.scroll_sensitivity * sign;
+            record_scroll_velocity(now, 0.0f, dh);
+            g_scroll_acc_h += dh;
+            int hi = (int)g_scroll_acc_h;
+            if (hi != 0) {
+                g_scroll_acc_h -= hi;
+                mouse_wheel(0, hi);
+            }
+            break;
+        }
+
+        case TP_SINGLE_CANDIDATE:
+            if (total_dist > 55) {
+                // Single-finger slide on touchpad ALWAYS moves the cursor (never drags)!
+                // Touchpad drag = double-tap-and-drag; Air Mouse drag = hold finger still + wave Puck!
+                g_tp_state = TP_MOVE;
+                if (g_cand_air_dx != 0 || g_cand_air_dy != 0) {
+                    mouse_move(g_cand_air_dx, g_cand_air_dy);
+                    g_cand_air_dx = g_cand_air_dy = 0;
+                }
+                float scale = 0.65f * g_cfg.pad_sensitivity;
+                g_move_acc_x += dx_raw * scale;
+                g_move_acc_y += dy_raw * scale;
+                int mx = (int)g_move_acc_x;
+                int my = (int)g_move_acc_y;
+                if (mx != 0 || my != 0) {
+                    g_move_acc_x -= mx;
+                    g_move_acc_y -= my;
+                    mouse_move(mx, my);
+                }
+                send_touch_overlay_frame(now, true);
+                return;
+            }
+            break;
+
+        case TP_DOUBLE_TAP_CANDIDATE:
+            // Move slightly OR hold >110ms -> engage DRAG (BTN_LEFT down)!
+            if (total_dist > 28 || (now - g_state_start_ms) >= 110) {
+                mouse_button(BTN_LEFT, 1);
+                g_left_btn_held = true;
+                g_tp_state = TP_DRAGGING;
+                send_gesture_event(GEST_DRAG_START, "双击拖动中");
+            }
+            break;
+
+        case TP_MOVE:
+        case TP_DRAGGING: {
+            // Fine cursor move on touchpad (works alongside Air Mouse gyro!)
+            float scale = 0.65f * g_cfg.pad_sensitivity;
+            g_move_acc_x += dx_raw * scale;
+            g_move_acc_y += dy_raw * scale;
+            int mx = (int)g_move_acc_x;
+            int my = (int)g_move_acc_y;
+            if (mx != 0 || my != 0) {
+                g_move_acc_x -= mx;
+                g_move_acc_y -= my;
+                mouse_move(mx, my);
+            }
+            break;
+        }
+
+        default:
+            break;
+    }
+
+    send_touch_overlay_frame(now, false);
+}
+
+static void handle_tp_event(const struct input_event *ev, int64_t now) {
+    if (ev->type == EV_ABS) {
+        if (ev->code == ABS_MT_SLOT) {
+            if (ev->value >= 0 && ev->value < MAX_SLOTS) g_cur_slot = ev->value;
+        } else {
+            Slot *s = &g_slots[g_cur_slot];
+            switch (ev->code) {
+                case ABS_MT_TRACKING_ID:
+                    s->tracking_id = ev->value;
+                    if (ev->value >= 0) {
+                        s->active = true;
+                        s->just_down = true;
+                        s->is_palm = false;
+                        s->down_time = now;
+                        s->pressure = 0;
+                        s->max_pressure = 0;
+                        s->major = 0;
+                    } else {
+                        s->active = false;
+                        s->just_down = false;
+                        s->is_palm = false;
+                    }
+                    break;
+                case ABS_MT_POSITION_X:
+                    s->x = ev->value;
+                    break;
+                case ABS_MT_POSITION_Y:
+                    s->y = ev->value;
+                    break;
+                case ABS_MT_PRESSURE:
+                    s->pressure = ev->value;
+                    if (ev->value > s->max_pressure) s->max_pressure = ev->value;
+                    break;
+                case ABS_MT_TOUCH_MAJOR:
+                    s->major = ev->value;
+                    break;
+            }
+        }
+    } else if (ev->type == EV_SYN && ev->code == SYN_REPORT) {
+        process_tp_syn(now);
+    }
+}
+
+// ---------------- Temple Button State Machine (frames-virtual-keyboard) ----------------
+
+static bool g_macro1_down = false;
+static bool g_macro1_forwarded_long = false;
+static int64_t g_macro1_down_ms = 0;
+
+static int g_vol_held_dir = 0; // +1 for UP, -1 for DOWN, 0 none
+static int64_t g_vol_next_repeat_ms = 0;
+
+static void handle_kb_event(const struct input_event *ev, int64_t now) {
+    if (ev->type != EV_KEY) return;
+
+    // If Android HUD app isn't connected, pass everything straight through safely!
+    if (g_cli_fd < 0) {
+        ukbd_key(ev->code, ev->value);
+        return;
+    }
+
+    if (ev->code == EV_FRAME_MACRO_2) {
+        // Home button: always pass through untouched
+        ukbd_key(ev->code, ev->value);
+        return;
+    }
+
+    if (ev->code == EV_FRAME_MACRO_1) {
+        if (ev->value == 1) {
+            g_macro1_down = true;
+            g_macro1_forwarded_long = false;
+            g_macro1_down_ms = now;
+        } else if (ev->value == 0) {
+            if (g_macro1_down) {
+                if (g_macro1_forwarded_long) {
+                    // Finish forwarded long-press (Recenter)
+                    ukbd_key(EV_FRAME_MACRO_1, 0);
+                } else {
+                    // Short press -> cycle 3-mode XREAL HUD!
+                    fprintf(stderr, "[aura_inputd] Temple MACRO_1 short -> K CYCLE\n");
+                    send_client_line("K CYCLE\n");
+                }
+            }
+            g_macro1_down = false;
+            g_macro1_forwarded_long = false;
+        }
+        return;
+    }
+
+    if (ev->code == EV_FRAME_VOL_UP || ev->code == KEY_VOLUMEUP) {
+        if (ev->value == 1) {
+            fprintf(stderr, "[aura_inputd] Temple VOL_UP -> K UP\n");
+            send_client_line("K UP\n");
+            g_vol_held_dir = 1;
+            g_vol_next_repeat_ms = now + 380;
+        } else if (ev->value == 0) {
+            if (g_vol_held_dir == 1) g_vol_held_dir = 0;
+        }
+        return;
+    }
+
+    if (ev->code == EV_FRAME_VOL_DOWN || ev->code == KEY_VOLUMEDOWN) {
+        if (ev->value == 1) {
+            fprintf(stderr, "[aura_inputd] Temple VOL_DOWN -> K DOWN\n");
+            send_client_line("K DOWN\n");
+            g_vol_held_dir = -1;
+            g_vol_next_repeat_ms = now + 380;
+        } else if (ev->value == 0) {
+            if (g_vol_held_dir == -1) g_vol_held_dir = 0;
+        }
+        return;
+    }
+
+    // Any other key: pass through
+    ukbd_key(ev->code, ev->value);
+}
+
+// ---------------- Passive Physical Puck Side Button Monitor (NO EVIOCGRAB) ----------------
+// Supports single-handed blind air-mouse recenter via:
+//   - Double-press Puck Vol- or Vol+ (<= 380ms) -> recenters + restores volume steps
+//   - Chord / quick rock of Vol+ & Vol- (<= 320ms) -> recenters (net 0 volume change)
+//   - Long-press Puck KEY_BACK / KEY_OK / KEY_KPMINUS (>= 450ms) -> recenters
+static int64_t g_puck_last_vol_dn_ms = 0;
+static int64_t g_puck_last_vol_up_ms = 0;
+static bool g_puck_vol_dn_held = false;
+static bool g_puck_vol_up_held = false;
+static bool g_puck_aux_held = false;
+static bool g_puck_aux_fired = false;
+static int64_t g_puck_aux_down_ms = 0;
+static int64_t g_puck_last_recenter_ms = 0;
+
+static void trigger_puck_btn_recenter(int64_t now, int vol_restore_steps) {
+    if ((now - g_puck_last_recenter_ms) < 700) return;
+    g_puck_last_recenter_ms = now;
+    fprintf(stderr, "[aura_inputd] Puck physical button -> RECENTER_CURSOR (vol_restore=%d)\n", vol_restore_steps);
+    recenter_virtual_cursor();
+    send_gesture_event(GEST_RECENTER_CURSOR, "侧键光标回中");
+    char buf[64];
+    snprintf(buf, sizeof(buf), "K RECENTER_HAPTIC %d\n", vol_restore_steps);
+    send_client_line(buf);
+}
+
+static void handle_puck_btn_event(const struct input_event *ev, int64_t now) {
+    if (ev->type != EV_KEY || !g_cfg.puck_btn_recenter) return;
+    if (ev->code == KEY_VOLUMEDOWN) {
+        if (ev->value == 1) {
+            g_puck_vol_dn_held = true;
+            if (g_puck_vol_up_held || (g_puck_last_vol_up_ms > 0 && (now - g_puck_last_vol_up_ms) <= 320)) {
+                g_puck_last_vol_up_ms = 0;
+                g_puck_last_vol_dn_ms = 0;
+                trigger_puck_btn_recenter(now, 0);
+            } else if (g_puck_last_vol_dn_ms > 0 && (now - g_puck_last_vol_dn_ms) <= 380) {
+                g_puck_last_vol_dn_ms = 0;
+                trigger_puck_btn_recenter(now, +2);
+            } else {
+                g_puck_last_vol_dn_ms = now;
+            }
+        } else if (ev->value == 0) {
+            g_puck_vol_dn_held = false;
+        }
+    } else if (ev->code == KEY_VOLUMEUP) {
+        if (ev->value == 1) {
+            g_puck_vol_up_held = true;
+            if (g_puck_vol_dn_held || (g_puck_last_vol_dn_ms > 0 && (now - g_puck_last_vol_dn_ms) <= 320)) {
+                g_puck_last_vol_up_ms = 0;
+                g_puck_last_vol_dn_ms = 0;
+                trigger_puck_btn_recenter(now, 0);
+            } else if (g_puck_last_vol_up_ms > 0 && (now - g_puck_last_vol_up_ms) <= 380) {
+                g_puck_last_vol_up_ms = 0;
+                trigger_puck_btn_recenter(now, -2);
+            } else {
+                g_puck_last_vol_up_ms = now;
+            }
+        } else if (ev->value == 0) {
+            g_puck_vol_up_held = false;
+        }
+    } else if (ev->code == KEY_BACK || ev->code == KEY_OK || ev->code == KEY_KPMINUS) {
+        if (ev->value == 1) {
+            g_puck_aux_held = true;
+            g_puck_aux_fired = false;
+            g_puck_aux_down_ms = now;
+        } else if (ev->value == 0) {
+            g_puck_aux_held = false;
+            g_puck_aux_fired = false;
+        }
+    }
+}
+
+// ---------------- Periodic Timers ----------------
+
+static void tick_timers(int64_t now) {
+    // 1. Pending single-tap expiration -> fire left click (snappy 210ms window)
+    if (g_pending_tap && (now - g_pending_tap_time) >= 210) {
+        g_pending_tap = false;
+        mouse_click(BTN_LEFT);
+        send_gesture_event(GEST_LEFT_CLICK, "左键单击");
+    }
+
+    // 2. Long-press in main area -> Right Click!
+    if (g_tp_state == TP_SINGLE_CANDIDATE) {
+        int64_t elapsed = now - g_state_start_ms;
+        if (elapsed >= g_cfg.long_press_ms) {
+            mouse_click(BTN_RIGHT);
+            g_tp_state = TP_LONG_PRESS_FIRED;
+            send_gesture_event(GEST_LONG_PRESS_RIGHT, "长按右键");
+            send_touch_overlay_frame(now, true);
+        } else if (elapsed > 100) {
+            // Update visual long-press progress ring
+            send_touch_overlay_frame(now, false);
+        }
+    }
+
+    // 3. Double-tap hold timeout -> engage drag even if finger hasn't moved yet
+    if (g_tp_state == TP_DOUBLE_TAP_CANDIDATE && (now - g_state_start_ms) >= 120) {
+        mouse_button(BTN_LEFT, 1);
+        g_left_btn_held = true;
+        g_tp_state = TP_DRAGGING;
+        send_gesture_event(GEST_DRAG_START, "双击拖动中");
+        send_touch_overlay_frame(now, true);
+    }
+
+    // 4. Temple MACRO_1 long press (>= 550ms) -> forward to system for Recenter
+    if (g_macro1_down && !g_macro1_forwarded_long && (now - g_macro1_down_ms) >= 550) {
+        g_macro1_forwarded_long = true;
+        g_cur_x = 0.0f;
+        g_cur_y = 0.0f;
+        ukbd_key(EV_FRAME_MACRO_1, 1);
+        fprintf(stderr, "[aura_inputd] Temple MACRO_1 long -> RECENTER\n");
+        send_client_line("K RECENTER\n");
+    }
+
+    // 5. Temple +/- hold repeat
+    if (g_vol_held_dir != 0 && now >= g_vol_next_repeat_ms) {
+        send_client_line(g_vol_held_dir > 0 ? "K UP\n" : "K DOWN\n");
+        g_vol_next_repeat_ms = now + 170;
+    }
+
+    // 5b. Puck physical aux button long press (>= 450ms) -> recenter air mouse
+    if (g_cfg.puck_btn_recenter && g_puck_aux_held && !g_puck_aux_fired && (now - g_puck_aux_down_ms) >= 450) {
+        g_puck_aux_fired = true;
+        trigger_puck_btn_recenter(now, 0);
+    }
+
+    // 6. Smooth 62.5Hz Kinetic Scroll Inertia (Fling Momentum)
+    static int64_t s_last_fling_tick = 0;
+    if (g_fling_active && (now - s_last_fling_tick) >= 14) {
+        s_last_fling_tick = now;
+        g_fling_acc_v += g_fling_vel_v;
+        g_fling_acc_h += g_fling_vel_h;
+        int vi = (int)g_fling_acc_v;
+        int hi = (int)g_fling_acc_h;
+        if (vi != 0 || hi != 0) {
+            g_fling_acc_v -= vi;
+            g_fling_acc_h -= hi;
+            mouse_wheel(vi, hi);
+        }
+        // Smooth natural friction (~0.925 per 16ms frame)
+        g_fling_vel_v *= 0.925f;
+        g_fling_vel_h *= 0.925f;
+        if (fabsf(g_fling_vel_v) < 1.4f) g_fling_vel_v = 0.0f;
+        if (fabsf(g_fling_vel_h) < 1.4f) g_fling_vel_h = 0.0f;
+        if (g_fling_vel_v == 0.0f && g_fling_vel_h == 0.0f) {
+            g_fling_active = false;
+        }
+    }
+
+    // 7. Hand-Gesture Lock Keepalive: prevents Android XR's ~4.5s/8.7s mouse-idle timer
+    //    from reverting input_pointer=4 (MOUSE) back to 1 (RAYCAST_HANDS)!
+    //    Emits a zero-net-displacement (+1 / -1) pulse across adjacent ticks.
+    if (g_hand_disabled) {
+        if (g_keepalive_phase == 1) {
+            g_keepalive_phase = 0;
+            uinput_emit(g_umouse_fd, EV_REL, REL_X, -1);
+            uinput_sync(g_umouse_fd);
+            g_last_mouse_ev_ms = now;
+        } else if ((now - g_last_mouse_ev_ms) >= 550) {
+            g_keepalive_phase = 1;
+            uinput_emit(g_umouse_fd, EV_REL, REL_X, 1);
+            uinput_sync(g_umouse_fd);
+            g_last_mouse_ev_ms = now;
+        }
+    } else {
+        g_keepalive_phase = 0;
+    }
+}
+
+// ---------------- Client Command Parser ----------------
+
+static char g_rx_buf[4096];
+static size_t g_rx_len = 0;
+
+static bool write_sysfs_str(const char *path, const char *val) {
+    int fd = open(path, O_WRONLY);
+    if (fd < 0) return false;
+    size_t len = strlen(val);
+    ssize_t w = write(fd, val, len);
+    close(fd);
+    return w == (ssize_t)len;
+}
+
+static bool read_sysfs_str(const char *path, char *buf, size_t cap) {
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return false;
+    ssize_t r = read(fd, buf, cap - 1);
+    close(fd);
+    if (r < 0) return false;
+    buf[r] = '\0';
+    while (r > 0 && (buf[r - 1] == '\n' || buf[r - 1] == '\r' || buf[r - 1] == ' ')) {
+        buf[--r] = '\0';
+    }
+    return true;
+}
+
+static void send_battery_status(void) {
+    char cap[16] = "?", status[32] = "Unknown", bcur[32] = "0", ucur[32] = "0";
+    char temp[16] = "0", en[16] = "0", endt[16] = "80";
+    read_sysfs_str("/sys/class/power_supply/battery/capacity", cap, sizeof(cap));
+    read_sysfs_str("/sys/class/power_supply/battery/status", status, sizeof(status));
+    read_sysfs_str("/sys/class/power_supply/battery/current_now", bcur, sizeof(bcur));
+    read_sysfs_str("/sys/class/power_supply/usb-2/current_now", ucur, sizeof(ucur));
+    read_sysfs_str("/sys/class/power_supply/battery/temp", temp, sizeof(temp));
+    read_sysfs_str("/sys/class/qcom-battery/charge_control_en", en, sizeof(en));
+    read_sysfs_str("/sys/class/power_supply/battery/charge_control_end_threshold", endt, sizeof(endt));
+    // Replace any spaces inside status (e.g. "Not charging") with underscores for single-token parsing
+    for (char *p = status; *p; p++) {
+        if (*p == ' ') *p = '_';
+    }
+    int batt_ma = atoi(bcur) / 1000;
+    int usb_ma = atoi(ucur) / 1000;
+    char out[256];
+    snprintf(out, sizeof(out), "BATT_STAT %s %s %d %d %s %s %s\n",
+             cap, status, batt_ma, usb_ma, temp, en, endt);
+    send_client_line(out);
+}
+
+static void apply_bypass_charging(int enable, int end_pct) {
+    if (end_pct < 50) end_pct = 50;
+    if (end_pct > 95) end_pct = 95;
+    int start_pct = end_pct - 10;
+    if (start_pct < 40) start_pct = 40;
+
+    char start_s[16], end_s[16];
+    snprintf(start_s, sizeof(start_s), "%d", start_pct);
+    snprintf(end_s, sizeof(end_s), "%d", end_pct);
+
+    bool ok = true;
+    if (enable) {
+        // True Qualcomm PMIC GLINK hardware bypass: stop battery charging at >= end_pct
+        // while keeping external USB-C power feeding VPH_PWR directly, plus gentle 500mA cap below threshold.
+        ok &= write_sysfs_str("/sys/class/power_supply/battery/charge_control_start_threshold", start_s);
+        ok &= write_sysfs_str("/sys/class/power_supply/battery/charge_control_end_threshold", end_s);
+        ok &= write_sysfs_str("/sys/class/qcom-battery/charge_control_en", "1");
+        write_sysfs_str("/sys/class/qcom-battery/restrict_cur", "500000");
+        write_sysfs_str("/sys/class/qcom-battery/restrict_chg", "1");
+    } else {
+        ok &= write_sysfs_str("/sys/class/qcom-battery/charge_control_en", "0");
+        write_sysfs_str("/sys/class/qcom-battery/restrict_chg", "0");
+    }
+
+    // Persist preference for KernelSU /data/adb/service.d/99_aurahacks.sh boot auto-apply
+    FILE *fp = fopen("/data/adb/aurahacks/bypass.conf", "w");
+    if (fp) {
+        fprintf(fp, "%d %d\n", enable ? 1 : 0, end_pct);
+        fclose(fp);
+    }
+    fprintf(stderr, "[aura_inputd] BYPASS en=%d end=%d%% start=%d%% ok=%d\n",
+            enable, end_pct, start_pct, ok ? 1 : 0);
+    send_battery_status();
+}
+
+static void handle_client_command(const char *line) {
+    // High-frequency Air Mouse gyro delta: "M <dx> <dy>"
+    if (line[0] == 'M' && line[1] == ' ') {
+        if (!g_cfg.air_mouse_enabled) return;
+        if (g_cfg.air_mouse_touch_clutch && count_valid_fingers(NULL, NULL) == 0) return;
+        int dx = 0, dy = 0;
+        if (sscanf(line + 2, "%d %d", &dx, &dy) == 2) {
+            if (g_tp_state == TP_SINGLE_CANDIDATE && !g_cfg.air_mouse_touch_clutch) {
+                // Click stabilization + hold-finger-and-move-AirMouse -> Air Mouse DRAG!
+                g_cand_air_dx += dx;
+                g_cand_air_dy += dy;
+                if (hypotf((float)g_cand_air_dx, (float)g_cand_air_dy) >= 55.0f) {
+                    mouse_button(BTN_LEFT, 1);
+                    g_left_btn_held = true;
+                    g_tp_state = TP_DRAGGING;
+                    send_gesture_event(GEST_DRAG_START, "空鼠拖动中");
+                    send_touch_overlay_frame(now_ms(), true);
+                    mouse_move(g_cand_air_dx, g_cand_air_dy);
+                    g_cand_air_dx = g_cand_air_dy = 0;
+                }
+            } else {
+                mouse_move(dx, dy);
+            }
+        }
+        return;
+    }
+
+    // High-frequency Glasses Head IMU rotation delta: "H <hdx> <hdy>"
+    if (line[0] == 'H' && line[1] == ' ') {
+        int hdx = 0, hdy = 0;
+        if (sscanf(line + 2, "%d %d", &hdx, &hdy) == 2) {
+            handle_head_delta(hdx, hdy);
+        }
+        return;
+    }
+
+    // Dimming step injection via virtual frames keyboard: "DIM <taps>"
+    if (strncmp(line, "DIM ", 4) == 0) {
+        int taps = atoi(line + 4);
+        if (taps < 1) taps = 1;
+        if (taps > 4) taps = 4;
+        for (int i = 0; i < taps; i++) {
+            ukbd_key(EV_FRAME_MACRO_1, 1);
+            usleep(45000);
+            ukbd_key(EV_FRAME_MACRO_1, 0);
+            if (i + 1 < taps) usleep(90000);
+        }
+        return;
+    }
+
+    // Hand-tracking disable via MOUSE lock + continuous keepalive: "HAND <1=disable|0=enable>"
+    if (strncmp(line, "HAND ", 5) == 0) {
+        int disable = atoi(line + 5) != 0;
+        g_hand_disabled = (disable != 0);
+        g_keepalive_phase = 0;
+        fprintf(stderr, "[aura_inputd] HAND %d (Mouse-Lock + Keepalive)\n", disable);
+        const char *cmd = disable
+            ? "settings put system input_pointer 4; "
+              "settings put system show_hand_ray 0; "
+              "settings put system hand_tracking_enabled 0; "
+              "settings put system pointer_pinch_confirmation_enabled 0; "
+              "settings put system auto_switch_hand_controllers 0; "
+              "settings put system multimodal_transition_sensitivity 0; "
+              "settings put secure is_double_pinch_to_select_enabled 0; "
+              "device_config put com_android_xr com.android.xr.flags.disable_input_transitions_framework true"
+            : "settings put system show_hand_ray 1; "
+              "settings put system hand_tracking_enabled 1; "
+              "settings put system pointer_pinch_confirmation_enabled 1; "
+              "settings put system auto_switch_hand_controllers 1; "
+              "settings put system multimodal_transition_sensitivity 1; "
+              "settings put secure is_double_pinch_to_select_enabled 1; "
+              "device_config delete com_android_xr com.android.xr.flags.disable_input_transitions_framework; "
+              "settings put system input_pointer 1";
+        run_shell_bg(cmd);
+        if (disable) {
+            mouse_move_raw(1, 0);
+            mouse_move_raw(-1, 0);
+        }
+        send_client_line(disable ? "HAND_STATE 1\n" : "HAND_STATE 0\n");
+        return;
+    }
+
+    // Fast watchdog re-lock back to MOUSE (4) if hands attempt to hijack focus
+    if (strncmp(line, "LOCK_MOUSE", 10) == 0) {
+        run_shell_bg("settings put system input_pointer 4");
+        mouse_move_raw(1, 0);
+        mouse_move_raw(-1, 0);
+        return;
+    }
+
+    // Recenter Air Mouse virtual viewport & native XR mouse cursor
+    if (strncmp(line, "RECENTER_CURSOR", 15) == 0) {
+        recenter_virtual_cursor();
+        send_gesture_event(GEST_RECENTER_CURSOR, "光标已回中");
+        send_client_line("K RECENTER_HAPTIC 0\n");
+        return;
+    }
+    if (strncmp(line, "RECENTER_SHAKE", 14) == 0) {
+        recenter_virtual_cursor();
+        send_gesture_event(GEST_RECENTER_CURSOR, "甩腕光标回中");
+        send_client_line("K RECENTER_HAPTIC 0\n");
+        return;
+    }
+
+    // System-wide Multi Audio Focus (enables simultaneous multi-video playback with mixed audio!)
+    if (strncmp(line, "MULTI_AUDIO ", 12) == 0) {
+        int en = atoi(line + 12) != 0;
+        fprintf(stderr, "[aura_inputd] MULTI_AUDIO %d\n", en);
+        const char *cmd = en
+            ? "settings put system multi_audio_focus_enabled 1; service call audio 153 i32 1"
+            : "settings put system multi_audio_focus_enabled 0; service call audio 153 i32 0";
+        run_shell_bg(cmd);
+        return;
+    }
+
+    // Root hardware bypass charging control: "BYPASS <0|1> <end_pct>"
+    if (strncmp(line, "BYPASS ", 7) == 0) {
+        int en = 0, end_pct = 80;
+        sscanf(line + 7, "%d %d", &en, &end_pct);
+        apply_bypass_charging(en != 0, end_pct);
+        return;
+    }
+
+    if (strncmp(line, "BATT_QUERY", 10) == 0) {
+        send_battery_status();
+        return;
+    }
+
+    // Root 60/72/90Hz refresh rate switcher via KernelSU xr-hz: "HZ <auto|60|72|90>"
+    if (strncmp(line, "HZ ", 3) == 0) {
+        char mode[16] = "auto";
+        if (sscanf(line + 3, "%15s", mode) == 1) {
+            if (strcmp(mode, "auto") == 0 || strcmp(mode, "60") == 0 ||
+                strcmp(mode, "72") == 0 || strcmp(mode, "90") == 0) {
+                fprintf(stderr, "[aura_inputd] HZ %s\n", mode);
+                char hz_cmd[64];
+                snprintf(hz_cmd, sizeof(hz_cmd), "/data/adb/ksu/bin/xr-hz %s", mode);
+                run_shell_bg(hz_cmd);
+                char out[48];
+                snprintf(out, sizeof(out), "HZ_STATE %s\n", mode);
+                send_client_line(out);
+            }
+        }
+        return;
+    }
+
+    // Config update: "CFG key val"
+    if (strncmp(line, "CFG ", 4) == 0) {
+        char key[64];
+        float val = 0.0f;
+        if (sscanf(line + 4, "%63s %f", key, &val) == 2) {
+            if (strcmp(key, "custom_pad") == 0) {
+                g_cfg.custom_pad_enabled = (int)val;
+                if (!g_cfg.custom_pad_enabled) release_drag_if_held();
+                update_grabs();
+            } else if (strcmp(key, "air_mouse") == 0) {
+                g_cfg.air_mouse_enabled = (int)val;
+                send_touch_overlay_frame(now_ms(), true);
+            } else if (strcmp(key, "touch_clutch") == 0) {
+                g_cfg.air_mouse_touch_clutch = (int)val;
+            } else if (strcmp(key, "temple_hud") == 0) {
+                g_cfg.temple_hud_enabled = (int)val;
+                update_grabs();
+            } else if (strcmp(key, "edge_deadzone") == 0) {
+                int dz = (int)val;
+                if (dz < 0) dz = 0;
+                if (dz > 24) dz = 24;
+                g_cfg.edge_deadzone = dz;
+            } else if (strcmp(key, "palm_major") == 0) {
+                g_cfg.palm_max_major = (int)val;
+            } else if (strcmp(key, "palm_pressure") == 0) {
+                g_cfg.palm_min_pressure = (int)val;
+            } else if (strcmp(key, "long_press_ms") == 0) {
+                g_cfg.long_press_ms = (int)val;
+            } else if (strcmp(key, "pad_sens") == 0) {
+                g_cfg.pad_sensitivity = val;
+            } else if (strcmp(key, "scroll_sens") == 0) {
+                g_cfg.scroll_sensitivity = val;
+            } else if (strcmp(key, "invert_scroll") == 0) {
+                g_cfg.invert_scroll = (int)val;
+            } else if (strcmp(key, "scroll_inertia") == 0) {
+                g_cfg.scroll_inertia = (int)val;
+                if (!g_cfg.scroll_inertia) stop_scroll_fling();
+            } else if (strcmp(key, "head_follow") == 0) {
+                g_cfg.head_follow_mode = (int)val;
+            } else if (strcmp(key, "puck_btn_recenter") == 0) {
+                g_cfg.puck_btn_recenter = (int)val;
+            } else if (strcmp(key, "viewport_clamp") == 0) {
+                int next = (int)val;
+                set_shake_recenter_disabled(next ? 1 : 0);
+                g_cfg.viewport_clamp = next;
+                g_cur_x = 0.0f;
+                g_cur_y = 0.0f;
+                g_clamp_mask = 0;
+                send_viewport_frame(now_ms(), true);
+            } else if (strcmp(key, "viewport_w") == 0) {
+                if (val >= 600.0f && val <= 4500.0f) g_cfg.viewport_w = (int)val;
+                send_viewport_frame(now_ms(), true);
+            } else if (strcmp(key, "viewport_h") == 0) {
+                if (val >= 400.0f && val <= 3000.0f) g_cfg.viewport_h = (int)val;
+                send_viewport_frame(now_ms(), true);
+            }
+        }
+        return;
+    }
+
+    if (strncmp(line, "PING", 4) == 0) {
+        send_client_line("PONG\n");
+    }
+}
+
+static void read_client_socket(void) {
+    ssize_t n = recv(g_cli_fd, g_rx_buf + g_rx_len, sizeof(g_rx_buf) - 1 - g_rx_len, MSG_DONTWAIT);
+    if (n <= 0) {
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+        fprintf(stderr, "[aura_inputd] Client disconnected\n");
+        close(g_cli_fd);
+        g_cli_fd = -1;
+        g_rx_len = 0;
+        return;
+    }
+    g_rx_len += (size_t)n;
+    g_rx_buf[g_rx_len] = '\0';
+
+    char *start = g_rx_buf;
+    char *nl;
+    while ((nl = strchr(start, '\n')) != NULL) {
+        *nl = '\0';
+        if (nl > start && *(nl - 1) == '\r') *(nl - 1) = '\0';
+        if (*start != '\0') handle_client_command(start);
+        start = nl + 1;
+    }
+    size_t rem = g_rx_len - (size_t)(start - g_rx_buf);
+    if (rem > 0 && start != g_rx_buf) memmove(g_rx_buf, start, rem);
+    g_rx_len = rem;
+}
+
+static int setup_tcp_server(void) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(SERVER_PORT);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0 || listen(fd, 2) < 0) {
+        perror("bind/listen");
+        close(fd);
+        return -1;
+    }
+    fcntl(fd, F_SETFL, O_NONBLOCK);
+    return fd;
+}
+
+int main(void) {
+    signal(SIGINT, handle_sig);
+    signal(SIGTERM, handle_sig);
+    signal(SIGPIPE, SIG_IGN);
+    signal(SIGCHLD, SIG_IGN);
+
+    g_umouse_fd = setup_uinput_mouse();
+    g_ukbd_fd = setup_uinput_kbd();
+    g_srv_fd = setup_tcp_server();
+    if (g_umouse_fd < 0 || g_ukbd_fd < 0 || g_srv_fd < 0) {
+        fprintf(stderr, "[aura_inputd] Init failed\n");
+        return 1;
+    }
+
+    g_tp_fd = find_input_device("IQS9150");
+    g_kb_fd = find_input_device("frames-virtual-keyboard");
+    g_puck_gpio_fd = find_input_device("gpio-keys");
+    g_puck_volup_fd = find_input_device("pmic_resin");
+    update_grabs();
+
+    fprintf(stderr, "[aura_inputd] Ready on 127.0.0.1:%d (tp_fd=%d, kb_fd=%d, gpio_fd=%d, volup_fd=%d)\n",
+            SERVER_PORT, g_tp_fd, g_kb_fd, g_puck_gpio_fd, g_puck_volup_fd);
+
+    int64_t last_rescan = now_ms();
+
+    while (g_running) {
+        struct pollfd pfds[6];
+        int nfds = 0;
+        int idx_srv = -1, idx_cli = -1, idx_tp = -1, idx_kb = -1, idx_gpio = -1, idx_vup = -1;
+
+        idx_srv = nfds;
+        pfds[nfds++] = (struct pollfd){ .fd = g_srv_fd, .events = POLLIN };
+        if (g_cli_fd >= 0) {
+            idx_cli = nfds;
+            pfds[nfds++] = (struct pollfd){ .fd = g_cli_fd, .events = POLLIN };
+        }
+        if (g_tp_fd >= 0) {
+            idx_tp = nfds;
+            pfds[nfds++] = (struct pollfd){ .fd = g_tp_fd, .events = POLLIN };
+        }
+        if (g_kb_fd >= 0) {
+            idx_kb = nfds;
+            pfds[nfds++] = (struct pollfd){ .fd = g_kb_fd, .events = POLLIN };
+        }
+        if (g_puck_gpio_fd >= 0) {
+            idx_gpio = nfds;
+            pfds[nfds++] = (struct pollfd){ .fd = g_puck_gpio_fd, .events = POLLIN };
+        }
+        if (g_puck_volup_fd >= 0) {
+            idx_vup = nfds;
+            pfds[nfds++] = (struct pollfd){ .fd = g_puck_volup_fd, .events = POLLIN };
+        }
+
+        int ret = poll(pfds, nfds, 16); // 16ms tick for smooth timers
+        int64_t now = now_ms();
+
+        if (ret > 0) {
+            if (idx_srv >= 0 && (pfds[idx_srv].revents & POLLIN)) {
+                int cfd = accept(g_srv_fd, NULL, NULL);
+                if (cfd >= 0) {
+                    int one = 1;
+                    setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+                    fcntl(cfd, F_SETFL, O_NONBLOCK);
+                    if (g_cli_fd >= 0) close(g_cli_fd);
+                    g_cli_fd = cfd;
+                    g_rx_len = 0;
+                    fprintf(stderr, "[aura_inputd] Client connected\n");
+                    send_client_line("HELLO 1\n");
+                    send_viewport_frame(now, true);
+                }
+            }
+            if (idx_cli >= 0 && (pfds[idx_cli].revents & (POLLIN | POLLHUP | POLLERR))) {
+                read_client_socket();
+            }
+            if (idx_tp >= 0 && (pfds[idx_tp].revents & (POLLIN | POLLHUP | POLLERR))) {
+                struct input_event evs[32];
+                ssize_t r = read(g_tp_fd, evs, sizeof(evs));
+                if (r > 0) {
+                    int count = (int)(r / sizeof(struct input_event));
+                    for (int i = 0; i < count; i++) handle_tp_event(&evs[i], now);
+                } else if (r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR)) {
+                    close(g_tp_fd);
+                    g_tp_fd = -1;
+                    g_tp_grabbed = false;
+                }
+            }
+            if (idx_kb >= 0 && (pfds[idx_kb].revents & (POLLIN | POLLHUP | POLLERR))) {
+                struct input_event evs[16];
+                ssize_t r = read(g_kb_fd, evs, sizeof(evs));
+                if (r > 0) {
+                    int count = (int)(r / sizeof(struct input_event));
+                    for (int i = 0; i < count; i++) handle_kb_event(&evs[i], now);
+                } else if (r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR)) {
+                    close(g_kb_fd);
+                    g_kb_fd = -1;
+                    g_kb_grabbed = false;
+                }
+            }
+            if (idx_gpio >= 0 && (pfds[idx_gpio].revents & (POLLIN | POLLHUP | POLLERR))) {
+                struct input_event evs[16];
+                ssize_t r = read(g_puck_gpio_fd, evs, sizeof(evs));
+                if (r > 0) {
+                    int count = (int)(r / sizeof(struct input_event));
+                    for (int i = 0; i < count; i++) handle_puck_btn_event(&evs[i], now);
+                } else if (r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR)) {
+                    close(g_puck_gpio_fd);
+                    g_puck_gpio_fd = -1;
+                }
+            }
+            if (idx_vup >= 0 && (pfds[idx_vup].revents & (POLLIN | POLLHUP | POLLERR))) {
+                struct input_event evs[16];
+                ssize_t r = read(g_puck_volup_fd, evs, sizeof(evs));
+                if (r > 0) {
+                    int count = (int)(r / sizeof(struct input_event));
+                    for (int i = 0; i < count; i++) handle_puck_btn_event(&evs[i], now);
+                } else if (r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR)) {
+                    close(g_puck_volup_fd);
+                    g_puck_volup_fd = -1;
+                }
+            }
+        }
+
+        tick_timers(now);
+
+        // Rescan every 2s if either device is missing (e.g., glasses unplugged/replugged)
+        if ((g_tp_fd < 0 || g_kb_fd < 0) && (now - last_rescan) >= 2000) {
+            last_rescan = now;
+            if (g_tp_fd < 0) g_tp_fd = find_input_device("IQS9150");
+            if (g_kb_fd < 0) g_kb_fd = find_input_device("frames-virtual-keyboard");
+            update_grabs();
+        }
+    }
+
+    // Clean teardown: always release grabs and buttons
+    release_drag_if_held();
+    if (g_tp_fd >= 0) {
+        if (g_tp_grabbed) ioctl(g_tp_fd, EVIOCGRAB, 0);
+        close(g_tp_fd);
+    }
+    if (g_kb_fd >= 0) {
+        if (g_kb_grabbed) ioctl(g_kb_fd, EVIOCGRAB, 0);
+        close(g_kb_fd);
+    }
+    if (g_puck_gpio_fd >= 0) close(g_puck_gpio_fd);
+    if (g_puck_volup_fd >= 0) close(g_puck_volup_fd);
+    if (g_umouse_fd >= 0) { ioctl(g_umouse_fd, UI_DEV_DESTROY); close(g_umouse_fd); }
+    if (g_ukbd_fd >= 0) { ioctl(g_ukbd_fd, UI_DEV_DESTROY); close(g_ukbd_fd); }
+    if (g_cli_fd >= 0) close(g_cli_fd);
+    if (g_srv_fd >= 0) close(g_srv_fd);
+    fprintf(stderr, "[aura_inputd] Exited cleanly\n");
+    return 0;
+}
