@@ -11,7 +11,7 @@ A complete, reproducible open-source toolkit for the **XREAL Aura + Android XR C
    - **XREAL Native 3-Mode Temple Button HUD**: Short-press small temple button cycles **[ Brightness | Electrochromic Dimming | Volume ]**, `+/-` adjusts active mode, long-press retains native Recenter.
    - **Hand-Gesture Kill-Switch**: Mouse-Lock + zero-drift keepalive prevents accidental hand-tracking hijacks without dropping into head-gaze cursor.
    - **Simultaneous Multi-Video Playback + Mixed Audio**: Enables native Android `Multi Audio Focus` (`multi_audio_focus_enabled=1` + `service call audio 153 i32 1`).
-   - **Permanent KernelSU Boot Auto-Start** (`/data/adb/service.d/99_aurahacks.sh`).
+   - **Permanent KernelSU Boot Auto-Start + 90Hz Display Lock** (`/data/adb/service.d/99_aurahacks.sh` auto-locks glasses to `90 Hz` via `xr-hz 90` to eliminate 60/72Hz OLED flicker).
 4. **`AuraDesk` — Self-Compiled macOS Ultrawide & Multi-Monitor Streamer** (`mac_ultrawide/`) — pure Swift (`CGVirtualDisplay` + `ScreenCaptureKit` + `VideoToolbox` H.264) compiled locally with Apple `swiftc` (zero third-party binaries, zero sudo, zero kexts) streaming 1–3 virtual monitors (`2560×1080`, `3440×1440`, `3840×1080`, or dual/triple `1920×1080`) over USB `adb forward` to `AuraHacks`'s hardware `MediaCodec` multi-window receiver.
 
 > **No Proprietary Binaries Included**: This repository contains only open-source source code, build scripts, and binary patchers. All stock firmware/kernel/CamX binaries are extracted from your own device or fetched directly from official upstream repositories at build time.

@@ -11,6 +11,7 @@ Image-ksu
 research_dump/
 puck_backup/
 dpin_ultrawide/*.bin
+dpin_ultrawide/*.so
 dpin_ultrawide/*.zip
 kernel_build/xreal-aura-kernel-patches/
 

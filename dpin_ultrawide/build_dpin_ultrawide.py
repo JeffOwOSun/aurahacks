@@ -3,8 +3,9 @@
 Zero-brick XREAL Aura DP-In Ultrawide + 1080p90Hz KernelSU Module Builder.
 
 No proprietary vendor binaries are stored in this repository. Run with `--pull`
-to extract stock `lt7911_fw.bin` and `com.qti.sensormodule.longxunlt7911uxc.bin`
-directly from your own rooted XREAL Aura Puck, or pass `--stock-fw` / `--stock-sm`.
+to extract stock `lt7911_fw.bin`, `com.qti.sensormodule.longxunlt7911uxc.bin`,
+and `com.qti.chiusecaseselector.so` directly from your own rooted XREAL Aura
+Puck, or pass `--stock-fw` / `--stock-sm` / `--stock-chi`.
 
 Presets (both preserve stock 1920x1080 @ 60/72Hz AND unlock 1920x1080 @ 90Hz):
   --preset B (default): 3440x1440@60Hz (21:9 CVT-RB) + 3840x1080@60Hz (32:9) + 1080p@90/72/60Hz
@@ -129,10 +130,11 @@ def detect_puck_serial(explicit_serial=None):
 
 
 def pull_stock_from_puck(serial, dest_dir):
-    """Pull unmodified stock firmware & sensormodule from rooted Puck (checks backup dir first)."""
+    """Pull unmodified stock firmware, sensormodule & CHI selector from rooted Puck (checks backup dir first)."""
     os.makedirs(dest_dir, exist_ok=True)
-    fw_local = os.path.join(dest_dir, "stock_lt7911_fw.bin")
-    sm_local = os.path.join(dest_dir, "stock_sensormodule.bin")
+    fw_local = os.path.join(dest_dir, "lt7911_fw.bin")
+    sm_local = os.path.join(dest_dir, "com.qti.sensormodule.longxunlt7911uxc.bin")
+    chi_local = os.path.join(dest_dir, "com.qti.chiusecaseselector.so")
 
     adb = ["adb", "-s", serial]
     pull_cmd = (
@@ -147,16 +149,60 @@ def pull_stock_from_puck(serial, dest_dir):
         'else '
         '  cp -f /vendor/lib64/camera/com.qti.sensormodule.longxunlt7911uxc.bin /data/local/tmp/_stock_sm.bin; '
         'fi; '
-        'chmod 644 /data/local/tmp/_stock_lt7911_fw.bin /data/local/tmp/_stock_sm.bin"'
+        'if [ -f /data/adb/dpin_ultrawide_backup/stock_chiusecaseselector.so ]; then '
+        '  cp -f /data/adb/dpin_ultrawide_backup/stock_chiusecaseselector.so /data/local/tmp/_stock_chi.so; '
+        'else '
+        '  cp -f /vendor/lib64/com.qti.chiusecaseselector.so /data/local/tmp/_stock_chi.so; '
+        'fi; '
+        'chmod 644 /data/local/tmp/_stock_lt7911_fw.bin /data/local/tmp/_stock_sm.bin /data/local/tmp/_stock_chi.so"'
     )
     subprocess.check_call(adb + ["shell", pull_cmd])
     subprocess.check_call(adb + ["pull", "/data/local/tmp/_stock_lt7911_fw.bin", fw_local])
     subprocess.check_call(adb + ["pull", "/data/local/tmp/_stock_sm.bin", sm_local])
-    subprocess.call(adb + ["shell", "rm -f /data/local/tmp/_stock_lt7911_fw.bin /data/local/tmp/_stock_sm.bin"])
-    return fw_local, sm_local
+    subprocess.check_call(adb + ["pull", "/data/local/tmp/_stock_chi.so", chi_local])
+    subprocess.call(adb + ["shell", "rm -f /data/local/tmp/_stock_lt7911_fw.bin /data/local/tmp/_stock_sm.bin /data/local/tmp/_stock_chi.so"])
+    return fw_local, sm_local, chi_local
 
 
-def build_module(stock_fw_path, stock_sm_path, out_dir, preset):
+def patch_chi_usecase_selector(stock_chi_path, out_path, new_max_width=8192):
+    """Patch ELF64 .data TargetRange maxWidth caps (4096..7999 -> 8192) in com.qti.chiusecaseselector.so.
+
+    Required so UsecaseXR accepts 6880x1440 (3440x1440 RDI) and 7680x1080 (3840x1080 RDI) streams
+    instead of returning -38 (pSelectedUsecase is NULL) when stock TargetRange maxWidth is 5488/5312.
+    """
+    raw = open(stock_chi_path, "rb").read()
+    assert raw[:4] == b"\x7fELF" and raw[4] == 2 and raw[5] == 1, "Expected 64-bit little-endian ELF"
+
+    e_shoff = struct.unpack_from("<Q", raw, 40)[0]
+    e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", raw, 58)
+    shstr_off = struct.unpack_from("<Q", raw, e_shoff + e_shstrndx * e_shentsize + 24)[0]
+    shstr_sz = struct.unpack_from("<Q", raw, e_shoff + e_shstrndx * e_shentsize + 32)[0]
+    shstr = raw[shstr_off:shstr_off + shstr_sz]
+
+    data_off = data_sz = 0
+    for i in range(e_shnum):
+        off = e_shoff + i * e_shentsize
+        sh_name, _sh_type, _sh_flags, _sh_addr, sh_offset, sh_size = struct.unpack_from("<IIQQQQ", raw, off)
+        name = shstr[sh_name:shstr.find(b"\x00", sh_name)].decode("ascii", "replace")
+        if name == ".data":
+            data_off, data_sz = sh_offset, sh_size
+            break
+    assert data_off > 0 and data_sz > 0, "Could not locate ELF .data section in com.qti.chiusecaseselector.so"
+
+    patched = bytearray(raw)
+    count = 0
+    for a in range(data_off + 8, data_off + data_sz - 8, 4):
+        minw, minh, maxw, maxh = struct.unpack_from("<IIII", raw, a - 8)
+        if minw == 0 and minh == 0 and 4096 <= maxw <= 7999 and 2160 <= maxh <= 6500:
+            struct.pack_into("<I", patched, a, new_max_width)
+            count += 1
+
+    assert count > 0, "Found 0 TargetRange maxWidth entries to patch (is input already patched?)"
+    open(out_path, "wb").write(patched)
+    return bytes(patched), count
+
+
+def build_module(stock_fw_path, stock_sm_path, stock_chi_path, out_dir, preset):
     os.makedirs(out_dir, exist_ok=True)
     preset = preset.upper()
     assert preset in ("A", "B"), "Preset must be A or B"
@@ -189,7 +235,7 @@ def build_module(stock_fw_path, stock_sm_path, out_dir, preset):
         )
         m1_cfg = dict(
             label="3440x1440@60Hz", rdi_w=6880, rdi_h=1440,
-            llpc=3600, fll=1481, hblk=160, vblk=41, opclk=680000000, settle=14,
+            llpc=3600, fll=1481, hblk=160, vblk=41, opclk=680000000, settle=22,
             max_h=1440, cm_w=80, cm_h=33,
         )
     else:
@@ -202,7 +248,7 @@ def build_module(stock_fw_path, stock_sm_path, out_dir, preset):
         )
         m1_cfg = dict(
             label="2560x1080@60Hz", rdi_w=5120, rdi_h=1080,
-            llpc=2720, fll=1111, hblk=160, vblk=31, opclk=410000000, settle=16,
+            llpc=2720, fll=1111, hblk=160, vblk=31, opclk=410000000, settle=22,
             max_h=1080, cm_w=67, cm_h=28,
         )
 
@@ -292,10 +338,10 @@ def build_module(stock_fw_path, stock_sm_path, out_dir, preset):
     struct.pack_into("<I", sm, 0x14C2, m1_cfg["settle"])
     struct.pack_into("<II", sm, 0x17F2, m1_cfg["rdi_w"], m1_cfg["rdi_h"])
 
-    # Mode 2: 3840x1080 @ 60Hz CVT-RB -> 7680x1080 RDI, opClk=574 MHz, settle=15ns, KEEP fps=30.0
+    # Mode 2: 3840x1080 @ 60Hz CVT-RB -> 7680x1080 RDI, opClk=574 MHz, settle=22 (110ns), KEEP fps=30.0
     struct.pack_into("<IIII", sm, 0x15DE, 4000, 1111, 160, 31)
     struct.pack_into("<I", sm, 0x15EE, 574000000)
-    struct.pack_into("<I", sm, 0x161E, 15)
+    struct.pack_into("<I", sm, 0x161E, 22)
     struct.pack_into("<II", sm, 0x18A2, 7680, 1080)
 
     new_crc = parser_crc64(bytes(sm))
@@ -308,12 +354,20 @@ def build_module(stock_fw_path, stock_sm_path, out_dir, preset):
     print("\n=== 2. PATCHED CAMX SENSORMODULE VERIFIED ===")
     print(f"File: {sm_out} ({len(sm)} B) | pixelArraySize={struct.unpack_from('<II', sm, 0x11B4)}")
     print(f"  Mode 0 (1080p 60/72/90Hz): RDI=(3840, 1080) opClk=470.0MHz fps=30.0")
-    print(f"  Mode 1 ({m1_cfg['label']:14s}): RDI=({m1_cfg['rdi_w']}, {m1_cfg['rdi_h']}) opClk={m1_cfg['opclk']/1e6:.1f}MHz settle={m1_cfg['settle']}ns fps=30.0")
-    print(f"  Mode 2 (3840x1080@60Hz)  : RDI=(7680, 1080) opClk=574.0MHz settle=15ns fps=30.0")
+    print(f"  Mode 1 ({m1_cfg['label']:14s}): RDI=({m1_cfg['rdi_w']}, {m1_cfg['rdi_h']}) opClk={m1_cfg['opclk']/1e6:.1f}MHz settle={m1_cfg['settle']} ({m1_cfg['settle']*5}ns) fps=30.0")
+    print(f"  Mode 2 (3840x1080@60Hz)  : RDI=(7680, 1080) opClk=574.0MHz settle=22 (110ns) fps=30.0")
     print(f"  ParserCRC64              : 0x{new_crc:016x}")
 
     # ==========================================================================
-    # 3. Package KernelSU v3.3.1 Module (xreal_dpin_ultrawide.zip)
+    # 3. Build Patched CHI UsecaseSelector (TargetRange maxWidth -> 8192)
+    # ==========================================================================
+    chi_out = os.path.join(out_dir, "com.qti.chiusecaseselector_uw.so")
+    patched_chi, chi_patch_count = patch_chi_usecase_selector(stock_chi_path, chi_out, new_max_width=8192)
+    print("\n=== 3. PATCHED CHI USECASE SELECTOR VERIFIED ===")
+    print(f"File: {chi_out} ({len(patched_chi):,} B) | patched {chi_patch_count} TargetRange maxWidth entries -> 8192")
+
+    # ==========================================================================
+    # 4. Package KernelSU v3.3.1 Module (xreal_dpin_ultrawide.zip)
     # ==========================================================================
     module_prop = (
         "id=xreal_dpin_ultrawide\n"
@@ -340,6 +394,10 @@ fi
 if [ ! -f /data/adb/dpin_ultrawide_backup/stock_sensormodule.bin ]; then
   cp -f /vendor/lib64/camera/com.qti.sensormodule.longxunlt7911uxc.bin /data/adb/dpin_ultrawide_backup/stock_sensormodule.bin
   ui_print "- Saved stock CamX sensormodule backup"
+fi
+if [ ! -f /data/adb/dpin_ultrawide_backup/stock_chiusecaseselector.so ]; then
+  cp -f /vendor/lib64/com.qti.chiusecaseselector.so /data/adb/dpin_ultrawide_backup/stock_chiusecaseselector.so
+  ui_print "- Saved stock CHI UsecaseSelector backup"
 fi
 
 set_perm "$MODPATH/system/bin/dpin-edid" 0 0 0755
@@ -392,6 +450,19 @@ STAGE="/dev/.xr_dpin_ultrawide"
     echo "Bind-mounted $FW_STG -> $FW_DST (rc=$?)"
   fi
 
+  # 3. Bind-mount patched CHI UsecaseSelector (raises TargetRange maxWidth 5488/5312 -> 8192 for 6880x1440 & 7680x1080)
+  CHI_SRC="$MODDIR/files/com.qti.chiusecaseselector.so"
+  CHI_STG="$STAGE/com.qti.chiusecaseselector.so"
+  CHI_DST="/vendor/lib64/com.qti.chiusecaseselector.so"
+  if [ -f "$CHI_SRC" ] && [ -f "$CHI_DST" ]; then
+    cp -f "$CHI_SRC" "$CHI_STG"
+    chown 0:0 "$CHI_STG"
+    chmod 0644 "$CHI_STG"
+    chcon u:object_r:vendor_file:s0 "$CHI_STG"
+    mount --bind "$CHI_STG" "$CHI_DST"
+    echo "Bind-mounted $CHI_STG -> $CHI_DST (rc=$?)"
+  fi
+
   mount -o remount,ro "$STAGE" 2>/dev/null || true
 } >"$LOG" 2>&1
 """
@@ -419,7 +490,10 @@ show_status() {{
   echo "=== Live Stream Info ==="
   cat "$SYS_DIR/lt7911_stream_info" 2>/dev/null || true
   echo "=== Camera 5 RAW Stream Sizes ==="
-  dumpsys media.camera 2>/dev/null | grep -E "opaqueRawSize|5120|6880|7680|3840" | head -n 12 || true
+  # Dump to temp file first — never pipe dumpsys media.camera into head (SIGPIPE kills camera provider!)
+  dumpsys media.camera >/data/local/tmp/_dpin_cam_dump.txt 2>/dev/null || true
+  grep -E "opaqueRawSize|5120|6880|7680|3840" /data/local/tmp/_dpin_cam_dump.txt | head -n 12 || true
+  rm -f /data/local/tmp/_dpin_cam_dump.txt
 }}
 
 do_flash() {{
@@ -465,6 +539,7 @@ case "$cmd" in
     echo "=== Restoring 100% Stock LT7911UXC Firmware & CamX SensorModule ==="
     umount "$FW_DST" 2>/dev/null || true
     umount /vendor/lib64/camera/com.qti.sensormodule.longxunlt7911uxc.bin 2>/dev/null || true
+    umount /vendor/lib64/com.qti.chiusecaseselector.so 2>/dev/null || true
     touch "$MOD_DIR/disable" 2>/dev/null || true
     do_flash "STOCK 1920x1080@60/72Hz"
     echo "Stock firmware restored! Reboot Puck to restore stock CamX sensormodule."
@@ -485,11 +560,13 @@ esac
         zf.writestr("system/bin/dpin-edid", dpin_edid_cli)
         zf.writestr("files/lt7911_fw.bin", bytes(patched_fw))
         zf.writestr("files/com.qti.sensormodule.longxunlt7911uxc.bin", bytes(sm))
+        zf.writestr("files/com.qti.chiusecaseselector.so", patched_chi)
 
-    print("\n=== 3. PACKAGED KERNELSU MODULE ===")
+    print("\n=== 4. PACKAGED KERNELSU MODULE ===")
     print(f"Module ZIP : {zip_path} ({os.path.getsize(zip_path):,} B)")
     print(f"SHA-256 FW : {hashlib.sha256(patched_fw).hexdigest()}")
     print(f"SHA-256 SM : {hashlib.sha256(sm).hexdigest()}")
+    print(f"SHA-256 CHI: {hashlib.sha256(patched_chi).hexdigest()}")
     print("ALL_BUILD_ASSERTIONS_PASSED")
     return zip_path
 
@@ -499,25 +576,28 @@ def main():
     ap.add_argument("--preset", choices=["A", "B", "a", "b"], default="B",
                     help="A = 2560x1080 + 3840x1080 + 1080p90; B = 3440x1440 + 3840x1080 + 1080p90 (default)")
     ap.add_argument("--pull", action="store_true",
-                    help="Pull stock vendor firmware & sensormodule directly from connected rooted Puck")
+                    help="Pull stock vendor firmware, sensormodule & CHI selector directly from connected rooted Puck")
     ap.add_argument("--stock-fw", default=os.path.join(REPO_ROOT, "research_dump/lt7911_fw.bin"),
                     help="Path to unmodified stock lt7911_fw.bin")
     ap.add_argument("--stock-sm", default=os.path.join(REPO_ROOT, "research_dump/com.qti.sensormodule.longxunlt7911uxc.bin"),
                     help="Path to unmodified stock com.qti.sensormodule.longxunlt7911uxc.bin")
+    ap.add_argument("--stock-chi", default=os.path.join(REPO_ROOT, "research_dump/com.qti.chiusecaseselector.so"),
+                    help="Path to unmodified stock com.qti.chiusecaseselector.so")
     ap.add_argument("--serial", default=None, help="Specific ADB device serial (optional)")
     ap.add_argument("--install", action="store_true", help="Push & install module via KernelSU ksud after building")
     args = ap.parse_args()
 
     stock_fw = args.stock_fw
     stock_sm = args.stock_sm
+    stock_chi = args.stock_chi
     serial = None
 
-    if args.pull or (not os.path.exists(stock_fw) or not os.path.exists(stock_sm)):
+    if args.pull or (not os.path.exists(stock_fw) or not os.path.exists(stock_sm) or not os.path.exists(stock_chi)):
         serial = detect_puck_serial(args.serial)
         print(f"=== Pulling stock vendor binaries from Puck ({serial}) ===")
-        stock_fw, stock_sm = pull_stock_from_puck(serial, os.path.join(REPO_ROOT, "research_dump"))
+        stock_fw, stock_sm, stock_chi = pull_stock_from_puck(serial, os.path.join(REPO_ROOT, "research_dump"))
 
-    zip_path = build_module(stock_fw, stock_sm, SCRIPT_DIR, args.preset)
+    zip_path = build_module(stock_fw, stock_sm, stock_chi, SCRIPT_DIR, args.preset)
 
     if args.install:
         serial = serial or detect_puck_serial(args.serial)

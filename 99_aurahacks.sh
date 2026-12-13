@@ -39,6 +39,12 @@ if [ "$BYP_EN" = "1" ]; then
   echo "Applied hardware bypass charging: end=${BYP_END}% start=${START_PCT}% restrict=500mA"
 fi
 
-# 4. Auto-launch AuraService so HUD & Air Mouse IMU work immediately on boot
+# 4. Permanently lock glasses display to 90 Hz (eliminates 60/72Hz OLED flicker)
+if [ -x /data/adb/ksu/bin/xr-hz ]; then
+  /data/adb/ksu/bin/xr-hz 90 </dev/null >/dev/null 2>&1 || true
+  echo "Locked glasses display permanently to 90 Hz"
+fi
+
+# 5. Auto-launch AuraService so HUD & Air Mouse IMU work immediately on boot
 am start-foreground-service -n com.xreal.aurahacks/.AuraService -a com.xreal.aurahacks.START </dev/null >/dev/null 2>&1 || true
 echo "=== [$(date)] 99_aurahacks.sh done ==="
