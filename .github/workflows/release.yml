@@ -1,0 +1,73 @@
+name: Release Build
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install Android SDK & NDK
+        run: |
+          SDK_BIN="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDK_BIN" --licenses >/dev/null || true
+          "$SDK_BIN" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+      - name: Build AuraHacks APK & ARM64 aura_inputd
+        run: ./build_and_install.sh --build-only
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: |
+            build/AuraHacks.apk
+            build/aura_inputd
+
+  build-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build AuraDesk (macOS ARM64)
+        run: |
+          cd mac_ultrawide
+          ./build_and_run.sh --build-only
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: mac_ultrawide/AuraDesk
+
+  publish-release:
+    needs: [build-android, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd dist
+          sha256sum AuraHacks.apk aura_inputd AuraDesk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            dist/AuraHacks.apk \
+            dist/aura_inputd \
+            dist/AuraDesk \
+            dist/SHA256SUMS.txt \
+            --title "AuraHacks ${GITHUB_REF_NAME}" \
+            --generate-notes

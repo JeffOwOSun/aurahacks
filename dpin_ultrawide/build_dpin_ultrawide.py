@@ -202,7 +202,7 @@ def patch_chi_usecase_selector(stock_chi_path, out_path, new_max_width=8192):
     return bytes(patched), count
 
 
-def build_module(stock_fw_path, stock_sm_path, stock_chi_path, out_dir, preset):
+def build_module(stock_fw_path, stock_sm_path, stock_chi_path, out_dir, preset, verify_stock_crc=True):
     os.makedirs(out_dir, exist_ok=True)
     preset = preset.upper()
     assert preset in ("A", "B"), "Preset must be A or B"
@@ -213,9 +213,10 @@ def build_module(stock_fw_path, stock_sm_path, stock_chi_path, out_dir, preset):
     stock_fw = open(stock_fw_path, "rb").read()
     assert len(stock_fw) == 34307, f"Expected stock 34,307B lt7911_fw.bin, got {len(stock_fw)}B"
     assert stock_fw[0x1000:0x1004] == b"\x04\x02\x01\x00", "Unexpected LT7911UXC FW version (expected 0x04020100)"
-    assert crc8_lt7911(stock_fw) == STOCK_FW_CRC8, (
-        "Input lt7911_fw.bin does not match stock CRC-8 (0x02) — refuse to double-patch!"
-    )
+    if verify_stock_crc:
+        assert crc8_lt7911(stock_fw) == STOCK_FW_CRC8, (
+            "Input lt7911_fw.bin does not match stock CRC-8 (0x02) — refuse to double-patch!"
+        )
 
     stock_edid = stock_fw[0x153E:0x163E]
     assert stock_edid[:8] == b"\x00\xff\xff\xff\xff\xff\xff\x00"
@@ -317,9 +318,11 @@ def build_module(stock_fw_path, stock_sm_path, stock_chi_path, out_dir, preset):
     assert len(stock_sm) == 7773, f"Expected stock 7,773B sensormodule, got {len(stock_sm)}B"
     stock_crc_stored = struct.unpack_from("<Q", stock_sm, 0x1E55)[0]
     stock_crc_calc = parser_crc64(stock_sm)
-    assert stock_crc_stored == stock_crc_calc == STOCK_SM_CRC64, (
-        f"Input sensormodule does not match stock CRC64 (0x{STOCK_SM_CRC64:016x}) — refuse to double-patch!"
-    )
+    assert stock_crc_stored == stock_crc_calc, "Input sensormodule CRC-64 self-check failed!"
+    if verify_stock_crc:
+        assert stock_crc_stored == STOCK_SM_CRC64, (
+            f"Input sensormodule does not match stock CRC64 (0x{STOCK_SM_CRC64:016x}) — refuse to double-patch!"
+        )
 
     assert struct.unpack_from("<II", stock_sm, 0x11B4) == (3840, 1080)
     assert struct.unpack_from("<II", stock_sm, 0x173A) == (3840, 1080)

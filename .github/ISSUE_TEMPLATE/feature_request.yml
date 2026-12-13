@@ -1,0 +1,47 @@
+name: Feature Request / New Preset
+description: Propose a new feature, EDID timing preset, ergonomics tweak, or device integration
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea for a new resolution preset, gesture, hardware tweak, or UX improvement? Share it here!
+        For general Q&A or setup help, please use **GitHub Discussions** instead.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - DP-In EDID / Resolution Preset (dpin_ultrawide/)
+        - Air Mouse / Touchpad / Temple HUD (app/ & daemon/)
+        - Root Hardware Controls (Bypass Charging / 90Hz / XR Runtime)
+        - AuraDesk macOS Streamer (mac_ultrawide/)
+        - Documentation / Tooling
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Motivation
+      description: What frustration or workflow does this improve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe how you envision it working (include desired resolution/Hz, gesture behavior, or CLI flags if applicable).
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: willing
+    attributes:
+      label: Contribution Interest
+      options:
+        - label: I am willing to test a preview build on my XREAL Aura Puck
+        - label: I would like to open a Pull Request for this

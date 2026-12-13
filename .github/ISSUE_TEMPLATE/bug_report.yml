@@ -1,0 +1,61 @@
+name: Bug Report
+description: Report a bug, crash, input issue, or DP-In compatibility problem on XREAL Aura
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please fill out the details below so maintainers and community members can reproduce it quickly.
+        **Never paste private HDCP keys or personal serial numbers.**
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: Which part of AuraHacks is affected?
+      options:
+        - AuraHacks App & Spatial HUD (app/)
+        - Native Input Daemon / Touchpad / Air Mouse (daemon/aura_inputd.c)
+        - DP-In Ultrawide & 1080p@90Hz (dpin_ultrawide/)
+        - KernelSU Root & 60/72/90Hz Build (kernel_build/)
+        - Hardware Bypass Charging / Boot Auto-Start (99_aurahacks.sh)
+        - AuraDesk macOS Virtual Monitor (mac_ultrawide/)
+        - Documentation / Build Scripts
+    validations:
+      required: true
+
+  - type: input
+    id: fingerprint
+    attributes:
+      label: Puck Firmware Fingerprint & Slot
+      description: "Run: adb shell 'getprop ro.build.fingerprint; getprop ro.boot.slot_suffix'"
+      placeholder: "androidxr/axros/axrpuck:14/UXP4.261012.001.O5/16646113:user/release-keys (_b)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: rooted
+    attributes:
+      label: Root Status
+      options:
+        - Rooted (KernelSU v3.3.1)
+        - Non-root (ADB shell daemon only)
+        - N/A (macOS / host only)
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What Happened?
+      description: Clear description of the bug, expected behavior, and exact steps to reproduce.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs / Command Output
+      description: "Optional: attach aura_inputd.log, dmesg | grep lt7911, xr-hz status, or logcat (redact any HDCP keys)."
+      render: shell

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 💬 GitHub Discussions (Questions, Setup Help & Show-and-Tell)
+    url: https://github.com/JeffOwOSun/aurahacks/discussions
+    about: Ask questions, share your ultrawide setups, or discuss XREAL Aura hardware reverse-engineering.
+  - name: 📖 AuraHacks Documentation Site
+    url: https://jeffowosun.github.io/aurahacks/
+    about: Read step-by-step guides, troubleshooting steps, and 1-command recovery docs before opening an issue.

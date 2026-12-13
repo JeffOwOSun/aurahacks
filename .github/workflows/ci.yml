@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene-and-tests:
+    name: Shell, Unit Tests & Blob Guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Bash syntax on all shell scripts
+        run: |
+          for s in build_and_install.sh stop_daemon.sh 99_aurahacks.sh kernel_build/*.sh mac_ultrawide/*.sh; do
+            echo "Checking $s"
+            bash -n "$s"
+          done
+
+      - name: Run ShellCheck (errors)
+        run: |
+          shellcheck -S error build_and_install.sh stop_daemon.sh 99_aurahacks.sh kernel_build/*.sh mac_ultrawide/*.sh
+
+      - name: Run DP-In Ultrawide Patcher Unit Tests
+        run: python3 -m unittest discover -s dpin_ultrawide -v
+
+      - name: Guard against proprietary blobs & hardcoded personal info
+        run: |
+          # Refuse committed vendor binaries or compiled outputs
+          BAD_FILES="$(git ls-files | grep -E '\.(bin|apk|img|ko|zip|so)$' || true)"
+          if [ -n "$BAD_FILES" ]; then
+            echo "ERROR: Proprietary or compiled binary tracked in git:"
+            echo "$BAD_FILES"
+            exit 1
+          fi
+          # Refuse hardcoded local macOS home paths or private device info
+          if git grep -nE '/Users/[a-zA-Z0-9._-]+/' -- ':!.github/workflows/ci.yml'; then
+            echo "ERROR: Hardcoded /Users/<name> path found in tracked files!"
+            exit 1
+          fi
+          echo "Hygiene & blob guard passed."
+
+  build-android:
+    name: Build AuraHacks APK & ARM64 aura_inputd
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK Build-Tools, Platform & NDK
+        run: |
+          SDK_BIN="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDK_BIN" --licenses >/dev/null || true
+          "$SDK_BIN" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+
+      - name: Build native ARM64 daemon & signed AuraHacks.apk
+        run: ./build_and_install.sh --build-only
+
+      - name: Upload Android build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: aurahacks-android
+          path: |
+            build/AuraHacks.apk
+            build/aura_inputd
+          retention-days: 14
+
+  build-macos-auradesk:
+    name: Build AuraDesk (macOS Swift)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile AuraDesk.swift with Apple swiftc
+        run: |
+          cd mac_ultrawide
+          ./build_and_run.sh --build-only
+          ./AuraDesk --help
+
+      - name: Upload AuraDesk macOS binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: auradesk-macos-arm64
+          path: mac_ultrawide/AuraDesk
+          retention-days: 14

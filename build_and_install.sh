@@ -31,19 +31,28 @@ fi
 KEYSTORE="$HOME/.android/debug.keystore"
 PKG="com.xreal.aurahacks"
 
-# Auto-detect XREAL Aura Puck serial (safe when multiple Android devices are connected)
-if [ -n "${ADB_SERIAL:-}" ]; then
-  SERIAL="$ADB_SERIAL"
+BUILD_ONLY=0
+if [ "${1:-}" = "--build-only" ]; then
+  BUILD_ONLY=1
+fi
+
+if [ "$BUILD_ONLY" = "0" ]; then
+  # Auto-detect XREAL Aura Puck serial (safe when multiple Android devices are connected)
+  if [ -n "${ADB_SERIAL:-}" ]; then
+    SERIAL="$ADB_SERIAL"
+  else
+    SERIAL="$(adb devices -l | awk '/axrpuck|Android_XR_Puck/{print $1; exit}')"
+  fi
+  if [ -z "$SERIAL" ]; then
+    echo "ERROR: XREAL Aura Puck (axrpuck) not found in 'adb devices -l'"
+    adb devices -l
+    exit 1
+  fi
+  ADB=(adb -s "$SERIAL")
+  echo "=== Target Puck: $SERIAL ==="
 else
-  SERIAL="$(adb devices -l | awk '/axrpuck|Android_XR_Puck/{print $1; exit}')"
+  echo "=== Build-only mode (skipping ADB device deployment) ==="
 fi
-if [ -z "$SERIAL" ]; then
-  echo "ERROR: XREAL Aura Puck (axrpuck) not found in 'adb devices -l'"
-  adb devices -l
-  exit 1
-fi
-ADB=(adb -s "$SERIAL")
-echo "=== Target Puck: $SERIAL ==="
 
 rm -rf "$BUILD"
 mkdir -p "$BUILD/res_flat" "$BUILD/gen" "$BUILD/classes" "$BUILD/dex"
@@ -77,6 +86,13 @@ if [ ! -f "$KEYSTORE" ]; then
 fi
 "$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:android --key-pass pass:android \
   --out "$BUILD/AuraHacks.apk" "$BUILD/app_aligned.apk"
+"$BT/apksigner" verify "$BUILD/AuraHacks.apk"
+
+if [ "$BUILD_ONLY" = "1" ]; then
+  ls -lh "$BUILD/aura_inputd" "$BUILD/AuraHacks.apk"
+  echo "Build-only succeeded!"
+  exit 0
+fi
 
 echo "=== [4/6] Installing APK & granting permissions on Puck ==="
 "${ADB[@]}" install -r "$BUILD/AuraHacks.apk"
