@@ -81,6 +81,7 @@ cp "$BUILD/app_unsigned.apk" "$BUILD/app_dex.apk"
 "$BT/zipalign" -f 4 "$BUILD/app_dex.apk" "$BUILD/app_aligned.apk"
 
 if [ ! -f "$KEYSTORE" ]; then
+  mkdir -p "$(dirname "$KEYSTORE")"
   keytool -genkeypair -v -keystore "$KEYSTORE" -storepass android -alias androiddebugkey \
     -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
 fi
