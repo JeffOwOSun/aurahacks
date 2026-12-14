@@ -255,7 +255,7 @@ jobs:
           javac --release 11 -d /tmp/panel_test_classes \
             app/src/com/xreal/aurahacks/PanelState.java \
             app/test/PanelStateTest.java
-          java -cp /tmp/panel_test_classes com.xreal.aurahacks.PanelStateTest
+          java -cp /tmp/panel_test_classes PanelStateTest
 
       - name: Build AuraHacks APK & ARM64 aura_inputd
         run: |
