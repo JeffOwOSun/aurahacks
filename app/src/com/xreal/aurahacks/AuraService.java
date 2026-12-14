@@ -260,9 +260,9 @@ public class AuraService extends Service implements SensorEventListener {
             Log.w(TAG, "registerContentObserver(input_pointer) failed", t);
         }
 
-        // One-time v3.3.1 migration: Absolute 3DoF Laser + Proximal Beam + Optical FOV Leash + Auto-Sleep ALL ON by default!
-        if (!Prefs.getBool(this, "migrated_v3_3_1_laser_default", false)) {
-            Prefs.putBool(this, "migrated_v3_3_1_laser_default", true);
+        // One-time v3.3.2 migration: Absolute 3DoF Laser + Proximal Beam + Optical FOV Leash + Auto-Sleep ALL ON by default!
+        if (!Prefs.getBool(this, "migrated_v3_3_2_laser_default", false)) {
+            Prefs.putBool(this, "migrated_v3_3_2_laser_default", true);
             Prefs.putBool(this, Prefs.KEY_SHOW_BOUNDS, false);
             Prefs.putBool(this, Prefs.KEY_INPUT_V2, true);
             Prefs.putBool(this, Prefs.KEY_RIGHT_HANDED, true);
@@ -919,12 +919,11 @@ public class AuraService extends Service implements SensorEventListener {
             overlayManager.updateAirMouseVisual(airOn);
             notifyUi();
         } else if (line.startsWith("LASER_UNAVAIL")) {
+            // Transient runtime notice only: never corrupt saved user prefs if SpaceFlinger is temporarily unmounted!
             cfgLaserMode = false;
-            Prefs.putBool(this, Prefs.KEY_LASER_MODE, false);
-            Prefs.putBool(this, Prefs.KEY_LASER_BEAM, false);
             mainHandler.post(() -> {
                 if (overlayManager != null) {
-                    overlayManager.showTempleBanner("ℹ 当前固件走 CPM 鼠标管线，已自动切回 200Hz 相对空鼠");
+                    overlayManager.showTempleBanner("ℹ 未检测到 SpaceFlinger v3.2+ 激光模块，请确认 KernelSU 模块已启用");
                 }
                 notifyUi();
             });

@@ -95,7 +95,36 @@ if [ "$BUILD_ONLY" = "1" ]; then
   exit 0
 fi
 
-echo "=== [4/6] Installing APK & granting permissions on Puck ==="
+echo "=== [4/6] Installing KernelSU Root auto-start service (/data/adb/service.d/99_aurahacks.sh) ==="
+# Deploy the new aura_inputd BEFORE installing the APK so a newly upgraded AuraService
+# never connects to a stale previous-version daemon on its first migration handshake!
+"${ADB[@]}" push "$BUILD/aura_inputd" /data/local/tmp/aura_inputd
+"${ADB[@]}" shell chmod 755 /data/local/tmp/aura_inputd
+
+if "${ADB[@]}" shell 'su -c id' >/dev/null 2>&1; then
+  "${ADB[@]}" push "$ROOT/99_aurahacks.sh" /data/local/tmp/99_aurahacks.sh
+  "${ADB[@]}" shell 'su -c "
+    mkdir -p /data/adb/aurahacks /data/adb/service.d
+    pkill -x aura_inputd 2>/dev/null || true
+    sleep 0.3
+    rm -f /data/adb/aurahacks/aura_inputd
+    cp /data/local/tmp/aura_inputd /data/adb/aurahacks/aura_inputd
+    chmod 755 /data/adb/aurahacks/aura_inputd
+    cp -f /data/local/tmp/99_aurahacks.sh /data/adb/service.d/99_aurahacks.sh
+    chmod 755 /data/adb/service.d/99_aurahacks.sh
+    [ -f /data/adb/aurahacks/bypass.conf ] || echo \"1 80\" > /data/adb/aurahacks/bypass.conf
+    nohup /data/adb/aurahacks/aura_inputd </dev/null >/data/adb/aurahacks/aura_inputd.log 2>&1 &
+    settings put system multi_audio_focus_enabled 1 </dev/null >/dev/null 2>&1 || true
+    service call audio 153 i32 1 </dev/null >/dev/null 2>&1 || true
+  "'
+  echo "Deployed Root daemon + KernelSU service.d permanent auto-start!"
+else
+  "${ADB[@]}" shell "pkill -x aura_inputd || true"
+  sleep 0.3
+  "${ADB[@]}" shell "setsid /data/local/tmp/aura_inputd </dev/null >/data/local/tmp/aura_inputd.log 2>&1 &"
+fi
+
+echo "=== [5/6] Installing APK & granting permissions on Puck ==="
 "${ADB[@]}" install -r "$BUILD/AuraHacks.apk"
 "${ADB[@]}" shell cmd appops set "$PKG" SYSTEM_ALERT_WINDOW allow
 "${ADB[@]}" shell cmd appops set "$PKG" WRITE_SETTINGS allow
@@ -134,33 +163,6 @@ fi
 if [[ "$NEW_TILES" != "$CUR_TILES" ]]; then
   "${ADB[@]}" shell "settings put secure sysui_qs_tiles '$NEW_TILES'"
   echo "Added Quick Settings tiles: 曲面与锐度, 手势开关, 空鼠增强"
-fi
-
-echo "=== [5/6] Installing KernelSU Root auto-start service (/data/adb/service.d/99_aurahacks.sh) ==="
-"${ADB[@]}" push "$BUILD/aura_inputd" /data/local/tmp/aura_inputd
-"${ADB[@]}" shell chmod 755 /data/local/tmp/aura_inputd
-
-if "${ADB[@]}" shell 'su -c id' >/dev/null 2>&1; then
-  "${ADB[@]}" push "$ROOT/99_aurahacks.sh" /data/local/tmp/99_aurahacks.sh
-  "${ADB[@]}" shell 'su -c "
-    mkdir -p /data/adb/aurahacks /data/adb/service.d
-    pkill -x aura_inputd 2>/dev/null || true
-    sleep 0.3
-    rm -f /data/adb/aurahacks/aura_inputd
-    cp /data/local/tmp/aura_inputd /data/adb/aurahacks/aura_inputd
-    chmod 755 /data/adb/aurahacks/aura_inputd
-    cp -f /data/local/tmp/99_aurahacks.sh /data/adb/service.d/99_aurahacks.sh
-    chmod 755 /data/adb/service.d/99_aurahacks.sh
-    [ -f /data/adb/aurahacks/bypass.conf ] || echo \"1 80\" > /data/adb/aurahacks/bypass.conf
-    nohup /data/adb/aurahacks/aura_inputd </dev/null >/data/adb/aurahacks/aura_inputd.log 2>&1 &
-    settings put system multi_audio_focus_enabled 1 </dev/null >/dev/null 2>&1 || true
-    service call audio 153 i32 1 </dev/null >/dev/null 2>&1 || true
-  "'
-  echo "Deployed Root daemon + KernelSU service.d permanent auto-start!"
-else
-  "${ADB[@]}" shell "pkill -x aura_inputd || true"
-  sleep 0.3
-  "${ADB[@]}" shell "setsid /data/local/tmp/aura_inputd </dev/null >/data/local/tmp/aura_inputd.log 2>&1 &"
 fi
 
 echo "=== [6/6] Starting AuraHacks app & live verification ==="
