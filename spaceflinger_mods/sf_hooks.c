@@ -1015,7 +1015,7 @@ static int clap_read_prop_raw(const char *key, char *buf) {
 static uint8_t clap_read_need_claps(void) {
     char buf[96];
     if (!clap_read_prop_raw("debug.aurahacks.clap_toggle", buf)) {
-        return 2u; /* Default: strict 2-clap */
+        return 0u; /* Default OFF: keyboard typing can bring palms within 7.8cm; opt-in via xr-panel clap on */
     }
     if (buf[0] == '0' || buf[0] == 'f' || buf[0] == 'F') {
         return 0u; /* Disabled */
@@ -1621,10 +1621,10 @@ static void send_fov_edge_bump_udp(uint64_t now_ms) {
 static void refresh_fov_props(uint64_t now_ms) {
     if (!g_fov_cfg_loaded || now_ms == 0 || (now_ms - g_fov_cfg_poll_ms) >= 200ULL) {
         g_fov_cfg_poll_ms = now_ms;
-        uint32_t en = read_prop_uint("debug.aurahacks.fov_clamp", 1u);
+        uint32_t en = read_prop_uint("debug.aurahacks.fov_clamp", 0u);
         uint32_t sc = read_prop_uint("debug.aurahacks.fov_scale", 88u);
-        uint32_t lm = read_prop_uint("debug.aurahacks.laser_mode", 1u);
-        uint32_t lb = read_prop_uint("debug.aurahacks.laser_beam", 1u);
+        uint32_t lm = read_prop_uint("debug.aurahacks.laser_mode", 0u);
+        uint32_t lb = read_prop_uint("debug.aurahacks.laser_beam", 0u);
         float ls = read_prop_float("debug.aurahacks.laser_sens", 1.0f);
         if (sc < 55u) sc = 55u;
         if (sc > 115u) sc = 115u;
