@@ -10,9 +10,11 @@ Enables native **4K60 (`3840×2160@60`)**, **16:10 (`2560×1600@60` & `1920×120
 
 | Preset | DP Link & CamX | Included Modes |
 |---|---|---|
-| **C (Default, v2.0)** | **4-Lane HBR2** (`720 MHz`, `0x37F5..0x3816` 34B patch) + **6-Mode CamX** (`maxRAWSizes=8`) + 27" physical EDID (`60×34 cm`) for automatic **macOS Retina HiDPI** | **`3440×1440 @ 60 & 90 Hz`** (21:9), **`3840×2160 @ 60 & 30 Hz`** (4K 16:9), **`2560×1600 @ 60 Hz`** (16:10), **`1920×1200 @ 90 & 60 Hz`** (16:10), **`3840×1080 @ 60 Hz`** (32:9), **`1920×1080 @ 90 & 60 Hz`** (16:9) |
+| **C (Default, v2.0.1)** | **4-Lane HBR2** (`720 MHz`, `0x37F5..0x3816` 34B patch) + **6-Mode CamX** (`maxRAWSizes=8`) + **16:10 native EDID (`64×40 cm`, `2560×1600@60` Preferred)** matching Aura's 16:10 optical panel & MacBook Pro while ensuring macOS **System Settings → Show all resolutions** lists every aspect ratio (`resolutionsOfType(5)`) | **`2560×1600 @ 60 Hz`** (16:10, native), **`1920×1200 @ 90 & 60 Hz`** (16:10), **`3440×1440 @ 90 & 60 Hz`** (21:9), **`3840×2160 @ 60 & 30 Hz`** (4K 16:9 + `1920×1080` 2× HiDPI), **`3840×1080 @ 60 Hz`** (32:9), **`1920×1080 @ 90 & 60 Hz`** (16:9) |
 | **B (2-Lane Safe)** | 2-Lane HBR2 (EDID-only FW) + 3-Mode CamX | `3440×1440 @ 60 Hz` + `3840×1080 @ 60 Hz` + `1920×1080 @ 90/72/60 Hz` |
 | **A (2-Lane 1:1 Tall)** | 2-Lane HBR2 (EDID-only FW) + 3-Mode CamX | `2560×1080 @ 60 Hz` + `3840×1080 @ 60 Hz` + `1920×1080 @ 90/72/60 Hz` |
+
+> **macOS Optional CLI Switcher**: In addition to native **System Settings → Displays → Show List → Show all resolutions** (which lists all 6 aspect ratios with zero host software), [`tools/aura-display`](../tools/aura-display) lets you switch presets from the terminal (`./tools/aura-display 21:9`, `21:9-90`, `32:9`, `4k`, `4k-hidpi`, `16:10`, `16:10-90`) using only built-in Apple frameworks.
 
 All Preset C timings remain strictly below LT7911UXC's **`600.000 MHz` single-port MIPI threshold** (`@0x46D6`) and `< 2500 Mbps/lane` 4-lane MIPI D-PHY budget (`3840×2160@60 CVT-RB = 533.25 MHz / 2213 Mbps/ln`, `3440×1440@90 CVT-RB = 487.00 MHz / 2028 Mbps/ln`).
 

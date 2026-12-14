@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""
+Zero-dependency macOS DisplayPort mode switcher for XREAL Aura Puck (AXR Puck UW).
+
+Uses Apple's built-in MonitorPanel.framework + CoreGraphics.framework via Python
+ctypes (the exact API System Settings -> Displays uses) — zero third-party binaries,
+safe on locked-down corporate Macs.
+
+Usage:
+  aura-display list
+  aura-display 16:10          # 2560x1600 @ 60Hz (matches Aura 16:10 panel & MacBook)
+  aura-display 16:10-90       # 1920x1200 @ 90Hz (1:1 native Aura glasses panel @ 90Hz)
+  aura-display 21:9           # 3440x1440 @ 60Hz (ultrawide + 1800R curve)
+  aura-display 21:9-90        # 3440x1440 @ 90Hz (ultrawide 90Hz + 1800R curve)
+  aura-display 32:9           # 3840x1080 @ 60Hz (super-ultrawide + 1800R curve)
+  aura-display 4k             # 3840x2160 @ 60Hz
+  aura-display 4k-30          # 3840x2160 @ 30Hz
+  aura-display 4k-hidpi       # 1920x1080 HiDPI (3840x2160 backing) @ 60Hz
+  aura-display 1080p-90       # 1920x1080 @ 90Hz
+  aura-display <WxH>[@Hz] [--hidpi]
+"""
+
+import ctypes
+import sys
+
+objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+ctypes.CDLL("/System/Library/PrivateFrameworks/MonitorPanel.framework/MonitorPanel")
+cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+
+objc.objc_getClass.argtypes = [ctypes.c_char_p]
+objc.objc_getClass.restype = ctypes.c_void_p
+objc.sel_registerName.argtypes = [ctypes.c_char_p]
+objc.sel_registerName.restype = ctypes.c_void_p
+
+cg.CGDisplayIsBuiltin.argtypes = [ctypes.c_uint32]
+cg.CGDisplayIsBuiltin.restype = ctypes.c_bool
+cg.CGDisplayVendorNumber.argtypes = [ctypes.c_uint32]
+cg.CGDisplayVendorNumber.restype = ctypes.c_uint32
+cg.CGDisplayModelNumber.argtypes = [ctypes.c_uint32]
+cg.CGDisplayModelNumber.restype = ctypes.c_uint32
+
+PRESETS = {
+    "16:10":    (2560, 1600, 60, False),
+    "16:10-90": (1920, 1200, 90, False),
+    "21:9":     (3440, 1440, 60, False),
+    "21:9-90":  (3440, 1440, 90, False),
+    "32:9":     (3840, 1080, 60, False),
+    "4k":       (3840, 2160, 60, False),
+    "4k-30":    (3840, 2160, 30, False),
+    "4k-hidpi": (1920, 1080, 60, True),
+    "1080p":    (1920, 1080, 60, False),
+    "1080p-90": (1920, 1080, 90, False),
+}
+
+
+def msg(obj, sel, *args, restype=ctypes.c_void_p, argtypes=()):
+    fn = ctypes.CFUNCTYPE(restype, ctypes.c_void_p, ctypes.c_void_p, *argtypes)(("objc_msgSend", objc))
+    return fn(obj, objc.sel_registerName(sel.encode()), *args)
+
+
+def nsstr(obj):
+    if not obj:
+        return ""
+    p = msg(obj, "UTF8String", restype=ctypes.c_char_p)
+    return p.decode("utf-8", "replace") if p else ""
+
+
+def find_aura_mpdisplay():
+    mgr = msg(objc.objc_getClass(b"MPDisplayMgr"), "sharedMgr")
+    displays = msg(mgr, "displays")
+    n = msg(displays, "count", restype=ctypes.c_ulong)
+    ext = []
+    for i in range(n):
+        d = msg(displays, "objectAtIndex:", i, argtypes=(ctypes.c_ulong,))
+        did = msg(d, "displayID", restype=ctypes.c_uint32)
+        if cg.CGDisplayIsBuiltin(did):
+            continue
+        name = nsstr(msg(d, "displayName"))
+        if (cg.CGDisplayVendorNumber(did) == 0x506C and cg.CGDisplayModelNumber(did) == 0x03D4) or "AXR" in name:
+            return d, did, name
+        ext.append((d, did, name))
+    if len(ext) == 1:
+        return ext[0]
+    raise SystemExit("ERROR: XREAL Aura Puck external display not found.")
+
+
+def get_modes(mp_disp):
+    arr = msg(mp_disp, "modesOfType:", 5, argtypes=(ctypes.c_int,))
+    if not arr or msg(arr, "count", restype=ctypes.c_ulong) == 0:
+        arr = msg(mp_disp, "allModes")
+    n = msg(arr, "count", restype=ctypes.c_ulong)
+    modes = []
+    for i in range(n):
+        m = msg(arr, "objectAtIndex:", i, argtypes=(ctypes.c_ulong,))
+        w = msg(m, "width", restype=ctypes.c_int)
+        h = msg(m, "height", restype=ctypes.c_int)
+        pw = msg(m, "pixelsWide", restype=ctypes.c_int)
+        ph = msg(m, "pixelsHigh", restype=ctypes.c_int)
+        hz = msg(m, "refreshRate", restype=ctypes.c_int)
+        hidpi = msg(m, "isHiDPI", restype=ctypes.c_bool)
+        num = msg(m, "modeNumber", restype=ctypes.c_int)
+        modes.append((m, num, w, h, pw, ph, hz, hidpi))
+    return modes
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        print(__doc__.strip())
+        return
+
+    mp_disp, did, name = find_aura_mpdisplay()
+    cur = msg(mp_disp, "currentMode")
+    cw = msg(cur, "width", restype=ctypes.c_int)
+    ch = msg(cur, "height", restype=ctypes.c_int)
+    cpw = msg(cur, "pixelsWide", restype=ctypes.c_int)
+    cph = msg(cur, "pixelsHigh", restype=ctypes.c_int)
+    chz = msg(cur, "refreshRate", restype=ctypes.c_int)
+    chi = msg(cur, "isHiDPI", restype=ctypes.c_bool)
+
+    cmd = sys.argv[1].lower()
+    modes = get_modes(mp_disp)
+    if cmd in ("list", "status"):
+        print(f"Display {did} ({name}) current: {cw}x{ch} (px {cpw}x{cph}) @{chz}Hz {'HiDPI' if chi else 'LoDPI'}")
+        seen = set()
+        for _, num, w, h, pw, ph, hz, hidpi in sorted(modes, key=lambda x: (-x[4], -x[5], -x[2], -x[6])):
+            key = (w, h, pw, ph, hz, hidpi)
+            if key in seen:
+                continue
+            seen.add(key)
+            print(f"  mode#{num:2d}  ui={w:4d}x{h:<4d}  px={pw:4d}x{ph:<4d}  @{hz:2d}Hz  {'HiDPI' if hidpi else 'LoDPI'}")
+        return
+
+    want_hidpi = "--hidpi" in sys.argv[2:]
+    if cmd in PRESETS:
+        tw, th, thz, want_hidpi = PRESETS[cmd]
+    else:
+        parts = cmd.split("@")
+        wh = parts[0].split("x")
+        if len(wh) != 2:
+            raise SystemExit(f"Unknown preset or WxH[@Hz]: {sys.argv[1]}")
+        tw, th = int(wh[0]), int(wh[1])
+        thz = int(parts[1]) if len(parts) > 1 else 60
+
+    matches = [m for m in modes if m[2] == tw and m[3] == th and m[7] == want_hidpi]
+    exact = [m for m in matches if abs(m[6] - thz) <= 1]
+    pick = exact[0] if exact else (matches[0] if matches else None)
+    if not pick:
+        raise SystemExit(
+            f"No matching mode for {tw}x{th}@{thz}Hz ({'HiDPI' if want_hidpi else 'LoDPI'}). Run 'aura-display list'."
+        )
+
+    rc = msg(mp_disp, "setMode:", pick[0], restype=ctypes.c_int, argtypes=(ctypes.c_void_p,))
+    if rc != 0:
+        raise SystemExit(f"MPDisplay setMode: failed (rc={rc})")
+    print(f"Switched Display {did} ({name}) -> {pick[2]}x{pick[3]} (px {pick[4]}x{pick[5]}) @{pick[6]}Hz {'HiDPI' if pick[7] else 'LoDPI'}")
+
+
+if __name__ == "__main__":
+    main()

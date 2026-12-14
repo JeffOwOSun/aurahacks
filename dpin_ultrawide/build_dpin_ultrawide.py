@@ -507,13 +507,13 @@ def build_module(
         pclk_10khz=26863,  # 268.63 MHz -> 60.00Hz CVT-RB v1 (16:10), H=98.76kHz, MIPI=1154.5 Mbps/ln
         hact=2560, hblk=160, hfp=48, hsync=32,
         vact=1600, vblk=46,  vfp=3,  vsync=6,
-        w_mm=597, h_mm=373, flags=0x1A,
+        w_mm=640, h_mm=400, flags=0x1A,
     )
     dtd_1920x1200_90 = make_dtd(
         pclk_10khz=23438,  # 234.38 MHz -> 90.00Hz CVT-RB v1 (16:10), H=112.68kHz, MIPI=1017.5 Mbps/ln
         hact=1920, hblk=160, hfp=48, hsync=32,
         vact=1200, vblk=52,  vfp=3,  vsync=6,
-        w_mm=597, h_mm=373, flags=0x1A,
+        w_mm=640, h_mm=400, flags=0x1A,
     )
     dtd_3440x1440_90 = make_dtd(
         pclk_10khz=48700,  # 487.00 MHz -> 90.01Hz CVT-RB v1 (21:9), H=135.28kHz, MIPI=2028.0 Mbps/ln
@@ -524,13 +524,16 @@ def build_module(
 
     edid = bytearray(stock_edid)
     if preset == "C":
-        # 27" physical size (60x34 cm) so macOS automatically enables Retina HiDPI on 4K & 16:10
-        edid[21] = 60
-        edid[22] = 34
+        # 30" 16:10 physical size (64x40 cm = exact 1.600:1, ~102 PPI) matching both the XREAL Aura
+        # 1920x1200 (16:10) optical panel and MacBook Pro (16:10) for zero-letterbox mirroring,
+        # while keeping Base DTD#1 (2560x1600@60) as sole nativeMode so macOS DisplaysExt takes
+        # resolutionsOfType(5) and lists ALL 6 aspect ratios directly in System Settings.
+        edid[21] = 64
+        edid[22] = 40
         # Base Standard Timings: 1920x1200@60 (16:10 = 0xD1 0x00) + 1920x1080@60 (16:9 = 0xD1 0xC0)
         edid[38:54] = bytes([0xD1, 0x00, 0xD1, 0xC0]) + bytes([0x01, 0x01]) * 6
-        edid[54:72] = dtd_3440x1440_60
-        edid[72:90] = dtd_3840x2160_60
+        edid[54:72] = dtd_2560x1600_60
+        edid[72:90] = dtd_3440x1440_60
         edid[90:108] = make_range_limits(vmin=48, vmax=95, hmin_khz=30, hmax_khz=145, max_pclk_mhz=550)
         edid[108:126] = make_monitor_name("AXR Puck UW")
         edid[126] = 1
@@ -543,14 +546,15 @@ def build_module(
         vdb = bytes([0x42, 0x10, 0x5F])  # VIC 16 (1920x1080@60) + VIC 95 (3840x2160@30 fallback)
         dtd_start = 4 + len(vdb) + len(cea_tail_blocks)  # 21
         assert dtd_start == 21
-        edid[128:132] = bytes([0x02, 0x03, dtd_start, stock_edid[131]])
+        # Clear low nibble (native CEA DTD count = 0) so Base DTD#1 (2560x1600@60) is the sole native timing.
+        edid[128:132] = bytes([0x02, 0x03, dtd_start, stock_edid[131] & 0xF0])
         edid[132 : 132 + len(vdb)] = vdb
         edid[132 + len(vdb) : 128 + dtd_start] = cea_tail_blocks
         pos = 128 + dtd_start  # 149
         cea_dtds = [
-            dtd_2560x1600_60,
-            dtd_1920x1200_90,
+            dtd_3840x2160_60,
             dtd_3840x1080_60,
+            dtd_1920x1200_90,
             dtd_1920x1080_90,
             dtd_3440x1440_90,
         ]
@@ -737,8 +741,8 @@ def build_module(
     module_prop = (
         "id=xreal_dpin_ultrawide\n"
         "name=XREAL Aura DP-In Ultrawide, 4K60, 16:10 & 90Hz\n"
-        "version=v2.0.0\n"
-        "versionCode=200\n"
+        "version=v2.0.1\n"
+        "versionCode=201\n"
         "author=AuraHacks\n"
         f"description=Preset {preset}: {preset_summary}. Zero-brick KernelSU bind-mount + "
         "1-command stock recovery (dpin-edid).\n"

@@ -293,21 +293,22 @@ class TestDpInPatcher(unittest.TestCase):
                 mod.PATCH_LT7911_4LANE_SEQ,
             )
 
-            # EDID verification: checksums, 27" physical size, Standard Timings, CEA VICs & all 7 DTDs
+            # EDID verification: checksums, 30" 16:10 physical size, Standard Timings, CEA VICs & all 7 DTDs
             edid = fw_patched[0x153E:0x163E]
             self.assertEqual(sum(edid[:128]) % 256, 0)
             self.assertEqual(sum(edid[128:256]) % 256, 0)
-            self.assertEqual((edid[21], edid[22]), (60, 34))
+            self.assertEqual((edid[21], edid[22]), (64, 40))
             self.assertEqual(edid[38:42], bytes([0xD1, 0x00, 0xD1, 0xC0]))
             self.assertEqual(edid[130], 21)
+            self.assertEqual(edid[131], 0xF0)  # 0 native CEA DTDs (Base DTD#1 is sole native timing)
             self.assertEqual(edid[132:135], bytes([0x42, 0x10, 0x5F]))  # VIC 16 + VIC 95
 
             expected_dtds = [
-                (54, 3440, 1440, 60.0),
-                (72, 3840, 2160, 60.0),
-                (149, 2560, 1600, 60.0),
-                (167, 1920, 1200, 90.0),
-                (185, 3840, 1080, 60.0),
+                (54, 2560, 1600, 60.0),
+                (72, 3440, 1440, 60.0),
+                (149, 3840, 2160, 60.0),
+                (167, 3840, 1080, 60.0),
+                (185, 1920, 1200, 90.0),
                 (203, 1920, 1080, 90.0),
                 (221, 3440, 1440, 90.0),
             ]
