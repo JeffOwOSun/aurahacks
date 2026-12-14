@@ -45,14 +45,50 @@ def ref_compute_world_radius(strength_pct, min_aspect, w_world, h_world, dist_m,
     return r_world
 
 
-class RefStrictClapDetector:
-    """Reference Python mirror of sf_hooks.c v3.2 strict 5.2cm 3D clap state machine."""
+def _axis_angle_quat(axis, rad):
+    ax = _vec_norm(axis)
+    s = math.sin(rad * 0.5)
+    c = math.cos(rad * 0.5)
+    return _quat_norm((ax[0] * s, ax[1] * s, ax[2] * s, c))
 
-    CLOSE_D2 = 0.002704  # (0.052 m)^2 = 5.2 cm actual palm contact
-    OPEN_D2 = 0.032400   # (0.180 m)^2 = 18.0 cm
-    FAR_D2 = 0.048400    # (0.220 m)^2 = 22.0 cm
-    MAX_DY = 0.045
-    MAX_DZ = 0.055
+
+def _quat_mul(a, b):
+    return _quat_norm((
+        a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+        a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+        a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+        a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+    ))
+
+
+def _make_hand_skeleton(palm_pos, palm_rot, finger_len=0.080, curl_rad=0.0):
+    """Build a synthetic 26-joint OpenXR skeleton where local -Y is palm normal & -Z is finger forward."""
+    q = _quat_norm(palm_rot)
+    palm_n = _vec_norm(_quat_rot(q, (0.0, -1.0, 0.0)))
+    palm_f = _vec_norm(_quat_rot(q, (0.0, 0.0, -1.0)))
+    palm_r = _vec_norm(_quat_rot(q, (1.0, 0.0, 0.0)))
+    # Finger direction tilted by curl_rad inward toward palm_n
+    f_dir = _vec_norm(tuple(
+        palm_f[i] * math.cos(curl_rad) + palm_n[i] * math.sin(curl_rad)
+        for i in range(3)
+    ))
+    joints = [(0, (0.0, 0.0, 0.0, 1.0), (0.0, 0.0, 0.0)) for _ in range(26)]
+    joints[0] = (3, q, palm_pos)
+    # Index (7->10), Middle (12->15), Ring (17->20) spaced laterally by +/-2cm
+    for (prox, tip, lat) in ((7, 10, -0.02), (12, 15, 0.0), (17, 20, 0.02)):
+        p_prox = tuple(palm_pos[i] + palm_f[i] * 0.045 + palm_r[i] * lat for i in range(3))
+        p_tip = tuple(p_prox[i] + f_dir[i] * finger_len for i in range(3))
+        joints[prox] = (2, q, p_prox)
+        joints[tip] = (2, q, p_tip)
+    return joints
+
+
+class RefGeoClapDetector:
+    """Reference Python mirror of sf_hooks.c v3.2 26-joint 6DoF geometric clap classifier."""
+
+    CLOSE_D2 = 0.003364  # (0.058 m)^2
+    OPEN_D2 = 0.027225   # (0.165 m)^2
+    FAR_D2 = 0.040000    # (0.200 m)^2
 
     def __init__(self, need_claps=2):
         self.need_claps = need_claps
@@ -65,56 +101,102 @@ class RefStrictClapDetector:
         self.hand_muted = 0
         self.events = []
 
-    def step(self, now_ms, dist_m, dy_m=0.0, dz_m=0.0):
-        d2 = dist_m * dist_m
-        ady = abs(dy_m)
-        adz = abs(dz_m)
+    @staticmethod
+    def _fingers_flat(joints, palm_n, palm_f):
+        for prox, tip in ((7, 10), (12, 15), (17, 20)):
+            if (joints[prox][0] & 2) == 0 or (joints[tip][0] & 2) == 0:
+                return False
+            pp, pt = joints[prox][2], joints[tip][2]
+            v = (pt[0] - pp[0], pt[1] - pp[1], pt[2] - pp[2])
+            l2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
+            if l2 < 0.002304:
+                return False
+            inv = 1.0 / math.sqrt(l2)
+            u = (v[0] * inv, v[1] * inv, v[2] * inv)
+            if sum(a * b for a, b in zip(u, palm_f)) < 0.60:
+                return False
+            if abs(sum(a * b for a, b in zip(u, palm_n))) > 0.50:
+                return False
+        return True
+
+    def step(self, now_ms, jL, jR, cam_q=(0.0, 0.0, 0.0, 1.0), pinch_l=0.0, pinch_r=0.0):
         if now_ms < self.cooldown_until_ms:
             self.stage = 0
             self.clap_count = 0
             return False
-        if d2 > self.FAR_D2:
+        qL, qR = _quat_norm(jL[0][1]), _quat_norm(jR[0][1])
+        nL = _vec_norm(_quat_rot(qL, (0.0, -1.0, 0.0)))
+        nR = _vec_norm(_quat_rot(qR, (0.0, -1.0, 0.0)))
+        fL = _vec_norm(_quat_rot(qL, (0.0, 0.0, -1.0)))
+        fR = _vec_norm(_quat_rot(qR, (0.0, 0.0, -1.0)))
+        q_inv = _quat_conj(_quat_norm(cam_q))
+        nL_eye = _quat_rot(q_inv, nL)
+        nR_eye = _quat_rot(q_inv, nR)
+        pL, pR = jL[0][2], jR[0][2]
+        dp_eye = _quat_rot(q_inv, (pR[0] - pL[0], pR[1] - pL[1], pR[2] - pL[2]))
+        d2 = sum(c * c for c in dp_eye)
+
+        facing_open = (nL_eye[0] > 0.35) and (nR_eye[0] < -0.35) and (dp_eye[0] > 0.080)
+        if d2 > self.FAR_D2 and facing_open:
             self.last_far_ms = now_ms
+
         st = self.stage
         dt = now_ms - self.clap_ms
-        if st >= 2 and dt > 650:
+        if st >= 2 and dt > 680:
             self.clap_count = 0
-            st = 1 if d2 > self.FAR_D2 else 0
+            st = 1 if (d2 > self.FAR_D2 and facing_open) else 0
+
         toggled = False
         if st == 0:
-            if d2 > self.FAR_D2:
+            if d2 > self.FAR_D2 and facing_open:
                 st = 1
                 self.clap_count = 0
-        elif st == 1:
-            if d2 < self.CLOSE_D2:
-                if ady < self.MAX_DY and adz < self.MAX_DZ and (now_ms - self.last_far_ms) <= 300:
-                    self.clap_ms = now_ms
-                    self.clap_count = 1
-                    st = 2
-                else:
-                    st = 0
-                    self.clap_count = 0
         elif st == 2:
-            if d2 > self.OPEN_D2:
+            if d2 > self.OPEN_D2 and facing_open:
                 self.last_open_ms = now_ms
                 st = 3
-        elif st == 3:
-            if d2 > self.OPEN_D2:
+        elif st in (1, 3):
+            if st == 3 and d2 > self.OPEN_D2 and facing_open:
                 self.last_open_ms = now_ms
             elif d2 < self.CLOSE_D2:
-                close_ms = now_ms - self.last_open_ms
-                if 180 <= dt <= 650 and close_ms <= 300 and ady < self.MAX_DY and adz < self.MAX_DZ:
-                    self.clap_count += 1
-                    self.clap_ms = now_ms
-                    if self.clap_count >= self.need_claps:
-                        self.hand_muted ^= 1
-                        self.cooldown_until_ms = now_ms + 2000
-                        st = 0
-                        self.clap_count = 0
-                        self.events.append((now_ms, self.hand_muted, dt, close_ms))
-                        toggled = True
-                    else:
+                n_dot = sum(a * b for a, b in zip(nL, nR))
+                f_dot = sum(a * b for a, b in zip(fL, fR))
+                geom_ok = (
+                    pinch_l < 0.35 and pinch_r < 0.35
+                    and n_dot < -0.55
+                    and nL_eye[0] > 0.50 and nR_eye[0] < -0.50
+                    and abs(nL_eye[1]) < 0.65 and abs(nR_eye[1]) < 0.65
+                    and dp_eye[0] > -0.020
+                    and abs(dp_eye[1]) < 0.050 and abs(dp_eye[2]) < 0.055
+                    and f_dot > 0.50
+                    and self._fingers_flat(jL, nL, fL)
+                    and self._fingers_flat(jR, nR, fR)
+                )
+                if geom_ok:
+                    d_idx = math.dist(jL[10][2], jR[10][2])
+                    d_mid = math.dist(jL[15][2], jR[15][2])
+                    d_rng = math.dist(jL[20][2], jR[20][2])
+                    if (d_idx + d_mid + d_rng) / 3.0 >= 0.070 or d_mid >= 0.072:
+                        geom_ok = False
+                close_ms = now_ms - (self.last_far_ms if st == 1 else self.last_open_ms)
+                time_ok = close_ms <= 320 and (st == 1 or (160 <= dt <= 680))
+                if geom_ok and time_ok:
+                    if st == 1:
+                        self.clap_ms = now_ms
+                        self.clap_count = 1
                         st = 2
+                    else:
+                        self.clap_count += 1
+                        self.clap_ms = now_ms
+                        if self.clap_count >= self.need_claps:
+                            self.hand_muted ^= 1
+                            self.cooldown_until_ms = now_ms + 2000
+                            st = 0
+                            self.clap_count = 0
+                            self.events.append((now_ms, self.hand_muted, dt, close_ms))
+                            toggled = True
+                        else:
+                            st = 2
                 else:
                     st = 0
                     self.clap_count = 0
@@ -439,77 +521,108 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 mod.patch_spaceflinger_so(patched_path, os.path.join(td, "double.so"))
 
-    def test_strict_clap_state_machine(self):
-        # 1. Deliberate crisp palm-contact double-clap (~4.2cm) triggers cleanly
-        det = RefStrictClapDetector(need_claps=2)
-        det.step(1000, 0.25)
-        det.step(1120, 0.042)  # Clap 1 (close=120ms <= 300ms, <5.2cm)
-        det.step(1260, 0.20)   # Rebound > 18.0cm
-        self.assertTrue(det.step(1400, 0.042))  # Clap 2 (dt=280ms, close=140ms)
-        self.assertEqual(det.hand_muted, 1)
-        self.assertEqual(len(det.events), 1)
+    def test_6dof_geometric_clap_classifier(self):
+        # Standard vertical Y-Z clap hand rotations:
+        #   In OpenXR, identity palm has -Y facing DOWN and -Z facing FORWARD.
+        #   Rotate +90 deg around Z -> local -Y points RIGHT (+X)! (Left hand in clap)
+        #   Rotate -90 deg around Z -> local -Y points LEFT (-X)!  (Right hand in clap)
+        q_left_clap = _axis_angle_quat((0.0, 0.0, 1.0), math.radians(90.0))
+        q_right_clap = _axis_angle_quat((0.0, 0.0, 1.0), math.radians(-90.0))
+        q_id = (0.0, 0.0, 0.0, 1.0)
 
-        # 2. Refractory cooldown (2000ms) blocks immediate re-trigger
-        det.step(2000, 0.25)
-        det.step(2100, 0.042)
-        det.step(2250, 0.20)
-        self.assertFalse(det.step(2400, 0.042))
+        def clap_pair(sep, qL=q_left_clap, qR=q_right_clap, cam_q=q_id, dy=0.0, dz=0.0,
+                      finger_len=0.080, curl=0.0):
+            pL_eye = (-sep * 0.5, 0.0, -0.35)
+            pR_eye = (sep * 0.5, dy, -0.35 + dz)
+            pL = _quat_rot(cam_q, pL_eye)
+            pR = _quat_rot(cam_q, pR_eye)
+            return (
+                _make_hand_skeleton(pL, _quat_mul(cam_q, qL), finger_len=finger_len, curl_rad=curl),
+                _make_hand_skeleton(pR, _quat_mul(cam_q, qR), finger_len=finger_len, curl_rad=curl),
+            )
+
+        # 1. Crisp vertical Y-Z flat-palm double-clap triggers cleanly!
+        det = RefGeoClapDetector(need_claps=2)
+        det.step(1000, *clap_pair(0.24))
+        det.step(1130, *clap_pair(0.036))  # Clap 1 (skin-to-skin bone distance ~3.6cm)
+        det.step(1270, *clap_pair(0.19))   # Rebound > 16.5cm
+        self.assertTrue(det.step(1400, *clap_pair(0.036)))
         self.assertEqual(det.hand_muted, 1)
 
-        # 3. After cooldown, second crisp double-clap unmutes cleanly
-        det.step(3600, 0.25)
-        det.step(3720, 0.042)
-        det.step(3880, 0.20)
-        self.assertTrue(det.step(4040, 0.042))
+        # 2. Refractory cooldown (2000ms) blocks re-trigger, then unmutes cleanly when head turned 90 deg left!
+        det.step(2000, *clap_pair(0.24))
+        det.step(2120, *clap_pair(0.036))
+        det.step(2250, *clap_pair(0.19))
+        self.assertFalse(det.step(2380, *clap_pair(0.036)))
+        q_head_90 = _axis_angle_quat((0.0, 1.0, 0.0), math.radians(90.0))
+        det.step(3600, *clap_pair(0.24, cam_q=q_head_90), cam_q=q_head_90)
+        det.step(3720, *clap_pair(0.036, cam_q=q_head_90), cam_q=q_head_90)
+        det.step(3860, *clap_pair(0.19, cam_q=q_head_90), cam_q=q_head_90)
+        self.assertTrue(det.step(4000, *clap_pair(0.036, cam_q=q_head_90), cam_q=q_head_90))
         self.assertEqual(det.hand_muted, 0)
 
-        # 4. Realistic fast laptop typing (6.0cm <-> 23.0cm at 350ms rhythm) NEVER triggers!
-        det_type = RefStrictClapDetector(need_claps=2)
-        for i in range(24):
-            t = 1000 + i * 175
-            self.assertFalse(det_type.step(t, 0.060 if i % 2 else 0.23))
-        self.assertEqual(det_type.hand_muted, 0)
+        # 3. Natural slightly tilted (25 deg) applause clap STILL triggers effortlessly!
+        q_tilt = _axis_angle_quat((0.0, 0.0, 1.0), math.radians(25.0))
+        det_tilt = RefGeoClapDetector(need_claps=2)
+        qLt, qRt = _quat_mul(q_tilt, q_left_clap), _quat_mul(q_tilt, q_right_clap)
+        det_tilt.step(1000, *clap_pair(0.24, qL=qLt, qR=qRt))
+        det_tilt.step(1130, *clap_pair(0.038, qL=qLt, qR=qRt))
+        det_tilt.step(1270, *clap_pair(0.19, qL=qLt, qR=qRt))
+        self.assertTrue(det_tilt.step(1400, *clap_pair(0.038, qL=qLt, qR=qRt)))
 
-        # 5. Tracking bounce too fast (dt=134ms < 180ms) is rejected
-        det_fast = RefStrictClapDetector(need_claps=2)
-        det_fast.step(1000, 0.25)
-        det_fast.step(1100, 0.042)
-        det_fast.step(1160, 0.20)
-        self.assertFalse(det_fast.step(1234, 0.042))
-        self.assertEqual(det_fast.hand_muted, 0)
+        # 4. Laptop typing (palms facing DOWN -Y, even closing to 3.0cm!) NEVER arms or triggers!
+        det_type = RefGeoClapDetector(need_claps=2)
+        for i in range(16):
+            t = 1000 + i * 160
+            jL, jR = clap_pair(0.030 if i % 2 else 0.24, qL=q_id, qR=q_id, curl=math.radians(55.0))
+            self.assertFalse(det_type.step(t, jL, jR))
+        self.assertEqual(det_type.stage, 0)
 
-        # 6. Slow laundry-folding approach (>300ms closing stroke) is rejected
-        det_slow = RefStrictClapDetector(need_claps=2)
-        det_slow.step(1000, 0.25)
-        det_slow.step(1400, 0.042)  # 400ms slow close -> rejected
-        det_slow.step(1550, 0.20)
-        self.assertFalse(det_slow.step(1700, 0.042))
-        self.assertEqual(det_slow.hand_muted, 0)
+        # 5. Clenched fists / holding Puck (curled fingers even with opposing wrists!) REJECTED!
+        det_fist = RefGeoClapDetector(need_claps=2)
+        det_fist.step(1000, *clap_pair(0.24, finger_len=0.032, curl=math.radians(75.0)))
+        det_fist.step(1120, *clap_pair(0.036, finger_len=0.032, curl=math.radians(75.0)))
+        det_fist.step(1260, *clap_pair(0.19, finger_len=0.032, curl=math.radians(75.0)))
+        self.assertFalse(det_fist.step(1400, *clap_pair(0.036, finger_len=0.032, curl=math.radians(75.0))))
 
-        # 7. Vertically misaligned palms crossing (|dy|=6cm >= 4.5cm) is rejected
-        det_dy = RefStrictClapDetector(need_claps=2)
-        det_dy.step(1000, 0.25, dy_m=0.0)
-        det_dy.step(1120, 0.042, dy_m=0.06)
-        det_dy.step(1260, 0.20, dy_m=0.0)
-        self.assertFalse(det_dy.step(1400, 0.042, dy_m=0.06))
-        self.assertEqual(det_dy.hand_muted, 0)
+        # 6. Horizontal X-Z slap (one palm UP +Y, one palm DOWN -Y) REJECTED!
+        q_up = _axis_angle_quat((0.0, 0.0, 1.0), math.radians(180.0))
+        det_horiz = RefGeoClapDetector(need_claps=2)
+        det_horiz.step(1000, *clap_pair(0.24, qL=q_up, qR=q_id))
+        det_horiz.step(1120, *clap_pair(0.036, qL=q_up, qR=q_id))
+        det_horiz.step(1260, *clap_pair(0.19, qL=q_up, qR=q_id))
+        self.assertFalse(det_horiz.step(1400, *clap_pair(0.036, qL=q_up, qR=q_id)))
 
-        # 8. Depth-misaligned hands (|dz|=7cm >= 5.5cm) is rejected
-        det_dz = RefStrictClapDetector(need_claps=2)
-        det_dz.step(1000, 0.25, dz_m=0.0)
-        det_dz.step(1120, 0.042, dz_m=0.07)
-        det_dz.step(1260, 0.20, dz_m=0.0)
-        self.assertFalse(det_dz.step(1400, 0.042, dz_m=0.07))
-        self.assertEqual(det_dz.hand_muted, 0)
+        # 7. Back-of-hands touching (left palm facing LEFT, right palm facing RIGHT) REJECTED!
+        det_back = RefGeoClapDetector(need_claps=2)
+        det_back.step(1000, *clap_pair(0.24, qL=q_right_clap, qR=q_left_clap))
+        det_back.step(1120, *clap_pair(0.036, qL=q_right_clap, qR=q_left_clap))
+        det_back.step(1260, *clap_pair(0.19, qL=q_right_clap, qR=q_left_clap))
+        self.assertFalse(det_back.step(1400, *clap_pair(0.036, qL=q_right_clap, qR=q_left_clap)))
 
-        # 9. Triple-clap mode ignores 2 claps and triggers on 3rd crisp clap
-        det3 = RefStrictClapDetector(need_claps=3)
-        det3.step(1000, 0.25)
-        det3.step(1120, 0.042)
-        det3.step(1260, 0.20)
-        self.assertFalse(det3.step(1400, 0.042))  # 2/3 armed, not yet toggled
-        det3.step(1540, 0.20)
-        self.assertTrue(det3.step(1680, 0.042))   # 3/3 -> toggled!
+        # 8. Crossed/perpendicular T-clap (left fingers UP, right fingers FORWARD -> fL·fR = 0) REJECTED!
+        q_left_up = _quat_mul(_axis_angle_quat((1.0, 0.0, 0.0), math.radians(90.0)), q_left_clap)
+        det_cross = RefGeoClapDetector(need_claps=2)
+        det_cross.step(1000, *clap_pair(0.24, qL=q_left_up, qR=q_right_clap))
+        det_cross.step(1120, *clap_pair(0.036, qL=q_left_up, qR=q_right_clap))
+        det_cross.step(1260, *clap_pair(0.19, qL=q_left_up, qR=q_right_clap))
+        self.assertFalse(det_cross.step(1400, *clap_pair(0.036, qL=q_left_up, qR=q_right_clap)))
+
+        # 9. Active XR pinch (pinch=0.8) REJECTED!
+        det_pinch = RefGeoClapDetector(need_claps=2)
+        det_pinch.step(1000, *clap_pair(0.24), pinch_l=0.8)
+        det_pinch.step(1120, *clap_pair(0.036), pinch_l=0.8)
+        det_pinch.step(1260, *clap_pair(0.19), pinch_l=0.8)
+        self.assertFalse(det_pinch.step(1400, *clap_pair(0.036), pinch_l=0.8))
+
+        # 10. Triple-clap mode ignores 2 claps and triggers on 3rd crisp clap
+        det3 = RefGeoClapDetector(need_claps=3)
+        det3.step(1000, *clap_pair(0.24))
+        det3.step(1120, *clap_pair(0.036))
+        det3.step(1260, *clap_pair(0.19))
+        self.assertFalse(det3.step(1400, *clap_pair(0.036)))
+        det3.step(1540, *clap_pair(0.19))
+        self.assertTrue(det3.step(1680, *clap_pair(0.036)))
         self.assertEqual(det3.hand_muted, 1)
 
     def test_axrif_laser_quat_roundtrip(self):

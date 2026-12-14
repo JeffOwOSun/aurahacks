@@ -606,10 +606,10 @@ public class MainActivity extends Activity {
                     applyHandToggle(checked);
                 });
 
-        LinearLayout fullCard = makeCard(page, "Root + SpaceFlinger v3.1：3D 双手拍手静音开关");
+        LinearLayout fullCard = makeCard(page, "Root + SpaceFlinger v3.2：26 关节 6DoF 双手拍手静音开关");
         addSwitch(fullCard,
-                "启用 3D 双手拍手切换手势静音（v3.2 严格 5.2cm 贴掌判定 · 默认关闭）",
-                "已收紧至 5.2cm 真实掌心贴合 + 4.5cm 高度/5.5cm 纵深对齐以防键盘打字误触；开启后双手清脆拍两下即可静音/恢复手势",
+                "启用 6DoF 几何双手拍手静音（平掌相对 + Y-Z 平面 + 指尖对齐 · 默认关闭）",
+                "直读 OpenXR 26 关节完整手骨：校验双掌伸平、左掌朝右 / 右掌朝左处于竖直 Y-Z 接触面、三指平行且指尖贴合，彻底杜绝键盘打字与握持 Puck 误触",
                 Prefs.getBool(this, Prefs.KEY_CLAP_TOGGLE, false),
                 (v, checked) -> {
                     Prefs.putBool(this, Prefs.KEY_CLAP_TOGGLE, checked);
