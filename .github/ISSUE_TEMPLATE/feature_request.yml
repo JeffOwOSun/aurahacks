@@ -14,11 +14,11 @@ body:
     attributes:
       label: Area
       options:
-        - DP-In EDID / Resolution Preset (dpin_ultrawide/)
-        - Air Mouse / Touchpad / Temple HUD (app/ & daemon/)
-        - Root Hardware Controls (Bypass Charging / 90Hz / XR Runtime)
-        - AuraDesk macOS Streamer (mac_ultrawide/)
-        - Documentation / Tooling
+        - Input & Controls (Air Mouse / Touchpad / Gestures / Temple HUD)
+        - Wired Display & Spatial Enhancement (DP-In EDID / SpaceFlinger Curve / USB HID)
+        - Quality of Life & Misc (Bypass Charging / Multi-Video / Global Refresh Rate)
+        - Prerequisite — KernelSU Root & Boot Auto-Start
+        - Documentation / Releases / Tooling
     validations:
       required: true
 

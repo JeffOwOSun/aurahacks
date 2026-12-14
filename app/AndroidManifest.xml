@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.xreal.aurahacks"
-    android:versionCode="3"
-    android:versionName="2.0-root">
+    android:versionCode="5"
+    android:versionName="3.1">
 
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34" />
 
@@ -34,14 +34,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <activity
-            android:name=".VirtualMonitorActivity"
-            android:exported="true"
-            android:resizeableActivity="true"
-            android:supportsPictureInPicture="false"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden"
-            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
 
         <service
             android:name=".AuraService"

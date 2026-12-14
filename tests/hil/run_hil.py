@@ -81,7 +81,7 @@ def classify_changed_files(files):
         elif (
             p.startswith("app/")
             or p.startswith("daemon/")
-            or p in ("99_aurahacks.sh", "build_and_install.sh", "stop_daemon.sh")
+            or p in ("99_aurahacks.sh", "build_and_install.sh", "install_prebuilt.sh", "stop_daemon.sh")
         ):
             tier = max(tier, 1)
             lower = p.lower()

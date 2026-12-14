@@ -18,14 +18,16 @@ jobs:
 
       - name: Check Bash syntax on all shell scripts
         run: |
-          for s in build_and_install.sh stop_daemon.sh 99_aurahacks.sh kernel_build/*.sh mac_ultrawide/*.sh; do
+          mapfile -t SCRIPTS < <(git ls-files '*.sh')
+          for s in "${SCRIPTS[@]}"; do
             echo "Checking $s"
             bash -n "$s"
           done
 
       - name: Run ShellCheck (errors)
         run: |
-          shellcheck -S error build_and_install.sh stop_daemon.sh 99_aurahacks.sh kernel_build/*.sh mac_ultrawide/*.sh
+          mapfile -t SCRIPTS < <(git ls-files '*.sh')
+          shellcheck -S error "${SCRIPTS[@]}"
 
       - name: Run DP-In Ultrawide, SpaceFlinger & CI Train Unit Tests
         run: |
@@ -66,6 +68,14 @@ jobs:
           yes | "$SDK_BIN" --licenses >/dev/null || true
           "$SDK_BIN" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
 
+      - name: Run Java Unit Tests (PanelStateTest)
+        run: |
+          mkdir -p /tmp/panel_test_classes
+          javac --release 11 -d /tmp/panel_test_classes \
+            app/src/com/xreal/aurahacks/PanelState.java \
+            app/test/PanelStateTest.java
+          java -cp /tmp/panel_test_classes PanelStateTest
+
       - name: Build native ARM64 daemon & signed AuraHacks.apk
         run: ./build_and_install.sh --build-only
 
@@ -76,23 +86,4 @@ jobs:
           path: |
             build/AuraHacks.apk
             build/aura_inputd
-          retention-days: 14
-
-  build-macos-auradesk:
-    name: Build AuraDesk (macOS Swift)
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Compile AuraDesk.swift with Apple swiftc
-        run: |
-          cd mac_ultrawide
-          ./build_and_run.sh --build-only
-          ./AuraDesk --help
-
-      - name: Upload AuraDesk macOS binary
-        uses: actions/upload-artifact@v4
-        with:
-          name: auradesk-macos-arm64
-          path: mac_ultrawide/AuraDesk
           retention-days: 14

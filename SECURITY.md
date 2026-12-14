@@ -11,7 +11,7 @@ AuraHacks interacts with low-level Android XR hardware subsystems including:
 - **Input Safety**: Running `./stop_daemon.sh` immediately releases all `EVIOCGRAB` hooks and restores stock input.
 - **Boot Safety**: `kernel_build/container_build.sh` enforces the exact `35,633,664 B` fixed `AVB0` ceiling before packaging, and stock `boot_b.img.gz` can always be flashed back via fastboot (`Power + Vol-Up` → `Power + Vol-Down`).
 - **LT7911UXC Safety**: `dpin_ultrawide/build_dpin_ultrawide.py` verifies stock CRC-8/CRC-64 before patching, never touches HDCP keys (`0x050000`), and `dpin-edid restore-stock` forces hardware I2C-SPI recovery (`echo 2 > firmware_upgrade`) regardless of 8051 state.
-- **Network Safety**: `aura_inputd` binds strictly to `127.0.0.1:19837` (loopback only). `AuraDesk` defaults to USB `adb forward` over `127.0.0.1` so no LAN ports are required on untrusted networks.
+- **Network Safety**: `aura_inputd` binds strictly to `127.0.0.1:19837` (TCP control) and `127.0.0.1:19838` (UDP WiredMirror raycast forwarding) — loopback only, zero LAN exposure.
 
 ## Reporting a Vulnerability or Hardware Safety Bug
 If you discover a security vulnerability (e.g., unintended privilege escalation, network exposure, or a reproducible hardware brick / thermal / charging hazard):
