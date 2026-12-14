@@ -38,6 +38,7 @@ jobs:
       head_sha: ${{ steps.gate.outputs.head_sha }}
       base_sha: ${{ steps.gate.outputs.base_sha }}
       skip_hil: ${{ steps.gate.outputs.skip_hil }}
+      no_disruptive: ${{ steps.gate.outputs.no_disruptive }}
       probes: ${{ steps.gate.outputs.probes }}
       eject_reason: ${{ steps.gate.outputs.eject_reason }}
     steps:
@@ -46,7 +47,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
-          INPUT_PR: ${{ inputs.pr_number }}
+          INPUT_PR: ${{ github.event.inputs.pr_number }}
           EVT_PR: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
           OWNER: ${{ github.repository_owner }}
@@ -198,6 +199,7 @@ jobs:
           set_out("head_sha", head_sha)
           set_out("base_sha", main_sha)
           set_out("skip_hil", "true" if "hil:skip" in labels else "false")
+          set_out("no_disruptive", "true" if "hil:no-disruptive" in labels else "false")
           set_out("probes", probes)
           print(f"Gatekeeper PASSED: PR #{pr_num} ({head_ref} @ {head_sha[:10]} over main @ {main_sha[:10]})")
           PYEOF
@@ -283,6 +285,9 @@ jobs:
         id: hil
         run: |
           EXTRA_ARGS=""
+          if [ "${{ needs.gatekeeper.outputs.no_disruptive }}" = "true" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --no-disruptive"
+          fi
           if [ -n "${{ needs.gatekeeper.outputs.probes }}" ]; then
             EXTRA_ARGS="$EXTRA_ARGS --probes ${{ needs.gatekeeper.outputs.probes }}"
           fi
@@ -360,7 +365,14 @@ jobs:
                   pass
 
           if trusted and pr_num:
-              hil_ok = (hil_res == "success") or (skip_hil and hil_res == "skipped")
+              if skip_hil:
+                  hil_ok = hil_res in ("success", "skipped")
+                  live_verified = False
+              else:
+                  hil_live = bool(hil_json and hil_json.get("live_verified") is True)
+                  hil_not_fail = bool(hil_json and hil_json.get("overall") != "FAIL")
+                  hil_ok = (hil_res == "success") and hil_live and hil_not_fail
+                  live_verified = hil_live
               all_ok = (offline_res == "success") and hil_ok
 
               if all_ok:
@@ -371,6 +383,7 @@ jobs:
                       main_sha = (pr_info.get("mergeCommit") or {}).get("oid") or gh("api", f"repos/{repo}/git/ref/heads/main", "--jq", ".object.sha").stdout.strip()
                       gh("pr", "edit", pr_num, "--repo", repo, "--remove-label", "train:running", check=False)
                       gh("pr", "edit", pr_num, "--repo", repo, "--add-label", "train:landed", check=False)
+                      verified_artifacts = (hil_json or {}).get("verified_artifacts") or {}
                       verdict = {
                           "status": "LANDED",
                           "pr": int(pr_num),
@@ -379,19 +392,23 @@ jobs:
                           "offline_ci": offline_res,
                           "puck_hil": hil_res,
                           "hil_overall": (hil_json or {}).get("overall", "SKIPPED" if skip_hil else "PASS"),
+                          "live_verified": live_verified,
+                          "deployed_userspace": bool((hil_json or {}).get("deployed_userspace", False)),
+                          "deployed_spaceflinger": bool((hil_json or {}).get("deployed_spaceflinger", False)),
+                          "verified_artifacts": verified_artifacts,
                           "run_url": run_url,
                       }
                       body = (
                           f"### 🚂✅ CI Train Landed on `main`\n\n"
                           f"- **Landed commit**: `{main_sha}`\n"
                           f"- **Validated head SHA**: `{head_sha[:10]}`\n"
-                          f"- **Stage 1 (Offline CI)**: `{offline_res}` · **Stage 2 (Puck HIL)**: `{hil_res}`\n"
+                          f"- **Stage 1 (Offline CI)**: `{offline_res}` · **Stage 2 (Puck HIL)**: `{hil_res}` · **Live Verified**: `{live_verified}`\n"
                           f"- **Workflow Run**: {run_url}\n\n"
                           + (hil_md + "\n\n" if hil_md else "")
                           + f"<!-- ci-train-verdict:{json.dumps(verdict, separators=(',', ':'))} -->"
                       )
                       gh("pr", "comment", pr_num, "--repo", repo, "--body", body, check=False)
-                      print(f"LANDED PR #{pr_num} -> main@{main_sha}")
+                      print(f"LANDED PR #{pr_num} -> main@{main_sha} (live_verified={live_verified})")
                   else:
                       reason = f"gh pr merge failed: {(m.stderr or m.stdout).strip()[:240]}"
                       gh("pr", "edit", pr_num, "--repo", repo, "--remove-label", "train:running", check=False)
@@ -403,6 +420,7 @@ jobs:
                           "main_sha": None,
                           "reason": reason,
                           "failed_jobs": ["finalize-merge"],
+                          "live_verified": False,
                           "run_url": run_url,
                       }
                       body = (
@@ -417,7 +435,10 @@ jobs:
                   if offline_res != "success":
                       failed.append(f"offline-ci:{offline_res}")
                   if not hil_ok:
-                      failed.append(f"puck-hil:{hil_res}")
+                      if hil_res == "success" and not live_verified:
+                          failed.append("puck-hil:not-live-verified")
+                      else:
+                          failed.append(f"puck-hil:{hil_res}")
                   reason = "Validation failed in " + ", ".join(failed)
                   if hil_json:
                       bad_checks = [f"{c['name']} ({c['detail']})" for c in hil_json.get("checks", []) if c.get("status") == "FAIL"]
@@ -433,6 +454,7 @@ jobs:
                       "reason": reason,
                       "failed_jobs": failed,
                       "hil_overall": (hil_json or {}).get("overall"),
+                      "live_verified": False,
                       "rolled_back": (hil_json or {}).get("rolled_back", False),
                       "run_url": run_url,
                   }

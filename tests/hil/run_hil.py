@@ -3,25 +3,37 @@
 AuraHacks Hardware-in-the-Loop (HIL) Validator for XREAL Aura Puck (axrpuck).
 
 Runs on the self-hosted macOS runner (`puck-hil`) or locally on a developer Mac.
-Safety guarantees:
+Safety & verification guarantees:
   - Strictly targets ONLY `axrpuck` / `Android_XR_Puck` (verifies ro.product.device)
     so unrelated USB Android devices are never touched.
-  - Classifies PR risk tier automatically from `git diff`:
-      Tier 0 (offline)        : docs, CI, tools, macOS host code -> read-only Puck health check
-      Tier 1 (userspace)      : app/, daemon/, 99_aurahacks.sh   -> snapshot, deploy, probe, auto-rollback on fail
-      Tier 2 (system)         : spaceflinger_mods/               -> patcher verify + live Puck SpaceFlinger probe
-      Tier 3 (firmware-gated) : dpin_ultrawide/                  -> NEVER auto-flashes LT7911UXC; offline dry-run only
-  - Emits JSON + Markdown reports and appends an instant local pub/sub event
-    to `$AURA_TRAIN_EVENTS_DIR/events.jsonl` for zero-polling subagent wakeup.
+  - Orthogonal subsystem deployment (NEVER skips userspace when SpaceFlinger also changes!):
+      * Userspace (`app/`, `daemon/`, `99_aurahacks.sh`, `build_and_install.sh`):
+          snapshot -> build & install -> verify live daemon & APK SHA-256 + `/proc/<pid>/exe`
+          + AuraService TCP link + MainActivity launch -> auto-rollback on ANY failure.
+      * SpaceFlinger (`spaceflinger_mods/` code):
+          unit tests -> snapshot -> patch real stock `.so` -> `ksud` install + live bind-remount
+          + `com.android.systemui` reload -> verify live `/system_ext/lib64/libspaceflinger_jni_vulkan.so`
+          SHA-256 + `/proc/<pid>/maps` (no `(deleted)`) + 90Hz + 0 new crashes -> auto-rollback on ANY failure.
+          (Optional `--no-disruptive` / `hil:no-disruptive` fails-closed if glasses are actively worn;
+           NEVER silently passes or merges unverified SpaceFlinger changes!)
+      * Firmware-gated (`dpin_ultrawide/`, `kernel_build/`):
+          NEVER auto-flashes LT7911UXC hardware firmware; enforces offline EDID/CamX tests.
+  - Exact Puck-clock timestamp-scoped `logcat -T` crash detection (0 stale crashes, 100% new crash capture).
+  - Emits strict `live_verified` boolean & `verified_artifacts` SHA-256 proofs in JSON + Markdown reports
+    and appends instant local pub/sub events to `$AURA_TRAIN_EVENTS_DIR/events.jsonl`.
 """
 
 import argparse
+import hashlib
+import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
+import zipfile
 from datetime import datetime, timezone
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -33,10 +45,26 @@ TIER_NAMES = {
     3: "tier3-firmware-gated",
 }
 
+SF_DST_PATH = "/system_ext/lib64/libspaceflinger_jni_vulkan.so"
+SF_MOD_DIR = "/data/adb/modules/xreal_spaceflinger_mods"
+SF_MOD_UPD_DIR = "/data/adb/modules_update/xreal_spaceflinger_mods"
+SF_STOCK_BACKUP = "/data/adb/spaceflinger_mods_backup/stock_libspaceflinger_jni_vulkan.so"
+
 
 def git_bin():
     clt = "/Library/Developer/CommandLineTools/usr/bin/git"
     return clt if os.path.exists(clt) else "git"
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def run_cmd(cmd, cwd=None, env=None, timeout=60, input_text=None):
@@ -61,30 +89,49 @@ def run_cmd(cmd, cwd=None, env=None, timeout=60, input_text=None):
         return 127, "", str(exc)
 
 
-def classify_changed_files(files):
+def plan_hil_actions(files, sync_puck=False):
     """
-    Determine (risk_tier, suggested_probes) from a list of repo-relative file paths.
-    Higher-risk paths always win.
+    Orthogonally classify changed files into deployment actions and targeted probes.
+    Unlike legacy mutually-exclusive tiering, touching BOTH `app/`/`daemon/` AND
+    `spaceflinger_mods/` sets BOTH `deploy_userspace=True` and `deploy_spaceflinger=True`.
     """
     tier = 0
     probes = set()
+    deploy_userspace = False
+    deploy_spaceflinger = False
+    has_firmware = False
+
     for raw in files:
         p = raw.strip().lstrip("./")
         if not p:
             continue
+        lower = p.lower()
         if p.startswith("dpin_ultrawide/"):
             tier = max(tier, 3)
+            has_firmware = True
             probes.add("dpin")
+        elif p.startswith("kernel_build/"):
+            tier = max(tier, 3)
+            has_firmware = True
         elif p.startswith("spaceflinger_mods/"):
             tier = max(tier, 2)
             probes.add("sf")
+            if not lower.endswith(".md"):
+                deploy_spaceflinger = True
+                probes.add("laser")
         elif (
             p.startswith("app/")
             or p.startswith("daemon/")
             or p in ("99_aurahacks.sh", "build_and_install.sh", "install_prebuilt.sh", "stop_daemon.sh")
         ):
             tier = max(tier, 1)
-            lower = p.lower()
+            if p != "install_prebuilt.sh":
+                deploy_userspace = True
+            if p.startswith("app/"):
+                probes.add("ui")
+            if p.startswith("daemon/"):
+                probes.add("lra")
+                probes.add("input_v2")
             if "temple" in lower or "dim" in lower:
                 probes.add("dim")
             if "panel" in lower or "curve" in lower:
@@ -93,9 +140,29 @@ def classify_changed_files(files):
                 probes.add("audio")
             if "hid" in lower or "wired" in lower:
                 probes.add("usbhid")
-        elif p.startswith("kernel_build/"):
-            tier = max(tier, 3)
-    return tier, sorted(probes)
+
+    if sync_puck:
+        tier = max(tier, 2)
+        deploy_userspace = True
+        deploy_spaceflinger = True
+        probes.update(["sf", "dim", "audio", "usbhid", "lra", "input_v2", "laser", "ui"])
+
+    return {
+        "tier": tier,
+        "probes": sorted(probes),
+        "deploy_userspace": deploy_userspace,
+        "deploy_spaceflinger": deploy_spaceflinger,
+        "has_firmware": has_firmware,
+    }
+
+
+def classify_changed_files(files):
+    """
+    Backwards-compatible wrapper returning (risk_tier, suggested_probes).
+    Higher-risk paths always win for `risk_tier`.
+    """
+    plan = plan_hil_actions(files)
+    return plan["tier"], plan["probes"]
 
 
 def parse_adb_puck_serials(adb_devices_l_output):
@@ -123,16 +190,28 @@ def parse_adb_puck_serials(adb_devices_l_output):
     return wifi + usb
 
 
+def _extract_stale_wifi_serials(adb_devices_l_output):
+    stale = []
+    for line in adb_devices_l_output.splitlines():
+        parts = line.strip().split()
+        if len(parts) >= 2 and ":" in parts[0] and parts[1] != "device":
+            stale.append(parts[0])
+    return stale
+
+
 def detect_puck_serial(preferred=None):
-    """Locate and verify an online XREAL Aura Puck serial via ADB."""
+    """Locate and verify an online XREAL Aura Puck serial via ADB (auto-reconnecting stale Wi-Fi ADB)."""
     wifi_hint = os.environ.get("AURA_PUCK_WIFI", "").strip()
     if preferred:
         candidates = [preferred]
     else:
         rc, out, _ = run_cmd(["adb", "devices", "-l"], timeout=10)
         candidates = parse_adb_puck_serials(out) if rc == 0 else []
-        if not candidates and wifi_hint:
-            run_cmd(["adb", "connect", wifi_hint], timeout=8)
+        if not candidates:
+            reconnect_targets = ([wifi_hint] if wifi_hint else []) + _extract_stale_wifi_serials(out or "")
+            for tgt in dict.fromkeys(reconnect_targets):
+                run_cmd(["adb", "disconnect", tgt], timeout=5)
+                run_cmd(["adb", "connect", tgt], timeout=8)
             rc, out, _ = run_cmd(["adb", "devices", "-l"], timeout=10)
             candidates = parse_adb_puck_serials(out) if rc == 0 else []
         elif wifi_hint and wifi_hint in candidates:
@@ -143,6 +222,14 @@ def detect_puck_serial(preferred=None):
             ["adb", "-s", serial, "shell", "getprop", "ro.product.device"],
             timeout=8,
         )
+        if rc != 0 and ":" in serial:
+            # Recover gracefully from transient Wi-Fi ADB "error: closed"
+            run_cmd(["adb", "disconnect", serial], timeout=5)
+            run_cmd(["adb", "connect", serial], timeout=8)
+            rc, dev, _ = run_cmd(
+                ["adb", "-s", serial, "shell", "getprop", "ro.product.device"],
+                timeout=8,
+            )
         if rc == 0 and dev.strip() == "axrpuck":
             return serial
     return None
@@ -160,6 +247,20 @@ def adb_su(serial, script, timeout=25):
     )
 
 
+def get_puck_logcat_timestamp(serial):
+    """Capture Puck's current wall-clock timestamp formatted for `logcat -T`."""
+    rc, out, _ = run_cmd(["adb", "-s", serial, "shell", "date '+%m-%d %H:%M:%S.000'"], timeout=8)
+    ts = out.strip().splitlines()[-1].strip() if rc == 0 and out.strip() else ""
+    if re.match(r"^\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$", ts):
+        return ts
+    return ""
+
+
+def is_glasses_worn(serial):
+    rc, out, _ = adb_su(serial, "dumpsys display 2>/dev/null | grep -A2 'XREAL 1 Ultra' | head -n 4", timeout=10)
+    return rc == 0 and "state ON" in out
+
+
 def get_changed_files(base_ref):
     g = git_bin()
     rc, out, _ = run_cmd([g, "diff", "--name-only", f"{base_ref}...HEAD"], timeout=15)
@@ -170,13 +271,20 @@ def get_changed_files(base_ref):
     return [line.strip() for line in out.splitlines() if line.strip()]
 
 
+# ---------------------------------------------------------------------------
+# Userspace (APK + aura_inputd) Snapshot, Deploy, Cryptographic Verify, Rollback
+# ---------------------------------------------------------------------------
+
 def snapshot_tier1_state(serial):
-    """Back up currently running aura_inputd & AuraHacks APK on Puck for safe rollback."""
+    """Back up currently running aura_inputd, 99_aurahacks.sh & AuraHacks APK on Puck for safe rollback."""
     script = r"""
 set -u
 mkdir -p /data/local/tmp/hil_backup
 if [ -f /data/adb/aurahacks/aura_inputd ]; then
   cp -f /data/adb/aurahacks/aura_inputd /data/local/tmp/hil_backup/aura_inputd
+fi
+if [ -f /data/adb/service.d/99_aurahacks.sh ]; then
+  cp -f /data/adb/service.d/99_aurahacks.sh /data/local/tmp/hil_backup/99_aurahacks.sh
 fi
 APK_PATH="$(pm path com.xreal.aurahacks 2>/dev/null | head -n 1 | sed 's/^package://')"
 if [ -n "$APK_PATH" ] && [ -f "$APK_PATH" ]; then
@@ -189,15 +297,20 @@ echo "SNAPSHOT_OK"
 
 
 def rollback_tier1_state(serial):
-    """Restore previous known-good aura_inputd & AuraHacks APK after a failed Tier 1 deploy."""
+    """Restore previous known-good aura_inputd, boot script & AuraHacks APK after a failed userspace deploy."""
     script = r"""
 set -u
 if [ -f /data/local/tmp/hil_backup/aura_inputd ]; then
   pkill -x aura_inputd 2>/dev/null || true
   sleep 0.3
+  rm -f /data/adb/aurahacks/aura_inputd
   cp -f /data/local/tmp/hil_backup/aura_inputd /data/adb/aurahacks/aura_inputd
   chmod 755 /data/adb/aurahacks/aura_inputd
   setsid /data/adb/aurahacks/aura_inputd </dev/null >/data/adb/aurahacks/aura_inputd.log 2>&1 &
+fi
+if [ -f /data/local/tmp/hil_backup/99_aurahacks.sh ]; then
+  cp -f /data/local/tmp/hil_backup/99_aurahacks.sh /data/adb/service.d/99_aurahacks.sh
+  chmod 755 /data/adb/service.d/99_aurahacks.sh
 fi
 if [ -f /data/local/tmp/hil_backup/AuraHacks.apk ]; then
   pm install -r -d /data/local/tmp/hil_backup/AuraHacks.apk >/dev/null 2>&1 || true
@@ -208,29 +321,456 @@ echo "ROLLBACK_DONE"
     return rc == 0 and "ROLLBACK_DONE" in out, (out + err).strip()
 
 
-def run_global_puck_invariants(serial, since_epoch_sec):
-    """Run core hardware/system invariants on the live Puck."""
+def verify_live_userspace_artifacts(serial, expected_daemon_sha, expected_apk_sha):
+    """
+    Cryptographically verify that the exact freshly compiled `aura_inputd` and `AuraHacks.apk`
+    are installed on Puck AND that the live running `aura_inputd` PID executes the new binary (not `(deleted)`).
+    """
+    checks = []
+    verified = {}
+    script = r"""
+DAEMON_SHA="$(sha256sum /data/adb/aurahacks/aura_inputd 2>/dev/null | awk '{print $1}')"
+DAEMON_PID="$(pidof aura_inputd 2>/dev/null | awk '{print $1}')"
+DAEMON_EXE=""
+if [ -n "$DAEMON_PID" ]; then
+  DAEMON_EXE="$(readlink "/proc/$DAEMON_PID/exe" 2>/dev/null || true)"
+fi
+APK_PATH="$(pm path com.xreal.aurahacks 2>/dev/null | head -n 1 | sed 's/^package://')"
+APK_SHA=""
+if [ -n "$APK_PATH" ] && [ -f "$APK_PATH" ]; then
+  APK_SHA="$(sha256sum "$APK_PATH" 2>/dev/null | awk '{print $1}')"
+fi
+echo "DAEMON_SHA=$DAEMON_SHA"
+echo "DAEMON_PID=$DAEMON_PID"
+echo "DAEMON_EXE=$DAEMON_EXE"
+echo "APK_SHA=$APK_SHA"
+"""
+    rc, out, err = adb_su(serial, script, timeout=15)
+    if rc != 0:
+        checks.append({"name": "userspace_artifact_verify", "status": "FAIL", "detail": f"adb verify failed: {err.strip()}"})
+        return False, checks, verified
+
+    kv = {}
+    for line in out.splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            kv[k.strip()] = v.strip()
+
+    dev_d_sha = kv.get("DAEMON_SHA", "")
+    dev_d_pid = kv.get("DAEMON_PID", "")
+    dev_d_exe = kv.get("DAEMON_EXE", "")
+    dev_apk_sha = kv.get("APK_SHA", "")
+
+    daemon_ok = (
+        bool(expected_daemon_sha)
+        and dev_d_sha == expected_daemon_sha
+        and bool(dev_d_pid)
+        and dev_d_exe == "/data/adb/aurahacks/aura_inputd"
+        and "(deleted)" not in dev_d_exe
+    )
+    if daemon_ok:
+        verified["daemon_sha256"] = dev_d_sha
+        checks.append({
+            "name": "verify:daemon_sha",
+            "status": "PASS",
+            "detail": f"PID {dev_d_pid} exe matches sha256:{dev_d_sha[:12]}",
+        })
+    else:
+        checks.append({
+            "name": "verify:daemon_sha",
+            "status": "FAIL",
+            "detail": f"expected {expected_daemon_sha[:12]}, device={dev_d_sha[:12] or 'missing'} pid={dev_d_pid or 'none'} exe={dev_d_exe or 'none'}",
+        })
+
+    apk_ok = bool(expected_apk_sha) and dev_apk_sha == expected_apk_sha
+    if apk_ok:
+        verified["apk_sha256"] = dev_apk_sha
+        checks.append({
+            "name": "verify:apk_sha",
+            "status": "PASS",
+            "detail": f"installed base.apk matches sha256:{dev_apk_sha[:12]}",
+        })
+    else:
+        checks.append({
+            "name": "verify:apk_sha",
+            "status": "FAIL",
+            "detail": f"expected {expected_apk_sha[:12]}, device={dev_apk_sha[:12] or 'missing'}",
+        })
+
+    return (daemon_ok and apk_ok), checks, verified
+
+
+# ---------------------------------------------------------------------------
+# SpaceFlinger Snapshot, Real Build, Hot-Swap, Cryptographic Verify & Rollback
+# ---------------------------------------------------------------------------
+
+def snapshot_spaceflinger_state(serial):
+    """Back up active SpaceFlinger module files and bind-mount state on Puck before live hot-swap."""
+    script = f"""
+set -u
+BK="/data/local/tmp/hil_sf_backup"
+rm -rf "$BK"
+mkdir -p "$BK"
+if grep -q " {SF_DST_PATH} " /proc/mounts 2>/dev/null; then
+  echo "1" > "$BK/was_mounted"
+else
+  echo "0" > "$BK/was_mounted"
+fi
+if [ -f "{SF_MOD_DIR}/files/libspaceflinger_jni_vulkan.so" ]; then
+  cp -f "{SF_MOD_DIR}/files/libspaceflinger_jni_vulkan.so" "$BK/libspaceflinger_jni_vulkan.so"
+elif [ -f "{SF_DST_PATH}" ]; then
+  cp -f "{SF_DST_PATH}" "$BK/libspaceflinger_jni_vulkan.so"
+fi
+for f in module.prop post-fs-data.sh uninstall.sh; do
+  [ -f "{SF_MOD_DIR}/$f" ] && cp -f "{SF_MOD_DIR}/$f" "$BK/$f"
+done
+[ -f "{SF_MOD_DIR}/system/bin/xr-panel" ] && cp -f "{SF_MOD_DIR}/system/bin/xr-panel" "$BK/xr-panel"
+echo "SF_SNAPSHOT_OK"
+"""
+    rc, out, err = adb_su(serial, script, timeout=25)
+    return rc == 0 and "SF_SNAPSHOT_OK" in out, (out + err).strip()
+
+
+def rollback_spaceflinger_state(serial):
+    """Restore previous known-good SpaceFlinger .so, clear staged update, remount, and restart SystemUI."""
+    script = f"""
+set -u
+BK="/data/local/tmp/hil_sf_backup"
+DST="{SF_DST_PATH}"
+SRC="{SF_MOD_DIR}/files/libspaceflinger_jni_vulkan.so"
+rm -rf "{SF_MOD_UPD_DIR}" 2>/dev/null || true
+while grep -q " $DST " /proc/mounts 2>/dev/null; do
+  umount -l "$DST" 2>/dev/null || umount "$DST" 2>/dev/null || break
+done
+if [ -f "$BK/libspaceflinger_jni_vulkan.so" ]; then
+  mkdir -p "{SF_MOD_DIR}/files" "{SF_MOD_DIR}/system/bin"
+  rm -f "$SRC"
+  cp -f "$BK/libspaceflinger_jni_vulkan.so" "$SRC"
+  chown 0:0 "$SRC"
+  chmod 0644 "$SRC"
+  chcon u:object_r:system_lib_file:s0 "$SRC" 2>/dev/null || true
+  for f in module.prop post-fs-data.sh uninstall.sh; do
+    [ -f "$BK/$f" ] && cp -f "$BK/$f" "{SF_MOD_DIR}/$f"
+  done
+  if [ -f "$BK/xr-panel" ]; then
+    cp -f "$BK/xr-panel" "{SF_MOD_DIR}/system/bin/xr-panel"
+    chmod 0755 "{SF_MOD_DIR}/system/bin/xr-panel"
+  fi
+  WAS_M="$(cat "$BK/was_mounted" 2>/dev/null || echo 1)"
+  if [ "$WAS_M" = "1" ]; then
+    mount --bind "$SRC" "$DST"
+  fi
+fi
+killall com.android.systemui 2>/dev/null || true
+echo "SF_ROLLBACK_DONE"
+"""
+    rc, out, err = adb_su(serial, script, timeout=30)
+    # Wait briefly for SystemUI to recover after rollback
+    for _ in range(18):
+        time.sleep(1.0)
+        rc_p, out_p, _ = adb_su(serial, "pidof com.android.systemui 2>/dev/null || true", timeout=8)
+        if rc_p == 0 and out_p.strip():
+            break
+    return rc == 0 and "SF_ROLLBACK_DONE" in out, (out + err).strip()
+
+
+def obtain_verified_stock_spaceflinger(serial):
+    """
+    Locate or pull unmodified stock `libspaceflinger_jni_vulkan.so` verified against
+    Puck's `/data/adb/spaceflinger_mods_backup/stock_libspaceflinger_jni_vulkan.so`.
+    Caches locally in `$HOME/.cache/aurahacks-ci-train/` to avoid 81MB Wi-Fi re-pulls.
+    """
+    rc, out, err = adb_su(
+        serial,
+        f"if [ -f '{SF_STOCK_BACKUP}' ]; then sha256sum '{SF_STOCK_BACKUP}' | awk '{{print $1}}'; "
+        f"elif ! grep -q ' {SF_DST_PATH} ' /proc/mounts 2>/dev/null; then sha256sum '{SF_DST_PATH}' | awk '{{print $1}}'; "
+        f"else echo MISSING; fi",
+        timeout=15,
+    )
+    stock_sha = out.strip().splitlines()[-1].strip() if rc == 0 and out.strip() else ""
+    if not re.match(r"^[0-9a-f]{64}$", stock_sha):
+        return None, None, f"Stock SpaceFlinger backup missing on Puck ({out.strip() or err.strip()})"
+
+    cache_dir = os.environ.get("AURA_TRAIN_EVENTS_DIR") or os.path.expanduser("~/.cache/aurahacks-ci-train")
+    os.makedirs(cache_dir, exist_ok=True)
+    cached_so = os.path.join(cache_dir, "stock_libspaceflinger_jni_vulkan.so")
+    repo_dump_so = os.path.join(REPO_ROOT, "research_dump", "libspaceflinger_jni_vulkan.so")
+
+    for cand in (cached_so, repo_dump_so):
+        if os.path.isfile(cand) and sha256_file(cand) == stock_sha:
+            return cand, stock_sha, f"cache hit ({os.path.basename(cand)}, sha256:{stock_sha[:12]})"
+
+    # Pull from Puck backup into local cache
+    rc_cp, _, err_cp = adb_su(
+        serial,
+        f"if [ -f '{SF_STOCK_BACKUP}' ]; then cp -f '{SF_STOCK_BACKUP}' /data/local/tmp/_hil_stock_sf.so; "
+        f"else cp -f '{SF_DST_PATH}' /data/local/tmp/_hil_stock_sf.so; fi && chmod 644 /data/local/tmp/_hil_stock_sf.so",
+        timeout=25,
+    )
+    if rc_cp != 0:
+        return None, None, f"Failed staging stock SO on Puck: {err_cp.strip()}"
+
+    rc_pull, _, err_pull = run_cmd(["adb", "-s", serial, "pull", "/data/local/tmp/_hil_stock_sf.so", cached_so], timeout=120)
+    run_cmd(["adb", "-s", serial, "shell", "rm -f /data/local/tmp/_hil_stock_sf.so"], timeout=10)
+    if rc_pull != 0 or not os.path.isfile(cached_so):
+        return None, None, f"Failed pulling stock SO: {err_pull.strip()}"
+
+    pulled_sha = sha256_file(cached_so)
+    if pulled_sha != stock_sha:
+        return None, None, f"Pulled stock SO SHA mismatch ({pulled_sha[:12]} != {stock_sha[:12]})"
+    return cached_so, stock_sha, f"pulled fresh stock SO (sha256:{stock_sha[:12]})"
+
+
+def load_spaceflinger_builder():
+    builder_path = os.path.join(REPO_ROOT, "spaceflinger_mods", "build_spaceflinger_mods.py")
+    spec = importlib.util.spec_from_file_location("sf_builder_hil", builder_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def deploy_and_verify_spaceflinger(serial, no_disruptive=False):
+    """
+    Build real patched SpaceFlinger from verified stock backup, install permanently via `ksud`,
+    hot-remount `/system_ext/lib64/libspaceflinger_jni_vulkan.so`, reload `com.android.systemui`,
+    and cryptographically verify the live mapped binary in `/proc/<pid>/maps`.
+
+    Returns (ok, deployed_live, checks, verified_artifacts_dict).
+    """
+    checks = []
+    verified = {}
+
+    # 1. Offline patcher & invariant unit tests
+    rc_sf, _, err_sf = run_cmd([sys.executable, "-m", "unittest", "discover", "-s", "spaceflinger_mods", "-v"], timeout=60)
+    checks.append({
+        "name": "sf_unittests",
+        "status": "PASS" if rc_sf == 0 else "FAIL",
+        "detail": "spaceflinger_mods unit tests passed" if rc_sf == 0 else err_sf.strip()[-180:],
+    })
+    if rc_sf != 0:
+        return False, False, checks, verified
+
+    # 2. Optional fail-closed --no-disruptive gate (NEVER silently passes unverified code!)
+    if no_disruptive and is_glasses_worn(serial):
+        checks.append({
+            "name": "sf_no_disruptive_gate",
+            "status": "FAIL",
+            "detail": "Glasses worn (state ON) and hil:no-disruptive set; refusing to merge unverified SpaceFlinger change",
+        })
+        return False, False, checks, verified
+
+    # 3. Obtain stock SpaceFlinger backup and build real patched binary + KernelSU module ZIP in temp dir
+    stock_so, stock_sha, stock_detail = obtain_verified_stock_spaceflinger(serial)
+    if not stock_so:
+        checks.append({"name": "sf_stock_backup", "status": "FAIL", "detail": stock_detail})
+        return False, False, checks, verified
+    checks.append({"name": "sf_stock_backup", "status": "PASS", "detail": stock_detail})
+
+    with tempfile.TemporaryDirectory() as td:
+        try:
+            sf_mod = load_spaceflinger_builder()
+            zip_path = sf_mod.build_module(stock_so, td)
+            patched_so = os.path.join(td, "libspaceflinger_jni_vulkan_patched.so")
+            expected_sf_sha = sha256_file(patched_so)
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                mprop = zf.read("module.prop").decode("utf-8", errors="replace")
+            m_ver = re.search(r"^version=(.+)$", mprop, flags=re.M)
+            expected_ver = m_ver.group(1).strip() if m_ver else "unknown"
+        except Exception as exc:
+            checks.append({"name": "sf_patch_build", "status": "FAIL", "detail": f"build_module failed: {exc}"})
+            return False, False, checks, verified
+
+        if expected_sf_sha == stock_sha:
+            checks.append({"name": "sf_patch_build", "status": "FAIL", "detail": "Patched SO equals stock SO!"})
+            return False, False, checks, verified
+        checks.append({
+            "name": "sf_patch_build",
+            "status": "PASS",
+            "detail": f"Built {expected_ver} patched SO (sha256:{expected_sf_sha[:12]})",
+        })
+
+        # 4. Snapshot previous known-good SpaceFlinger state for automatic rollback
+        snap_ok, snap_msg = snapshot_spaceflinger_state(serial)
+        checks.append({
+            "name": "sf_snapshot",
+            "status": "PASS" if snap_ok else "FAIL",
+            "detail": "Backed up active SpaceFlinger module & .so" if snap_ok else snap_msg[:140],
+        })
+        if not snap_ok:
+            return False, False, checks, verified
+
+        # 5. Push module ZIP once (compressed ~53MB) and install via ksud + live bind-remount + SystemUI reload
+        rc_push, _, err_push = run_cmd(["adb", "-s", serial, "push", zip_path, "/data/local/tmp/_hil_sf_mod.zip"], timeout=120)
+        if rc_push != 0:
+            checks.append({"name": "sf_live_deploy", "status": "FAIL", "detail": f"adb push ZIP failed: {err_push.strip()[:140]}"})
+            return False, False, checks, verified
+
+        deploy_script = f"""
+set -eu
+ZIP="/data/local/tmp/_hil_sf_mod.zip"
+DST="{SF_DST_PATH}"
+MOD="{SF_MOD_DIR}"
+UPD="{SF_MOD_UPD_DIR}"
+EXPECTED_SHA="{expected_sf_sha}"
+
+OLD_PID="$(pidof com.android.systemui 2>/dev/null | awk '{{print $1}}' || true)"
+echo "OLD_SYSUI_PID=$OLD_PID"
+
+/data/adb/ksud module install "$ZIP" >/data/local/tmp/_hil_ksud.log 2>&1
+rm -f "$ZIP"
+
+SRC_TREE="$UPD"
+if [ ! -f "$SRC_TREE/files/libspaceflinger_jni_vulkan.so" ]; then
+  SRC_TREE="$MOD"
+fi
+if [ ! -f "$SRC_TREE/files/libspaceflinger_jni_vulkan.so" ]; then
+  echo "ERR_NO_EXTRACTED_SO"
+  exit 1
+fi
+
+NEW_SHA="$(sha256sum "$SRC_TREE/files/libspaceflinger_jni_vulkan.so" | awk '{{print $1}}')"
+if [ "$NEW_SHA" != "$EXPECTED_SHA" ]; then
+  echo "ERR_STAGED_SHA_MISMATCH:$NEW_SHA"
+  exit 1
+fi
+
+mkdir -p "$MOD/files" "$MOD/system/bin"
+for f in module.prop post-fs-data.sh uninstall.sh; do
+  [ -f "$SRC_TREE/$f" ] && cp -f "$SRC_TREE/$f" "$MOD/$f"
+done
+if [ -f "$SRC_TREE/system/bin/xr-panel" ]; then
+  cp -f "$SRC_TREE/system/bin/xr-panel" "$MOD/system/bin/xr-panel"
+  chmod 0755 "$MOD/system/bin/xr-panel"
+  [ -d /data/adb/ksu/bin ] && ln -sf "$MOD/system/bin/xr-panel" /data/adb/ksu/bin/xr-panel
+fi
+
+while grep -q " $DST " /proc/mounts 2>/dev/null; do
+  umount -l "$DST" 2>/dev/null || umount "$DST" 2>/dev/null || break
+done
+
+rm -f "$MOD/files/libspaceflinger_jni_vulkan.so"
+cp -f "$SRC_TREE/files/libspaceflinger_jni_vulkan.so" "$MOD/files/libspaceflinger_jni_vulkan.so"
+chown 0:0 "$MOD/files/libspaceflinger_jni_vulkan.so"
+chmod 0644 "$MOD/files/libspaceflinger_jni_vulkan.so"
+chcon u:object_r:system_lib_file:s0 "$MOD/files/libspaceflinger_jni_vulkan.so"
+mount --bind "$MOD/files/libspaceflinger_jni_vulkan.so" "$DST"
+
+LIVE_SHA="$(sha256sum "$DST" | awk '{{print $1}}')"
+if [ "$LIVE_SHA" != "$EXPECTED_SHA" ]; then
+  echo "ERR_MOUNTED_SHA_MISMATCH:$LIVE_SHA"
+  exit 1
+fi
+
+killall com.android.systemui 2>/dev/null || true
+echo "SF_HOTSWAP_TRIGGERED"
+"""
+        rc_dep, out_dep, err_dep = adb_su(serial, deploy_script, timeout=45)
+        if rc_dep != 0 or "SF_HOTSWAP_TRIGGERED" not in out_dep:
+            detail = (out_dep + " " + err_dep).strip().splitlines()[-1][:160] if (out_dep or err_dep) else f"rc={rc_dep}"
+            checks.append({"name": "sf_live_deploy", "status": "FAIL", "detail": f"hot-swap failed: {detail}"})
+            return False, True, checks, verified
+
+        m_old = re.search(r"OLD_SYSUI_PID=(\d*)", out_dep)
+        old_pid = m_old.group(1) if m_old else ""
+
+        # 6. Wait for fresh com.android.systemui PID to start and map the newly bind-mounted .so
+        new_pid = ""
+        mapped_ok = False
+        deleted_count = -1
+        live_sha = ""
+        live_ver = ""
+        for _ in range(25):
+            time.sleep(1.0)
+            chk_script = f"""
+PID="$(pidof com.android.systemui 2>/dev/null | awk '{{print $1}}' || true)"
+echo "NEW_PID=$PID"
+if [ -n "$PID" ]; then
+  MAP_C="$(grep -c "{SF_DST_PATH}" "/proc/$PID/maps" 2>/dev/null || echo 0)"
+  DEL_C="$(grep -c "libspaceflinger_jni_vulkan.so.*(deleted)" "/proc/$PID/maps" 2>/dev/null || echo 0)"
+  echo "MAP_C=$MAP_C"
+  echo "DEL_C=$DEL_C"
+fi
+"""
+            rc_w, out_w, _ = adb_su(serial, chk_script, timeout=10)
+            if rc_w != 0:
+                continue
+            kv_w = dict(l.split("=", 1) for l in out_w.splitlines() if "=" in l)
+            cand_pid = kv_w.get("NEW_PID", "").strip()
+            map_c = int(kv_w.get("MAP_C", "0") or 0)
+            del_c = int(kv_w.get("DEL_C", "0") or 0)
+            if cand_pid and cand_pid != old_pid and map_c > 0 and del_c == 0:
+                new_pid = cand_pid
+                mapped_ok = True
+                deleted_count = del_c
+                break
+
+        if mapped_ok:
+            time.sleep(2.5)  # Allow SpaceFlinger OpenXR/panel hooks to settle
+            v_script = f"""
+echo "LIVE_SHA=$(sha256sum '{SF_DST_PATH}' 2>/dev/null | awk '{{print $1}}')"
+echo "MOD_VER=$(grep -m1 '^version=' '{SF_MOD_DIR}/module.prop' 2>/dev/null | cut -d= -f2)"
+echo "ALIVE_PID=$(pidof com.android.systemui 2>/dev/null | awk '{{print $1}}' || true)"
+"""
+            rc_v, out_v, _ = adb_su(serial, v_script, timeout=12)
+            kv_v = dict(l.split("=", 1) for l in out_v.splitlines() if "=" in l) if rc_v == 0 else {}
+            live_sha = kv_v.get("LIVE_SHA", "").strip()
+            live_ver = kv_v.get("MOD_VER", "").strip()
+            alive_pid = kv_v.get("ALIVE_PID", "").strip()
+            if alive_pid != new_pid:
+                mapped_ok = False  # SystemUI crashed and respawned during settle window!
+
+        if mapped_ok and live_sha == expected_sf_sha:
+            verified["sf_so_sha256"] = live_sha
+            verified["sf_version"] = live_ver or expected_ver
+            checks.append({
+                "name": "verify:sf_live_sha",
+                "status": "PASS",
+                "detail": f"SystemUI PID {old_pid or '-'}->{new_pid} mapped {expected_ver} sha256:{live_sha[:12]} (deleted={deleted_count})",
+            })
+            return True, True, checks, verified
+
+        checks.append({
+            "name": "verify:sf_live_sha",
+            "status": "FAIL",
+            "detail": f"SystemUI reload/verify failed (old={old_pid} new={new_pid or 'none'} mapped={mapped_ok} live_sha={live_sha[:12] or 'none'} expected={expected_sf_sha[:12]})",
+        })
+        return False, True, checks, verified
+
+
+# ---------------------------------------------------------------------------
+# Global Invariants & Targeted Functional Probes (Timestamp-Scoped!)
+# ---------------------------------------------------------------------------
+
+def run_global_puck_invariants(serial, since_ts=""):
+    """Run core hardware/system invariants on the live Puck with exact `logcat -T` scoping."""
     checks = []
 
-    # 1. Refresh rate + thermal + systemui + SpaceFlinger bind mount + aura_inputd PID
-    script = r"""
+    logcat_cmd = (
+        f"logcat -d -T '{since_ts}' 2>/dev/null"
+        if since_ts
+        else "logcat -d -t 250 2>/dev/null"
+    )
+
+    script = f"""
 echo "=== XR_HZ ==="
 /data/adb/modules/xreal_60_90_unlock/system/bin/xr-hz status 2>&1 || echo "NO_XR_HZ"
 echo "=== THERMAL ==="
 dumpsys thermalservice 2>/dev/null | grep -m1 "Thermal Status:" || echo "Thermal Status: -1"
 echo "=== SYSUI ==="
-SYSUI_PID="$(pidof com.android.systemui 2>/dev/null || true)"
+SYSUI_PID="$(pidof com.android.systemui 2>/dev/null | awk '{{print $1}}' || true)"
 echo "SYSUI_PID=$SYSUI_PID"
 if [ -n "$SYSUI_PID" ]; then
-  grep -c "libspaceflinger_jni_vulkan.so" "/proc/$SYSUI_PID/maps" 2>/dev/null || echo "0"
+  echo "SF_MAPS=$(grep -c 'libspaceflinger_jni_vulkan.so' "/proc/$SYSUI_PID/maps" 2>/dev/null || echo 0)"
+  echo "SF_DEL_MAPS=$(grep -c 'libspaceflinger_jni_vulkan.so.*(deleted)' "/proc/$SYSUI_PID/maps" 2>/dev/null || echo 0)"
 else
-  echo "0"
+  echo "SF_MAPS=0"
+  echo "SF_DEL_MAPS=0"
 fi
 echo "=== DAEMON ==="
-DAEMON_PID="$(pidof aura_inputd 2>/dev/null || true)"
+DAEMON_PID="$(pidof aura_inputd 2>/dev/null | awk '{{print $1}}' || true)"
 echo "DAEMON_PID=$DAEMON_PID"
 echo "=== CRASHES ==="
-logcat -d -t 250 2>/dev/null | grep -E "FATAL EXCEPTION|Fatal signal 11|Fatal signal 6" | grep -E "aurahacks|systemui|aura_inputd" | tail -n 5 || true
+{logcat_cmd} | grep -E "FATAL EXCEPTION|Fatal signal 11|Fatal signal 6|ANR in com\\.xreal\\.aurahacks" | grep -E "aurahacks|systemui|aura_inputd|spaceflinger|AuraHacksSF" | tail -n 5 || true
 """
     rc, out, err = adb_su(serial, script, timeout=20)
     if rc != 0:
@@ -241,7 +781,7 @@ logcat -d -t 250 2>/dev/null | grep -E "FATAL EXCEPTION|Fatal signal 11|Fatal si
         })
         return checks, {}
 
-    telemetry = {}
+    telemetry = {"logcat_since": since_ts or "tail-250"}
 
     # Parse refresh rate
     m_hz = re.search(r"CPM active refresh rate\s*:\s*([0-9.]+)\s*Hz", out)
@@ -268,12 +808,16 @@ logcat -d -t 250 2>/dev/null | grep -E "FATAL EXCEPTION|Fatal signal 11|Fatal si
     else:
         checks.append({"name": "thermal_health", "status": "WARN", "detail": "Thermal status unreadable"})
 
-    # Parse SystemUI + SpaceFlinger
+    # Parse SystemUI + SpaceFlinger maps
     m_sysui = re.search(r"SYSUI_PID=(\d+)", out)
     sysui_pid = m_sysui.group(1) if m_sysui else ""
+    m_del = re.search(r"SF_DEL_MAPS=(\d+)", out)
+    del_maps = int(m_del.group(1)) if m_del else 0
     telemetry["systemui_pid"] = sysui_pid
-    if sysui_pid:
-        checks.append({"name": "systemui_alive", "status": "PASS", "detail": f"PID {sysui_pid}"})
+    if sysui_pid and del_maps == 0:
+        checks.append({"name": "systemui_alive", "status": "PASS", "detail": f"PID {sysui_pid} (clean SF mapping)"})
+    elif sysui_pid:
+        checks.append({"name": "systemui_alive", "status": "FAIL", "detail": f"PID {sysui_pid} has {del_maps} stale (deleted) SpaceFlinger mappings!"})
     else:
         checks.append({"name": "systemui_alive", "status": "FAIL", "detail": "com.android.systemui not running"})
 
@@ -286,7 +830,7 @@ logcat -d -t 250 2>/dev/null | grep -E "FATAL EXCEPTION|Fatal signal 11|Fatal si
     else:
         checks.append({"name": "aura_inputd_alive", "status": "FAIL", "detail": "aura_inputd not running"})
 
-    # 2. Non-disruptive check of aura_inputd TCP 127.0.0.1:19837 (0x4D7D) & AuraService link
+    # Non-disruptive check of aura_inputd TCP 127.0.0.1:19837 (0x4D7D) & AuraService link
     if dpid:
         ok_sock, sock_detail = probe_daemon_socket(serial)
         checks.append({
@@ -295,11 +839,9 @@ logcat -d -t 250 2>/dev/null | grep -E "FATAL EXCEPTION|Fatal signal 11|Fatal si
             "detail": sock_detail,
         })
 
-    # 3. SpaceFlinger stationary mesh-rebuild stability check (catches 6DoF Z-stutter regression!)
-    sf_script = r"""
-logcat -d -t 80 -s AuraHacksSF:I 2>/dev/null | grep -c "mesh task=" || true
-"""
-    rc_sf, out_sf, _ = adb_su(serial, sf_script, timeout=10)
+    # SpaceFlinger stationary mesh-rebuild stability check (catches 6DoF Z-stutter regression!)
+    sf_log_cmd = f"logcat -d -T '{since_ts}' -s AuraHacksSF:I 2>/dev/null" if since_ts else "logcat -d -t 80 -s AuraHacksSF:I 2>/dev/null"
+    rc_sf, out_sf, _ = adb_su(serial, f"{sf_log_cmd} | grep -c 'mesh task=' || true", timeout=10)
     try:
         rebuilds = int(out_sf.strip().splitlines()[-1]) if rc_sf == 0 and out_sf.strip() else 0
     except ValueError:
@@ -310,14 +852,14 @@ logcat -d -t 80 -s AuraHacksSF:I 2>/dev/null | grep -c "mesh task=" || true
     else:
         checks.append({"name": "spaceflinger_stability", "status": "WARN", "detail": f"{rebuilds} recent mesh events (watch for 6DoF rebuild storm)"})
 
-    # 4. Crash check
+    # Crash check (strictly scoped to `since_ts`!)
     crash_section = out.split("=== CRASHES ===")[-1].strip() if "=== CRASHES ===" in out else ""
     if crash_section:
         checks.append({"name": "no_fatal_crashes", "status": "FAIL", "detail": crash_section.splitlines()[-1][:180]})
     else:
-        checks.append({"name": "no_fatal_crashes", "status": "PASS", "detail": "0 recent fatal crashes"})
+        scope_lbl = f"since {since_ts}" if since_ts else "recent 250 lines"
+        checks.append({"name": "no_fatal_crashes", "status": "PASS", "detail": f"0 fatal crashes/ANRs ({scope_lbl})"})
 
-    _ = since_epoch_sec
     return checks, telemetry
 
 
@@ -346,8 +888,8 @@ echo "LISTEN=$LISTEN ESTAB=$ESTAB APP_PID=$SVC"
     return False, f"127.0.0.1:19837 not listening ({out.strip()})"
 
 
-def run_mod_probes(serial, probes):
-    """Execute targeted read-safe probes for specific modified subsystems."""
+def run_mod_probes(serial, probes, since_ts=""):
+    """Execute targeted functional probes for modified subsystems on the live Puck."""
     results = []
     for probe in probes:
         if probe == "dim":
@@ -355,10 +897,22 @@ def run_mod_probes(serial, probes):
             ok = rc == 0 and "Global Dimming Level" in out
             results.append({"name": "probe:dim", "status": "PASS" if ok else "FAIL", "detail": out.strip() or "missing"})
         elif probe == "sf":
-            rc, out, _ = adb_su(serial, "/data/adb/modules/xreal_spaceflinger_mods/system/bin/xr-panel status 2>&1", timeout=10)
+            script = f"""
+/data/adb/modules/xreal_spaceflinger_mods/system/bin/xr-panel status 2>&1
+echo "MOD_VER=$(grep -m1 '^version=' '{SF_MOD_DIR}/module.prop' 2>/dev/null | cut -d= -f2)"
+echo "LIVE_SHA=$(sha256sum '{SF_DST_PATH}' 2>/dev/null | awk '{{print $1}}')"
+"""
+            rc, out, _ = adb_su(serial, script, timeout=12)
             ok = rc == 0 and "Bind-mount    : ACTIVE" in out
-            detail = next((l.strip() for l in out.splitlines() if "Bind-mount" in l), out.strip()[:120])
-            results.append({"name": "probe:sf", "status": "PASS" if ok else "FAIL", "detail": detail})
+            m_v = re.search(r"MOD_VER=(.+)", out)
+            m_s = re.search(r"LIVE_SHA=([0-9a-f]+)", out)
+            ver_s = m_v.group(1).strip() if m_v else "?"
+            sha_s = m_s.group(1).strip()[:12] if m_s else "?"
+            results.append({
+                "name": "probe:sf",
+                "status": "PASS" if ok else "FAIL",
+                "detail": f"Bind-mount ACTIVE ({ver_s}, sha256:{sha_s})" if ok else out.strip()[:140],
+            })
         elif probe == "audio":
             rc, out, _ = adb_su(serial, "dumpsys audio 2>/dev/null | grep -m1 'Multi Audio Focus'", timeout=10)
             ok = rc == 0 and "true" in out.lower()
@@ -367,6 +921,74 @@ def run_mod_probes(serial, probes):
             rc, out, _ = adb_su(serial, "zcat /proc/config.gz 2>/dev/null | grep -E '^CONFIG_USB_CONFIGFS_F_HID=y'", timeout=10)
             ok = rc == 0 and "CONFIG_USB_CONFIGFS_F_HID=y" in out
             results.append({"name": "probe:usbhid", "status": "PASS" if ok else "FAIL", "detail": out.strip() or "missing f_hid"})
+        elif probe == "lra":
+            script = r"""
+LRA_NODE=$(grep -c "qcom-hv-haptics" /proc/bus/input/devices 2>/dev/null || echo 0)
+LRA_LOG=$(grep -E "Ready on 127\.0\.0\.1:19837" /data/adb/aurahacks/aura_inputd.log 2>/dev/null | tail -n 1 || true)
+echo "LRA_NODE=$LRA_NODE"
+echo "LRA_LOG=$LRA_LOG"
+"""
+            rc, out, _ = adb_su(serial, script, timeout=10)
+            m_n = re.search(r"LRA_NODE=(\d+)", out)
+            m_l = re.search(r"LRA_LOG=(.*)", out)
+            lra_node = int(m_n.group(1)) if m_n else 0
+            lra_log = m_l.group(1).strip() if m_l else ""
+            m_fd = re.search(r"lra=(-?\d+)", lra_log)
+            lra_fd = int(m_fd.group(1)) if m_fd else -1
+            ok = rc == 0 and lra_node >= 1 and lra_fd >= 0
+            results.append({
+                "name": "probe:lra",
+                "status": "PASS" if ok else "FAIL",
+                "detail": f"qcom-hv-haptics active (lra_fd={lra_fd})" if ok else f"node={lra_node} log={lra_log[:100]}",
+            })
+        elif probe == "input_v2":
+            script = r"""
+UDP_19838=$(awk '$2 ~ /:4D7E$/ {c++} END {print c+0}' /proc/net/udp 2>/dev/null || echo 0)
+UDP_19840=$(awk '$2 ~ /:4D80$/ {c++} END {print c+0}' /proc/net/udp 2>/dev/null || echo 0)
+ZOOM_DEV=$(grep -c "AuraHacks ZoomMod" /proc/bus/input/devices 2>/dev/null || echo 0)
+echo "UDP_19838=$UDP_19838 UDP_19840=$UDP_19840 ZOOM_DEV=$ZOOM_DEV"
+"""
+            rc, out, _ = adb_su(serial, script, timeout=10)
+            m_wm = re.search(r"UDP_19838=(\d+)", out)
+            m_bp = re.search(r"UDP_19840=(\d+)", out)
+            m_zm = re.search(r"ZOOM_DEV=(\d+)", out)
+            wm_n = int(m_wm.group(1)) if m_wm else 0
+            bp_n = int(m_bp.group(1)) if m_bp else 0
+            zm_n = int(m_zm.group(1)) if m_zm else 0
+            ok = rc == 0 and wm_n >= 1 and bp_n >= 1 and zm_n >= 1
+            results.append({
+                "name": "probe:input_v2",
+                "status": "PASS" if ok else "FAIL",
+                "detail": f"UDP 19838={wm_n}, UDP 19840={bp_n}, ZoomMod={zm_n}",
+            })
+        elif probe == "laser":
+            sf_log = f"logcat -d -T '{since_ts}' -s AuraHacksSF:I 2>/dev/null" if since_ts else "logcat -d -t 120 -s AuraHacksSF:I 2>/dev/null"
+            script = f"""
+LM="$(getprop debug.aurahacks.laser_mode)"
+FC="$(getprop debug.aurahacks.fov_clamp)"
+UDP_19839="$(awk '$2 ~ /:4D7F$/ {{c++}} END {{print c+0}}' /proc/net/udp 2>/dev/null || echo 0)"
+LOG_LINE="$({sf_log} | grep -E 'fov_laser|cfg v' | tail -n 1 || true)"
+echo "LM=$LM FC=$FC UDP_19839=$UDP_19839 LOG=$LOG_LINE"
+"""
+            rc, out, _ = adb_su(serial, script, timeout=10)
+            ok = rc == 0
+            results.append({
+                "name": "probe:laser",
+                "status": "PASS" if ok else "FAIL",
+                "detail": out.strip().replace("\n", " ")[:160] or "props checked",
+            })
+        elif probe == "ui":
+            rc_am, out_am, err_am = run_cmd(
+                ["adb", "-s", serial, "shell", "am", "start", "-W", "-n", "com.xreal.aurahacks/.MainActivity"],
+                timeout=15,
+            )
+            ok = rc_am == 0 and "Status: ok" in out_am
+            detail = next((l.strip() for l in out_am.splitlines() if "TotalTime" in l or "Status:" in l), (out_am or err_am).strip()[:120])
+            results.append({
+                "name": "probe:ui",
+                "status": "PASS" if ok else "FAIL",
+                "detail": f"MainActivity launch ok ({detail})" if ok else f"MainActivity launch failed: {detail}",
+            })
         elif probe == "dpin":
             rc, out, err = run_cmd([sys.executable, "-m", "unittest", "discover", "-s", "dpin_ultrawide", "-v"], timeout=30)
             results.append({
@@ -377,12 +999,35 @@ def run_mod_probes(serial, probes):
     return results
 
 
+def compute_live_verified(plan, overall, rolled_back, userspace_verified, sf_verified, serial):
+    """
+    Fail-closed gate: `live_verified` is True ONLY when EVERY subsystem modified by the PR
+    was actually deployed to the physical Puck, cryptographically SHA-256 verified live,
+    and passed all invariants without rollback.
+    """
+    if overall == "FAIL" or rolled_back:
+        return False
+    if plan["deploy_userspace"] and not userspace_verified:
+        return False
+    if plan["deploy_spaceflinger"] and not sf_verified:
+        return False
+    if (plan["deploy_userspace"] or plan["deploy_spaceflinger"]) and not serial:
+        return False
+    return True
+
+
 def render_markdown_report(report):
     icon = "✅" if report["overall"] == "PASS" else ("⚠️" if report["overall"] == "WARN" else "❌")
+    lv = report.get("live_verified")
+    lv_badge = "✅ YES" if lv is True else ("❌ NO" if lv is False else "N/A")
     lines = [
         f"### {icon} AuraHacks Puck HIL Validation (`{report['tier_name']}`)",
         "",
-        f"- **PR**: `#{report.get('pr', 'local')}` · **SHA**: `{report.get('sha', 'HEAD')[:10]}` · **Puck**: `{report.get('puck_serial') or 'offline'}` · **Deploy**: `{report.get('deploy_action')}`",
+        (
+            f"- **PR**: `#{report.get('pr', 'local')}` · **SHA**: `{report.get('sha', 'HEAD')[:10]}` "
+            f"· **Puck**: `{report.get('puck_serial') or 'offline'}` · **Deploy**: `{report.get('deploy_action')}` "
+            f"· **Live Verified**: {lv_badge}"
+        ),
         "",
         "| Check | Status | Details |",
         "| :--- | :---: | :--- |",
@@ -392,9 +1037,15 @@ def render_markdown_report(report):
         badge = "✅ PASS" if st == "PASS" else ("⚠️ WARN" if st == "WARN" else ("⏭️ SKIP" if st == "SKIP" else "❌ FAIL"))
         detail = str(chk.get("detail", "")).replace("|", "\\|").replace("\n", " ")[:180]
         lines.append(f"| `{chk['name']}` | {badge} | {detail} |")
+    artifacts = report.get("verified_artifacts") or {}
+    if artifacts:
+        lines.append("")
+        lines.append("**Verified Live On-Device Artifacts**:")
+        for k, v in sorted(artifacts.items()):
+            lines.append(f"- `{k}`: `{v}`")
     if report.get("rolled_back"):
         lines.append("")
-        lines.append("> ↩️ **Auto-Rollback Triggered**: Previous known-good `aura_inputd` & `AuraHacks.apk` were restored on Puck.")
+        lines.append("> ↩️ **Auto-Rollback Triggered**: Previous known-good userspace and/or SpaceFlinger state was restored on Puck.")
     return "\n".join(lines) + "\n"
 
 
@@ -415,7 +1066,9 @@ def main():
     ap.add_argument("--sha", default="", help="Git commit SHA being validated")
     ap.add_argument("--base", default="origin/main", help="Base git ref for diff tier classification")
     ap.add_argument("--serial", default=None, help="Explicit Puck ADB serial")
-    ap.add_argument("--probes", default="", help="Comma-separated extra mod probes (dim,sf,audio,usbhid,dpin)")
+    ap.add_argument("--probes", default="", help="Comma-separated extra mod probes (dim,sf,audio,usbhid,lra,input_v2,laser,ui,dpin)")
+    ap.add_argument("--sync-puck", action="store_true", help="Force full live deploy + SHA verification of both userspace and SpaceFlinger")
+    ap.add_argument("--no-disruptive", action="store_true", help="Fail-closed if SpaceFlinger reload is required while glasses display is ON")
     ap.add_argument("--no-deploy", action="store_true", help="Skip live deploy; run read-only invariants + unit tests")
     ap.add_argument("--json-out", default="", help="Write structured JSON report to this path")
     ap.add_argument("--md-out", default="", help="Write Markdown summary table to this path")
@@ -423,9 +1076,10 @@ def main():
 
     started = time.time()
     changed = get_changed_files(args.base)
-    tier, auto_probes = classify_changed_files(changed)
+    plan = plan_hil_actions(changed, sync_puck=args.sync_puck)
+    tier = plan["tier"]
     extra_probes = [p.strip() for p in args.probes.split(",") if p.strip()]
-    all_probes = sorted(set(auto_probes + extra_probes))
+    all_probes = sorted(set(plan["probes"] + extra_probes))
 
     sha = args.sha
     if not sha:
@@ -435,19 +1089,27 @@ def main():
     serial = detect_puck_serial(args.serial)
     checks = []
     telemetry = {}
-    deploy_action = "none"
+    verified_artifacts = {}
+    deploy_actions = []
     rolled_back = False
 
+    userspace_snap_ok = False
+    userspace_deployed = False
+    userspace_verified = False
+
+    sf_deployed = False
+    sf_verified = False
+
     if not serial:
-        if tier == 0:
-            deploy_action = "skipped_puck_offline_tier0"
+        if tier == 0 and not args.sync_puck:
+            deploy_actions.append("skipped_puck_offline_tier0")
             checks.append({
                 "name": "puck_connection",
                 "status": "SKIP",
                 "detail": "Tier 0 offline-only change and Puck is currently unreachable/asleep",
             })
         else:
-            deploy_action = "failed_puck_offline"
+            deploy_actions.append("failed_puck_offline")
             checks.append({
                 "name": "puck_connection",
                 "status": "FAIL",
@@ -455,66 +1117,104 @@ def main():
             })
     else:
         checks.append({"name": "puck_connection", "status": "PASS", "detail": f"Verified axrpuck @ {serial}"})
+        since_ts = get_puck_logcat_timestamp(serial)
 
-        # Handle tier-appropriate deployment
-        if args.no_deploy or tier == 0:
-            deploy_action = "readonly_health_probe"
-        elif tier == 1:
-            snap_ok, snap_msg = snapshot_tier1_state(serial)
-            checks.append({
-                "name": "tier1_snapshot",
-                "status": "PASS" if snap_ok else "WARN",
-                "detail": "Backed up aura_inputd + APK" if snap_ok else snap_msg[:120],
-            })
-            env = os.environ.copy()
-            env["ADB_SERIAL"] = serial
-            rc_dep, out_dep, err_dep = run_cmd(["./build_and_install.sh"], env=env, timeout=180)
-            if rc_dep == 0:
-                deploy_action = "deployed_tier1_userspace"
-                checks.append({"name": "tier1_deploy", "status": "PASS", "detail": "build_and_install.sh succeeded"})
-                time.sleep(2.0)
-            else:
-                deploy_action = "deploy_failed_rolled_back"
+        if args.no_deploy or (not plan["deploy_userspace"] and not plan["deploy_spaceflinger"] and not plan["has_firmware"]):
+            deploy_actions.append("readonly_health_probe")
+        else:
+            # 1. SpaceFlinger FIRST (so SystemUI restarts cleanly BEFORE userspace app/service launches!)
+            if plan["deploy_spaceflinger"]:
+                sf_ok, sf_did_touch, sf_checks, sf_art = deploy_and_verify_spaceflinger(
+                    serial, no_disruptive=args.no_disruptive
+                )
+                checks.extend(sf_checks)
+                verified_artifacts.update(sf_art)
+                sf_deployed = sf_did_touch
+                sf_verified = sf_ok
+                if sf_ok:
+                    deploy_actions.append("deployed_spaceflinger_live")
+                elif sf_did_touch:
+                    deploy_actions.append("sf_deploy_failed")
+                else:
+                    deploy_actions.append("sf_deploy_blocked")
+
+            # 2. Userspace SECOND (runs orthogonally EVEN IF SpaceFlinger also changed!)
+            if plan["deploy_userspace"] and not any(c["status"] == "FAIL" for c in checks):
+                userspace_snap_ok, snap_msg = snapshot_tier1_state(serial)
                 checks.append({
-                    "name": "tier1_deploy",
-                    "status": "FAIL",
-                    "detail": (err_dep or out_dep).strip().splitlines()[-1][:180] if (err_dep or out_dep).strip() else f"rc={rc_dep}",
+                    "name": "userspace_snapshot",
+                    "status": "PASS" if userspace_snap_ok else "WARN",
+                    "detail": "Backed up aura_inputd + 99_aurahacks.sh + APK" if userspace_snap_ok else snap_msg[:120],
                 })
-                if snap_ok:
-                    rollback_tier1_state(serial)
-                    rolled_back = True
-        elif tier == 2:
-            rc_sf, _, err_sf = run_cmd([sys.executable, "-m", "unittest", "discover", "-s", "spaceflinger_mods", "-v"], timeout=60)
-            checks.append({
-                "name": "tier2_sf_unittests",
-                "status": "PASS" if rc_sf == 0 else "FAIL",
-                "detail": "spaceflinger_mods unit tests passed" if rc_sf == 0 else err_sf.strip()[-180:],
-            })
-            deploy_action = "tier2_sf_verified"
-        elif tier == 3:
-            deploy_action = "tier3_firmware_dryrun_only"
-            checks.append({
-                "name": "tier3_firmware_safety",
-                "status": "PASS",
-                "detail": "Hardware firmware auto-flash strictly disabled in CI; offline unit/EDID tests enforced",
-            })
+                env = os.environ.copy()
+                env["ADB_SERIAL"] = serial
+                rc_dep, out_dep, err_dep = run_cmd(["./build_and_install.sh"], env=env, timeout=180)
+                if rc_dep == 0:
+                    userspace_deployed = True
+                    deploy_actions.append("deployed_userspace_live")
+                    checks.append({"name": "userspace_deploy", "status": "PASS", "detail": "build_and_install.sh succeeded"})
+                    time.sleep(2.0)
+                    exp_daemon_sha = sha256_file(os.path.join(REPO_ROOT, "build", "aura_inputd"))
+                    exp_apk_sha = sha256_file(os.path.join(REPO_ROOT, "build", "AuraHacks.apk"))
+                    u_ok, u_checks, u_art = verify_live_userspace_artifacts(serial, exp_daemon_sha, exp_apk_sha)
+                    checks.extend(u_checks)
+                    verified_artifacts.update(u_art)
+                    userspace_verified = u_ok
+                else:
+                    userspace_deployed = True
+                    deploy_actions.append("userspace_deploy_failed")
+                    checks.append({
+                        "name": "userspace_deploy",
+                        "status": "FAIL",
+                        "detail": (err_dep or out_dep).strip().splitlines()[-1][:180] if (err_dep or out_dep).strip() else f"rc={rc_dep}",
+                    })
 
-        # Run global hardware invariants & mod probes
-        inv_checks, telemetry = run_global_puck_invariants(serial, started)
+            # 3. Firmware-gated dry-run safety notice
+            if plan["has_firmware"]:
+                deploy_actions.append("tier3_firmware_dryrun_only")
+                checks.append({
+                    "name": "tier3_firmware_safety",
+                    "status": "PASS",
+                    "detail": "Hardware firmware auto-flash strictly disabled in CI; offline unit/EDID tests enforced",
+                })
+
+        # Run global hardware invariants (timestamp-scoped!) & targeted probes
+        inv_checks, telemetry = run_global_puck_invariants(serial, since_ts=since_ts)
         checks.extend(inv_checks)
         if all_probes:
-            checks.extend(run_mod_probes(serial, all_probes))
+            checks.extend(run_mod_probes(serial, all_probes, since_ts=since_ts))
 
-        # Auto-rollback if Tier 1 deployed cleanly but post-deploy health failed
-        if tier == 1 and deploy_action == "deployed_tier1_userspace":
-            if any(c["status"] == "FAIL" for c in checks):
+        # Auto-rollback ANY deployed subsystem if post-deploy checks failed
+        if any(c["status"] == "FAIL" for c in checks):
+            if sf_deployed:
+                rollback_spaceflinger_state(serial)
+                rolled_back = True
+                deploy_actions.append("sf_rolled_back")
+            if userspace_deployed and userspace_snap_ok:
                 rollback_tier1_state(serial)
                 rolled_back = True
-                deploy_action = "probe_failed_rolled_back"
+                deploy_actions.append("userspace_rolled_back")
 
     has_fail = any(c["status"] == "FAIL" for c in checks)
     has_warn = any(c["status"] == "WARN" for c in checks)
     overall = "FAIL" if has_fail else ("WARN" if has_warn else "PASS")
+    live_verified = compute_live_verified(
+        plan,
+        overall=overall,
+        rolled_back=rolled_back,
+        userspace_verified=userspace_verified,
+        sf_verified=sf_verified,
+        serial=serial,
+    )
+    if not live_verified and overall != "FAIL":
+        overall = "FAIL"
+        checks.append({
+            "name": "live_verification_gate",
+            "status": "FAIL",
+            "detail": "Modified device subsystem was not live-deployed and SHA-256 verified on Puck",
+        })
+
+    deploy_action = "+".join(deploy_actions) if deploy_actions else "none"
 
     report = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -526,6 +1226,10 @@ def main():
         "probes": all_probes,
         "puck_serial": serial,
         "deploy_action": deploy_action,
+        "deployed_userspace": userspace_deployed and userspace_verified,
+        "deployed_spaceflinger": sf_deployed and sf_verified,
+        "live_verified": live_verified,
+        "verified_artifacts": verified_artifacts,
         "rolled_back": rolled_back,
         "overall": overall,
         "duration_sec": round(time.time() - started, 2),
@@ -544,16 +1248,18 @@ def main():
             f.write(md)
 
     emit_local_event({
-        "type": "HIL_PASS" if overall != "FAIL" else "HIL_FAIL",
+        "type": "HIL_PASS" if (overall != "FAIL" and live_verified) else "HIL_FAIL",
         "pr": str(args.pr),
         "sha": sha,
         "overall": overall,
+        "live_verified": live_verified,
+        "verified_artifacts": verified_artifacts,
         "tier": TIER_NAMES[tier],
         "puck_serial": serial,
         "timestamp": report["timestamp"],
     })
 
-    sys.exit(1 if overall == "FAIL" else 0)
+    sys.exit(0 if (overall != "FAIL" and live_verified) else 1)
 
 
 if __name__ == "__main__":

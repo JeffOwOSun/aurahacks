@@ -34,8 +34,9 @@ tools/ci-train submit \
   --probes "dim"
 ```
 Optional flags:
-- `--probes dim,sf,audio,usbhid,dpin`: Request additional targeted Puck HIL probes (auto-inferred from changed paths too).
-- `--skip-hil`: Adds `hil:skip` for pure docs/offline PRs if you explicitly want to bypass the Mac runner.
+- `--probes dim,sf,audio,usbhid,lra,input_v2,laser,ui,dpin`: Request additional targeted Puck HIL probes (auto-inferred from changed paths too).
+- `--skip-hil`: Adds `hil:skip` for **pure docs/offline PRs only** (refused if device code changed).
+- `--no-disruptive`: Adds `hil:no-disruptive` to fail-closed (blocking merge rather than blinking SystemUI) if `spaceflinger_mods/` changed while glasses are actively worn.
 
 `submit` outputs JSON containing `"pr"`, `"url"`, `"head_sha"`, and `"watch_cmd"`.
 
@@ -66,13 +67,22 @@ How wakeup works:
 tools/ci-train cleanup my-mod-name
 ```
 
-## Risk Tiers Enforced by `tests/hil/run_hil.py`
-| Tier | Triggered Paths | Hardware Behavior |
+## Orthogonal Live Deployment & Verification Contract (`tests/hil/run_hil.py`)
+
+Subsystems are deployed **orthogonally** (modifying `spaceflinger_mods/` never skips `app/`/`daemon/` deployment!), and Stage 3 (`finalize`) **refuses to merge** unless `live_verified == true`:
+
+| Subsystem | Triggered Paths | Real Puck Hardware Behavior |
 | :--- | :--- | :--- |
-| **Tier 0 (`offline`)** | `docs/`, `*.md`, `.github/`, `tools/`, `tests/` | Read-only Puck baseline health check (gracefully skips if Puck asleep) |
-| **Tier 1 (`userspace`)** | `app/`, `daemon/`, `99_aurahacks.sh`, `build_and_install.sh` | Snapshots existing `aura_inputd` & APK -> deploys -> runs invariants & probes -> **auto-rolls back on failure** |
-| **Tier 2 (`system`)** | `spaceflinger_mods/` | Runs SpaceFlinger ELF64 patcher unit tests + live Puck SpaceFlinger probe |
-| **Tier 3 (`firmware-gated`)** | `dpin_ultrawide/`, `kernel_build/` | **Never auto-flashes hardware firmware**; enforces full offline EDID/CamX unit tests and flags manual flash |
+| **Offline (`tier0`)** | `docs/`, `*.md`, `.github/`, `tools/`, `tests/` | Read-only Puck baseline health check (gracefully skips if Puck asleep) |
+| **Userspace (`tier1`)** | `app/`, `daemon/`, `99_aurahacks.sh`, `build_and_install.sh` | Snapshots `aura_inputd` + boot script + APK -> builds & deploys -> **verifies exact on-device SHA-256 + live `/proc/<pid>/exe` + TCP `19837` + `MainActivity` launch + timestamp-scoped `logcat -T`** -> **auto-rolls back on any failure** |
+| **SpaceFlinger (`tier2`)** | `spaceflinger_mods/` (code) | Runs offline unit tests -> snapshots active module & `.so` -> patches verified stock `.so` -> installs via `ksud` + live bind-remount + `com.android.systemui` reload -> **verifies exact live `/system_ext/lib64/libspaceflinger_jni_vulkan.so` SHA-256 + `/proc/<pid>/maps` (zero `(deleted)`) + 90 Hz + 0 new crashes** -> **auto-rolls back (including clearing `modules_update`) on any failure** |
+| **Firmware-Gated (`tier3`)** | `dpin_ultrawide/`, `kernel_build/` | **Never auto-flashes hardware firmware**; enforces full offline EDID/CamX unit tests and flags manual flash |
+
+### Full Puck Parity Sync
+To deploy and cryptographically verify both Userspace and SpaceFlinger from current `HEAD` onto the Puck in one rollback-safe pass:
+```bash
+tools/ci-train sync-puck
+```
 
 ## Adding a New Mod Probe
 1. Add a new branch in `run_mod_probes()` inside `tests/hil/run_hil.py` (keep probes fast, non-destructive, and read-safe by default).

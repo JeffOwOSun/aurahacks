@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Offline unit tests for AuraHacks CI Train (tests/hil/run_hil.py & tools/ci-train).
+Offline unit tests for AuraHacks CI Train (tests/hil/run_hil.py, tools/ci-train,
+and .github/workflows/ci-train.yml invariants).
 Runs in GitHub Actions without any physical Puck hardware attached.
 """
 
@@ -28,7 +29,7 @@ def load_ci_train_module():
 ci_train = load_ci_train_module()
 
 
-class TestRiskTierClassification(unittest.TestCase):
+class TestRiskTierAndOrthogonalPlanning(unittest.TestCase):
     def test_tier0_docs_and_tools_only(self):
         tier, probes = run_hil.classify_changed_files([
             "README.md",
@@ -39,6 +40,10 @@ class TestRiskTierClassification(unittest.TestCase):
         ])
         self.assertEqual(tier, 0)
         self.assertEqual(probes, [])
+        plan = run_hil.plan_hil_actions(["README.md", "tools/ci-train"])
+        self.assertFalse(plan["deploy_userspace"])
+        self.assertFalse(plan["deploy_spaceflinger"])
+        self.assertFalse(plan["has_firmware"])
 
     def test_tier1_app_and_daemon_with_probes(self):
         tier, probes = run_hil.classify_changed_files([
@@ -49,14 +54,32 @@ class TestRiskTierClassification(unittest.TestCase):
         self.assertEqual(tier, 1)
         self.assertIn("dim", probes)
         self.assertIn("audio", probes)
+        self.assertIn("lra", probes)
+        self.assertIn("input_v2", probes)
+        self.assertIn("ui", probes)
 
-    def test_tier2_spaceflinger_wins_over_tier1(self):
-        tier, probes = run_hil.classify_changed_files([
+    def test_tier2_spaceflinger_wins_over_tier1_and_deploys_both_orthogonally(self):
+        files = [
             "app/src/com/xreal/aurahacks/MainActivity.java",
+            "daemon/aura_inputd.c",
             "spaceflinger_mods/sf_hooks.c",
-        ])
+        ]
+        tier, probes = run_hil.classify_changed_files(files)
         self.assertEqual(tier, 2)
         self.assertIn("sf", probes)
+        self.assertIn("laser", probes)
+        self.assertIn("lra", probes)
+        self.assertIn("ui", probes)
+        # Critical regression test: modifying SpaceFlinger MUST NOT skip userspace deploy!
+        plan = run_hil.plan_hil_actions(files)
+        self.assertTrue(plan["deploy_userspace"])
+        self.assertTrue(plan["deploy_spaceflinger"])
+
+    def test_spaceflinger_readme_only_does_not_trigger_sf_deploy(self):
+        plan = run_hil.plan_hil_actions(["spaceflinger_mods/README.md"])
+        self.assertEqual(plan["tier"], 2)
+        self.assertFalse(plan["deploy_spaceflinger"])
+        self.assertFalse(plan["deploy_userspace"])
 
     def test_tier3_dpin_firmware_never_downgraded(self):
         tier, probes = run_hil.classify_changed_files([
@@ -66,6 +89,46 @@ class TestRiskTierClassification(unittest.TestCase):
         self.assertEqual(tier, 3)
         self.assertIn("dpin", probes)
         self.assertIn("sf", probes)
+
+    def test_sync_puck_forces_full_orthogonal_deploy_and_probes(self):
+        plan = run_hil.plan_hil_actions([], sync_puck=True)
+        self.assertTrue(plan["deploy_userspace"])
+        self.assertTrue(plan["deploy_spaceflinger"])
+        for p in ("sf", "dim", "audio", "usbhid", "lra", "input_v2", "laser", "ui"):
+            self.assertIn(p, plan["probes"])
+
+
+class TestFailClosedLiveVerificationGate(unittest.TestCase):
+    def test_live_verified_requires_every_modified_subsystem_sha_verified(self):
+        both = {"deploy_userspace": True, "deploy_spaceflinger": True}
+        self.assertTrue(
+            run_hil.compute_live_verified(both, "PASS", False, True, True, "192.168.50.198:5555")
+        )
+        # WARN (e.g. thermal status 3) still passes ONLY when both subsystems were deployed & SHA-verified
+        self.assertTrue(
+            run_hil.compute_live_verified(both, "WARN", False, True, True, "192.168.50.198:5555")
+        )
+        # Missing SpaceFlinger live deploy MUST fail-closed!
+        self.assertFalse(
+            run_hil.compute_live_verified(both, "WARN", False, True, False, "192.168.50.198:5555")
+        )
+        # Missing userspace live deploy MUST fail-closed!
+        self.assertFalse(
+            run_hil.compute_live_verified(both, "PASS", False, False, True, "192.168.50.198:5555")
+        )
+        # Rollback or FAIL MUST fail-closed!
+        self.assertFalse(
+            run_hil.compute_live_verified(both, "FAIL", True, True, True, "192.168.50.198:5555")
+        )
+        # Offline Puck when deploy required MUST fail-closed!
+        self.assertFalse(
+            run_hil.compute_live_verified(both, "PASS", False, True, True, None)
+        )
+        # Tier 0 docs-only passes without device deploy
+        docs_only = {"deploy_userspace": False, "deploy_spaceflinger": False}
+        self.assertTrue(
+            run_hil.compute_live_verified(docs_only, "PASS", False, False, False, None)
+        )
 
 
 class TestAdbPuckFiltering(unittest.TestCase):
@@ -82,17 +145,18 @@ V2L66AX118613C         device usb:34603008X product:axros model:Android_XR_Puck 
         self.assertNotIn("99999999", serials)
 
 
-class TestVerdictAndEventPubSub(unittest.TestCase):
+class TestVerdictWorkflowAndEventPubSub(unittest.TestCase):
     def test_parse_latest_verdict_from_pr_comments(self):
         comments = [
             {"body": "Normal discussion comment"},
             {"body": 'First attempt\n<!-- ci-train-verdict:{"status":"EJECTED","pr":12,"main_sha":null} -->'},
-            {"body": 'Second attempt\n<!-- ci-train-verdict:{"status":"LANDED","pr":12,"main_sha":"deadbeef1234"} -->'},
+            {"body": 'Second attempt\n<!-- ci-train-verdict:{"status":"LANDED","pr":12,"main_sha":"deadbeef1234","live_verified":true} -->'},
         ]
         v = ci_train.parse_verdict_from_comments(comments)
         self.assertIsNotNone(v)
         self.assertEqual(v["status"], "LANDED")
         self.assertEqual(v["main_sha"], "deadbeef1234")
+        self.assertTrue(v["live_verified"])
 
     def test_local_events_pubsub_incremental_offset(self):
         with tempfile.TemporaryDirectory() as td:
@@ -102,7 +166,7 @@ class TestVerdictAndEventPubSub(unittest.TestCase):
             self.assertEqual(off, 0)
 
             with open(ev_path, "w", encoding="utf-8") as f:
-                f.write(json.dumps({"type": "HIL_PASS", "pr": "7", "overall": "PASS"}) + "\n")
+                f.write(json.dumps({"type": "HIL_PASS", "pr": "7", "overall": "PASS", "live_verified": True}) + "\n")
 
             evs, off = ci_train.read_new_local_events(ev_path, off)
             self.assertEqual(len(evs), 1)
@@ -113,28 +177,44 @@ class TestVerdictAndEventPubSub(unittest.TestCase):
             self.assertEqual(evs2, [])
             self.assertEqual(off2, off)
 
-    def test_markdown_report_renders_rollback_banner(self):
+    def test_markdown_report_renders_verified_artifacts_and_rollback_banner(self):
         report = {
             "overall": "FAIL",
-            "tier_name": "tier1-userspace",
+            "tier_name": "tier2-system",
             "pr": "42",
             "sha": "1234567890abcdef",
             "puck_serial": "192.168.50.198:5555",
-            "deploy_action": "probe_failed_rolled_back",
+            "deploy_action": "deployed_spaceflinger_live+sf_rolled_back",
+            "live_verified": False,
+            "verified_artifacts": {"sf_so_sha256": "abcdef1234567890"},
             "rolled_back": True,
             "checks": [
                 {"name": "puck_connection", "status": "PASS", "detail": "ok"},
-                {"name": "aura_inputd_rpc", "status": "FAIL", "detail": "timeout"},
+                {"name": "verify:sf_live_sha", "status": "FAIL", "detail": "sha mismatch"},
             ],
         }
         md = run_hil.render_markdown_report(report)
         self.assertIn("Auto-Rollback Triggered", md)
-        self.assertIn("`aura_inputd_rpc`", md)
+        self.assertIn("`verify:sf_live_sha`", md)
+        self.assertIn("Verified Live On-Device Artifacts", md)
+        self.assertIn("`sf_so_sha256`: `abcdef1234567890`", md)
+        self.assertIn("Live Verified", md)
 
     def test_personal_path_regex_catches_macos_home(self):
         fake_home = "/" + "Users" + "/alice/code/repo"
         self.assertIsNotNone(ci_train.PERSONAL_PATH_RE.search(fake_home))
         self.assertIsNone(ci_train.PERSONAL_PATH_RE.search("$HOME/code/repo"))
+
+    def test_ci_train_workflow_guards_against_startup_failure_and_fake_pass(self):
+        wf_path = os.path.join(REPO_ROOT, ".github", "workflows", "ci-train.yml")
+        with open(wf_path, "r", encoding="utf-8") as f:
+            wf = f.read()
+        # Bare `${{ inputs.pr_number }}` causes startup_failure on pull_request_target events!
+        self.assertNotIn("${{ inputs.pr_number }}", wf)
+        self.assertIn("${{ github.event.inputs.pr_number }}", wf)
+        # Finalize stage MUST enforce live_verified hard gate before merging!
+        self.assertIn('hil_json.get("live_verified") is True', wf)
+        self.assertIn("verified_artifacts", wf)
 
 
 if __name__ == "__main__":

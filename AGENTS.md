@@ -31,7 +31,11 @@ When multiple agents or subagents work concurrently on different XREAL Aura mods
      tools/ci-train watch --pr <N> --format json
      ```
    - When woken up by `watch`:
-     - **`status == "LANDED"`**: Your change is validated and merged into `main` at the exact returned `main_sha`. Clean up your worktree (`tools/ci-train cleanup <slug>`) and report `main_sha` + PR URL.
+     - **`status == "LANDED"`**: Verify `live_verified == true` and inspect `verified_artifacts` (on-device `apk_sha256`, `daemon_sha256`, `sf_so_sha256`). Clean up your worktree (`tools/ci-train cleanup <slug>`) and report `main_sha`, PR URL, and the exact verified on-device artifact hashes.
      - **`status == "EJECTED"` or `"CONFLICT"`**: Read `reason`, `failed_jobs`, and `run_url` (or `gh pr view <N> --comments`). Rebase/fix on your branch, push, and re-enqueue with `tools/ci-train retry --pr <N>` (or `tools/ci-train submit`), then `watch` again.
+5. **No Unverified Claims & Orthogonal Live Verification**:
+   - **Never** claim a device change is verified or running on the glasses unless the CI Train HIL verdict confirms `live_verified == true` with matching on-device artifact SHA-256 hashes (for every modified subsystem: userspace `app/`+`daemon/` AND/OR `spaceflinger_mods/`).
+   - Never pass `--skip-hil` on PRs modifying device code (`app/`, `daemon/`, `spaceflinger_mods/`, boot/build scripts).
+   - To bring a drifted Puck into full verified parity with current `main` (userspace + SpaceFlinger), use the audited rollback-safe `tools/ci-train sync-puck`.
 
 For detailed troubleshooting, risk tiers, and adding new HIL probes, load the `ci-train` skill (`.agents/skills/ci-train/SKILL.md`).

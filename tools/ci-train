@@ -5,9 +5,10 @@ tools/ci-train: Centralized GitHub PR Merge Train & Subagent Validation Subscrib
 Usage:
   tools/ci-train worktree <name> [--from origin/main]
   tools/ci-train cleanup <name>
-  tools/ci-train submit [--title "..."] [--body "..."] [--probes dim,sf] [--skip-hil]
+  tools/ci-train submit [--title "..."] [--body "..."] [--probes dim,sf] [--skip-hil] [--no-disruptive]
   tools/ci-train watch --pr <N> [--until terminal|hil] [--timeout 900] [--format json|text]
   tools/ci-train retry --pr <N>
+  tools/ci-train sync-puck [--serial <id>] [--no-disruptive]
   tools/ci-train status [--format text|json]
 """
 
@@ -160,6 +161,21 @@ def cmd_submit(args):
     if errors:
         sys.exit("ERROR: Local pre-flight hygiene failed:\n  - " + "\n  - ".join(errors))
 
+    # Block --skip-hil when device code (app/, daemon/, spaceflinger_mods/, boot/build scripts) changed
+    if args.skip_hil:
+        device_files = [
+            f for f in changed_files
+            if f.startswith("app/")
+            or f.startswith("daemon/")
+            or (f.startswith("spaceflinger_mods/") and not f.lower().endswith(".md"))
+            or f in ("99_aurahacks.sh", "build_and_install.sh", "stop_daemon.sh")
+        ]
+        if device_files:
+            sys.exit(
+                "ERROR: --skip-hil is forbidden when device code changed (must pass real Puck HIL live verification):\n  - "
+                + "\n  - ".join(device_files)
+            )
+
     head_sha = run([git_bin(), "rev-parse", "HEAD"], cwd=root, check=True).stdout.strip()
     run([git_bin(), "push", "-u", "origin", branch], cwd=root, check=True)
 
@@ -221,6 +237,8 @@ def cmd_submit(args):
     add_labels = ["train:queued"]
     if args.skip_hil:
         add_labels.append("hil:skip")
+    if args.no_disruptive:
+        add_labels.append("hil:no-disruptive")
     for lbl in add_labels:
         run(["gh", "pr", "edit", str(pr_num), "--repo", slug, "--add-label", lbl], cwd=root, check=True)
 
@@ -338,13 +356,15 @@ def cmd_watch(args):
                     "head_sha": head_sha,
                     "main_sha": merge_commit or (verdict or {}).get("main_sha"),
                     "merged_at": snap.get("mergedAt"),
+                    "live_verified": (verdict or {}).get("live_verified"),
+                    "verified_artifacts": (verdict or {}).get("verified_artifacts") or {},
                     "run_url": (verdict or {}).get("run_url"),
                     "verdict": verdict,
                 }
                 if args.format == "json":
                     print(json.dumps(out, indent=2))
                 else:
-                    print(f"✅ LANDED PR #{pr_num} -> main@{out['main_sha']} ({out['url']})")
+                    print(f"✅ LANDED PR #{pr_num} -> main@{out['main_sha']} live_verified={out['live_verified']} ({out['url']})")
                 sys.exit(0)
 
             # Terminal: EJECTED (only if verdict matches current head_sha or train:ejected label is set and not re-queued)
@@ -399,6 +419,20 @@ def cmd_watch(args):
     out = {"status": "TIMEOUT", "pr": pr_num, "timeout_sec": args.timeout}
     print(json.dumps(out, indent=2) if args.format == "json" else f"⏱️ TIMEOUT waiting for PR #{pr_num}")
     sys.exit(3)
+
+
+def cmd_sync_puck(args):
+    """Deploy and cryptographically live-verify BOTH userspace and SpaceFlinger from current HEAD onto Puck."""
+    root = repo_root()
+    cmd = [sys.executable, os.path.join(root, "tests", "hil", "run_hil.py"), "--sync-puck"]
+    if args.serial:
+        cmd.extend(["--serial", args.serial])
+    if args.no_disruptive:
+        cmd.append("--no-disruptive")
+    if args.json_out:
+        cmd.extend(["--json-out", args.json_out])
+    p = subprocess.run(cmd, cwd=root, env=git_env())
+    sys.exit(p.returncode)
 
 
 def cmd_status(args):
@@ -458,11 +492,18 @@ def main():
     p_sub.add_argument("--title", default="", help="PR title (defaults to latest commit subject)")
     p_sub.add_argument("--body", default="", help="PR description")
     p_sub.add_argument("--agent", default="", help="Submitting agent role/ID")
-    p_sub.add_argument("--probes", default="", help="Comma-separated HIL probes (dim,sf,audio,usbhid,dpin)")
+    p_sub.add_argument("--probes", default="", help="Comma-separated HIL probes (dim,sf,audio,usbhid,lra,input_v2,laser,ui,dpin)")
     p_sub.add_argument("--base", default="main", help="Base branch (default main)")
-    p_sub.add_argument("--skip-hil", action="store_true", help="Offline CI only (adds hil:skip)")
+    p_sub.add_argument("--skip-hil", action="store_true", help="Offline CI only (docs/CI PRs only; adds hil:skip)")
+    p_sub.add_argument("--no-disruptive", action="store_true", help="Fail-closed if SpaceFlinger reload is required while glasses worn (adds hil:no-disruptive)")
     p_sub.add_argument("--allow-dirty", action="store_true", help="Allow uncommitted files in worktree")
     p_sub.set_defaults(func=cmd_submit)
+
+    p_sync = sub.add_parser("sync-puck", help="Deploy and cryptographically live-verify current HEAD (userspace + SpaceFlinger) on Puck")
+    p_sync.add_argument("--serial", default=None, help="Explicit Puck ADB serial")
+    p_sync.add_argument("--no-disruptive", action="store_true", help="Fail-closed if glasses are actively worn")
+    p_sync.add_argument("--json-out", default="", help="Optional JSON report output path")
+    p_sync.set_defaults(func=cmd_sync_puck)
 
     p_w = sub.add_parser("watch", help="Subscribe to PR train validation & main merge commit")
     p_w.add_argument("--pr", type=int, required=True, help="GitHub PR number")
