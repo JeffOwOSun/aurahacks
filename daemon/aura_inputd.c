@@ -149,18 +149,17 @@ typedef struct {
     int viewport_clamp;          // 1 = fallback software REL clamp when SpaceFlinger FOV hook inactive
     int viewport_w;              // virtual viewport width in REL_X counts
     int viewport_h;              // virtual viewport height in REL_Y counts
-    int head_follow_mode;        // 0 = off (world space), 1 = 1:1 eye-locked, 2 = edge-drag only
-    int puck_btn_recenter;       // 0 = OFF by default (NEVER override Puck volume keys unless opted in!)
+    int head_follow_mode;        // 0 = off (world space)
     int haptics_enabled;         // 1 = direct PM8550B 233Hz HV-LRA tactile feedback
     int haptics_strength;        // 10..100% (default 75)
-    int force_press_enabled;     // 1 = Z-axis pressure Level 2 (Force-Click Right / Roll Zoom / Double-Force Recenter)
+    int force_press_enabled;     // 1 = Z-axis pressure Level 2 (Instant Right-Click / Roll Crown Zoom)
     int force_abs_thresh;        // IQS9150 ABS_MT_PRESSURE threshold (default 3200, tunable live)
     float force_ratio;           // relative jump over touch baseline (default 1.55)
     int roll_zoom_enabled;       // 1 = Force-Hold + Wrist Roll -> Ratcheting Ctrl+Wheel Zoom
-    int sf_fov_clamp;            // 1 = SpaceFlinger Hook 5 real optical FOV soft leash
+    int sf_fov_clamp;            // 1 = SpaceFlinger real optical FOV soft leash + 2D overshoot calibration
     int sf_fov_scale;            // 55..115% of optical FOV (default 88%)
     int laser_mode;              // 1 = True Absolute 3DoF Laser Pointer (GameRotationVector -> SpaceFlinger)
-    int laser_beam;              // 1 = Render 3D Vulkan laser beam from virtual hand/puck to cursor hit
+    int laser_beam;              // 1 = Render proximal hand-ray style fading 3D Vulkan laser beam
     float laser_sens;            // 3DoF laser angular scale (default 1.0 = exact 1:1 physical wrist angle)
 } Config;
 
@@ -183,23 +182,21 @@ static Config g_cfg = {
     .viewport_w = 2640,
     .viewport_h = 1620,
     .head_follow_mode = 0,
-    .puck_btn_recenter = 0,
     .haptics_enabled = 1,
     .haptics_strength = 75,
     .force_press_enabled = 1,
     .force_abs_thresh = 3200,
     .force_ratio = 1.55f,
     .roll_zoom_enabled = 1,
-    .sf_fov_clamp = 0,
+    .sf_fov_clamp = 1,
     .sf_fov_scale = 88,
-    .laser_mode = 0,
-    .laser_beam = 0,
+    .laser_mode = 1,
+    .laser_beam = 1,
     .laser_sens = 1.0f,
 };
 
-// SpaceFlinger Hook 5 (real optical FOV soft leash) detection & walking auto-sleep lock
+// SpaceFlinger Hook 11/12 detection & activity-gated auto-sleep state
 static bool g_sf_fov_hook_active = false;
-static unsigned int g_fov_recenter_seq = 0;
 static bool g_walk_sleeping = false;
 static int64_t g_tap_freeze_until_ms = 0;
 
@@ -436,18 +433,29 @@ static void sync_sf_fov_props(void) {
     panel_prop_set("debug.aurahacks.laser_sens", s_ls);
 }
 
-// 20-byte wire packet sent over loopback UDP 127.0.0.1:19839 to SpaceFlinger Hook 5/6
+// 28-byte wire packet sent over loopback UDP 127.0.0.1:19839 to SpaceFlinger Hook 10/11/12
 typedef struct {
     uint32_t magic;      // 0x4C415352 ('LASR')
     float yaw_rad;       // absolute Puck horizontal yaw (+right)
     float pitch_rad;     // absolute gravity-locked Puck pitch (+up)
     float sens;          // angular multiplier (1.0 = true 1:1 physical wrist angle)
-    uint32_t flags;      // bit0=active, bit1=right_hand, bit2=show_beam, bit3=dragging, bit4=force_held
+    uint32_t flags;      // bit0=active, bit1=right_hand, bit2=show_beam, bit3=dragging, bit4=force_held, bit5=touch_swipe
+    float swipe_dx;      // direct touchscreen finger-swipe X offset (px)
+    float swipe_dy;      // direct touchscreen finger-swipe Y offset (px)
 } LaserPosePkt;
 
 static int g_laser_udp_fd = -1;
 static int g_laser_wake_sign = 1;
+static bool g_laser_active_state = false;
+static float g_last_laser_yaw = 0.0f;
+static float g_last_laser_pitch = 0.0f;
+static bool g_touch_swipe_active = false;
+static int g_touch_swipe_start_x = 0;
+static int g_touch_swipe_start_y = 0;
+static float g_touch_swipe_dx = 0.0f;
+static float g_touch_swipe_dy = 0.0f;
 static void send_laser_pose_udp(float yaw_rad, float pitch_rad, bool active, bool wake_mouse);
+static bool is_hovering_wired_mirror(int64_t now);
 
 // Hand-gesture suppression lock state (keeps MOUSE mode continuously armed against idle hand takeover)
 static bool g_hand_disabled = false;
@@ -481,8 +489,6 @@ static int g_uzoom_fd = -1;      // Dedicated clean uinput keyboard for KEY_LEFT
 // Input device fds
 static int g_tp_fd = -1;
 static int g_kb_fd = -1;
-static int g_puck_gpio_fd = -1;  // passive monitor on Puck gpio-keys (NO grab)
-static int g_puck_volup_fd = -1; // passive monitor on Puck pmic_resin (NO grab)
 static bool g_tp_grabbed = false;
 static bool g_kb_grabbed = false;
 
@@ -584,34 +590,6 @@ static void handle_head_delta(int hdx, int hdy) {
     }
 }
 
-static void recenter_virtual_cursor(void) {
-    g_cur_x = 0.0f;
-    g_cur_y = 0.0f;
-    g_clamp_mask = 0;
-    if (g_cfg.sf_fov_clamp && g_sf_fov_hook_active) {
-        // Instant 1-frame SpaceFlinger Hook 5 eye-center teleport (zero visual shake!)
-        g_fov_recenter_seq++;
-        char seq_s[24];
-        snprintf(seq_s, sizeof(seq_s), "%u", g_fov_recenter_seq);
-        panel_prop_set("debug.aurahacks.fov_recenter", seq_s);
-        // Nudge 1/-1 so SpaceFlinger MouseDevice runs immediately on the next frame
-        mouse_move_raw(1, 0);
-        mouse_move_raw(-1, 0);
-    } else {
-        // Fallback: Android XR native gaze-center mouse shake-recenter
-        for (int i = 0; i < 6; i++) {
-            int dir = (i % 2 == 0) ? 1 : -1;
-            for (int step = 0; step < 3; step++) {
-                mouse_move_raw(dir * 115, 0);
-                usleep(7000);
-            }
-        }
-    }
-    send_viewport_frame(now_ms(), true);
-}
-
-static int g_shake_disabled_applied = -1;
-
 static void run_shell_bg(const char *cmd) {
     pid_t pid = fork();
     if (pid == 0) {
@@ -625,15 +603,6 @@ static void run_shell_bg(const char *cmd) {
         execl("/system/bin/sh", "sh", "-c", cmd, (char *)NULL);
         _exit(127);
     }
-}
-
-static void set_shake_recenter_disabled(int disabled) {
-    (void)disabled;
-    // Always keep native shake-recenter enabled (0) so a cursor that drifts off-FOV
-    // can always be rescued instantly by shaking or 3-finger tapping.
-    if (g_shake_disabled_applied == 0) return;
-    g_shake_disabled_applied = 0;
-    run_shell_bg("settings put system cursor_shake_recenter_disabled 0");
 }
 
 static void mouse_button(uint16_t btn, int down) {
@@ -943,8 +912,6 @@ static int64_t g_force_over_since_ms = 0;
 static int64_t g_force_enter_ms = 0;
 static int g_force_enter_thresh = 3200;
 static int g_roll_acc_mdeg = 0;
-static int64_t g_pending_force_rclick_ms = 0;
-static int64_t g_last_force_up_ms = 0;
 static bool g_two_tap_armed = false;
 static int64_t g_two_down_ms = 0;
 static float g_two_start_x = 0.0f, g_two_start_y = 0.0f;
@@ -1057,19 +1024,11 @@ static void finish_force_level2(int64_t now, bool finger_still_down) {
     if (was_zoom) {
         haptic_enqueue(HAP_FORCE_RELEASE, 0.35f);
     } else {
-        // Quick Force-Click (without rolling): single = Right Click, double = Instant Eye-Center Recenter!
-        if (g_pending_force_rclick_ms > 0 && (now - g_last_force_up_ms) <= 340) {
-            g_pending_force_rclick_ms = 0;
-            g_last_force_up_ms = 0;
-            recenter_virtual_cursor();
-            haptic_enqueue(HAP_RECENTER, 0.90f);
-            send_gesture_event(GEST_FORCE_RECENTER, "双次重压回中");
-        } else {
-            g_pending_force_rclick_ms = now + 220;
-            g_last_force_up_ms = now;
-            if (finger_still_down) {
-                haptic_enqueue(HAP_FORCE_RELEASE, 0.35f);
-            }
+        // Instant 0ms Right Click on Level 2 Force-Click (no double-force recenter delay!)
+        mouse_click(BTN_RIGHT);
+        send_gesture_event(GEST_FORCE_RIGHT_CLICK, "重压右键");
+        if (finger_still_down) {
+            haptic_enqueue(HAP_FORCE_RELEASE, 0.35f);
         }
     }
     g_force_over_since_ms = 0;
@@ -1257,8 +1216,15 @@ static void process_tp_syn(int64_t now) {
             send_gesture_event(GEST_RIGHT_CLICK, "双指右键");
         } else if (g_tp_state == TP_V2_SCROLL || g_tp_state == TP_SIDE_SCROLL ||
                    g_tp_state == TP_BOTTOM_HSCROLL || g_tp_state == TP_TWO_FINGER_SCROLL) {
-            if (g_cfg.scroll_inertia && (now - g_last_scroll_move_ms) <= 85 &&
-                (fabsf(g_fling_vel_v) >= 6.5f || fabsf(g_fling_vel_h) >= 6.5f)) {
+            if (g_touch_swipe_active) {
+                // End 90Hz native touchscreen finger-swipe cleanly -> ACTION_UP triggers native Android fling!
+                // Keep final (g_touch_swipe_dx, g_touch_swipe_dy) intact until next swipe starts so
+                // subsequent 200Hz "L" pose frames never overwrite the release point before 90Hz ACTION_UP!
+                g_touch_swipe_active = false;
+                send_laser_pose_udp(g_last_laser_yaw, g_last_laser_pitch, g_laser_active_state, false);
+                stop_scroll_fling();
+            } else if (g_cfg.scroll_inertia && (now - g_last_scroll_move_ms) <= 85 &&
+                       (fabsf(g_fling_vel_v) >= 6.5f || fabsf(g_fling_vel_h) >= 6.5f)) {
                 g_fling_active = true;
                 g_fling_acc_v = 0.0f;
                 g_fling_acc_h = 0.0f;
@@ -1279,20 +1245,7 @@ static void process_tp_syn(int64_t now) {
         return;
     }
 
-    // 2b. Three valid fingers down briefly -> Recenter cursor!
-    if (n_valid == 3 && g_tp_state != TP_DRAGGING && g_tp_state != TP_LONG_PRESS_FIRED) {
-        g_pending_tap = false;
-        g_pending_force_rclick_ms = 0;
-        if (g_zoom_ctrl_held) set_zoom_ctrl(false);
-        g_tp_state = TP_LONG_PRESS_FIRED; // consume until lift
-        recenter_virtual_cursor();
-        haptic_enqueue(HAP_RECENTER, 0.90f);
-        send_gesture_event(GEST_RECENTER_CURSOR, "三指光标回中");
-        send_touch_overlay_frame(now, true);
-        return;
-    }
-
-    // 3. Two valid fingers -> 2-finger V/H scroll (or quick 2-finger tap = Right Click!)
+    // 3. Two valid fingers -> 2-finger tap = Right Click (or 2-finger scroll fallback)
     if (n_valid >= 2 && g_tp_state != TP_DRAGGING && g_tp_state != TP_FORCE_ZOOM) {
         float cx = 0.5f * (g_slots[f1].x + g_slots[f2].x);
         float cy = 0.5f * (g_slots[f1].y + g_slots[f2].y);
@@ -1452,20 +1405,29 @@ static void process_tp_syn(int64_t now) {
         }
 
         case TP_V2_SCROLL: {
-            // Input v2: Whole-surface direct 2D Scroll (Vertical + Horizontal + Kinetic Fling Inertia + LRA ticks)
-            float sign = g_cfg.invert_scroll ? -1.0f : 1.0f;
-            float dv = dy_raw * 0.48f * g_cfg.scroll_sensitivity * sign;
-            float dh = -dx_raw * 0.48f * g_cfg.scroll_sensitivity * sign;
-            record_scroll_velocity(now, dv, dh);
-            g_scroll_acc_v += dv;
-            g_scroll_acc_h += dh;
-            int vi = (int)g_scroll_acc_v;
-            int hi = (int)g_scroll_acc_h;
-            if (vi != 0 || hi != 0) {
-                g_scroll_acc_v -= vi;
-                g_scroll_acc_h -= hi;
-                float spd = fminf(1.0f, hypotf((float)vi, (float)hi) / 48.0f);
-                mouse_wheel_ex(vi, hi, true, spd);
+            if (g_touch_swipe_active) {
+                // Direct 1:1 Touchscreen Finger-Swipe (90Hz SOURCE_TOUCHSCREEN / TOOL_TYPE_FINGER via SpaceFlinger Hook 10)
+                float sign = g_cfg.invert_scroll ? -1.0f : 1.0f;
+                float scale = 0.65f * g_cfg.scroll_sensitivity;
+                g_touch_swipe_dx = (float)(s->x - g_touch_swipe_start_x) * scale * sign;
+                g_touch_swipe_dy = (float)(s->y - g_touch_swipe_start_y) * scale * sign;
+                send_laser_pose_udp(g_last_laser_yaw, g_last_laser_pitch, true, false);
+            } else {
+                // WiredMirror Mac desktop / non-SpaceFlinger fallback: smooth wheel scroll
+                float sign = g_cfg.invert_scroll ? -1.0f : 1.0f;
+                float dv = dy_raw * 0.48f * g_cfg.scroll_sensitivity * sign;
+                float dh = -dx_raw * 0.48f * g_cfg.scroll_sensitivity * sign;
+                record_scroll_velocity(now, dv, dh);
+                g_scroll_acc_v += dv;
+                g_scroll_acc_h += dh;
+                int vi = (int)g_scroll_acc_v;
+                int hi = (int)g_scroll_acc_h;
+                if (vi != 0 || hi != 0) {
+                    g_scroll_acc_v -= vi;
+                    g_scroll_acc_h -= hi;
+                    float spd = fminf(1.0f, hypotf((float)vi, (float)hi) / 48.0f);
+                    mouse_wheel_ex(vi, hi, true, spd);
+                }
             }
             break;
         }
@@ -1522,26 +1484,36 @@ static void process_tp_syn(int64_t now) {
                 }
             }
 
-            int move_thresh = g_cfg.input_v2 ? 44 : 55;
+            int move_thresh = g_cfg.input_v2 ? 36 : 55;
             if (total_dist > move_thresh) {
                 g_force_over_since_ms = 0;
                 if (g_cfg.input_v2 && g_cfg.air_mouse_enabled) {
-                    // Input v2 orthogonal rule: Air Mouse owns Cursor, entire Thumb Surface owns 2D Scroll!
                     g_tp_state = TP_V2_SCROLL;
-                    g_pending_force_rclick_ms = 0;
-                    send_gesture_event(GEST_V2_SCROLL, "2D 滚动");
-                    float sign = g_cfg.invert_scroll ? -1.0f : 1.0f;
-                    float dv = dy_raw * 0.48f * g_cfg.scroll_sensitivity * sign;
-                    float dh = -dx_raw * 0.48f * g_cfg.scroll_sensitivity * sign;
-                    record_scroll_velocity(now, dv, dh);
-                    g_scroll_acc_v += dv;
-                    g_scroll_acc_h += dh;
-                    int vi = (int)g_scroll_acc_v;
-                    int hi = (int)g_scroll_acc_h;
-                    if (vi != 0 || hi != 0) {
-                        g_scroll_acc_v -= vi;
-                        g_scroll_acc_h -= hi;
-                        mouse_wheel_ex(vi, hi, true, 0.45f);
+                    if (g_cfg.laser_mode && g_sf_fov_hook_active && !is_hovering_wired_mirror(now)) {
+                        // Native 90Hz Touchscreen Finger-Swipe directly on the aimed Android window!
+                        g_touch_swipe_active = true;
+                        g_touch_swipe_start_x = s->x;
+                        g_touch_swipe_start_y = s->y;
+                        g_touch_swipe_dx = 0.0f;
+                        g_touch_swipe_dy = 0.0f;
+                        send_gesture_event(GEST_V2_SCROLL, "触控滑屏");
+                        send_laser_pose_udp(g_last_laser_yaw, g_last_laser_pitch, true, false);
+                    } else {
+                        g_touch_swipe_active = false;
+                        send_gesture_event(GEST_V2_SCROLL, "2D 滚动");
+                        float sign = g_cfg.invert_scroll ? -1.0f : 1.0f;
+                        float dv = dy_raw * 0.48f * g_cfg.scroll_sensitivity * sign;
+                        float dh = -dx_raw * 0.48f * g_cfg.scroll_sensitivity * sign;
+                        record_scroll_velocity(now, dv, dh);
+                        g_scroll_acc_v += dv;
+                        g_scroll_acc_h += dh;
+                        int vi = (int)g_scroll_acc_v;
+                        int hi = (int)g_scroll_acc_h;
+                        if (vi != 0 || hi != 0) {
+                            g_scroll_acc_v -= vi;
+                            g_scroll_acc_h -= hi;
+                            mouse_wheel_ex(vi, hi, true, 0.45f);
+                        }
                     }
                     send_touch_overlay_frame(now, true);
                     return;
@@ -1719,77 +1691,6 @@ static void handle_kb_event(const struct input_event *ev, int64_t now) {
     ukbd_key(ev->code, ev->value);
 }
 
-// ---------------- Passive Physical Puck Side Button Monitor (NO EVIOCGRAB) ----------------
-// Supports single-handed blind air-mouse recenter via:
-//   - Double-press Puck Vol- or Vol+ (<= 380ms) -> recenters + restores volume steps
-//   - Chord / quick rock of Vol+ & Vol- (<= 320ms) -> recenters (net 0 volume change)
-//   - Long-press Puck KEY_BACK / KEY_OK / KEY_KPMINUS (>= 450ms) -> recenters
-static int64_t g_puck_last_vol_dn_ms = 0;
-static int64_t g_puck_last_vol_up_ms = 0;
-static bool g_puck_vol_dn_held = false;
-static bool g_puck_vol_up_held = false;
-static bool g_puck_aux_held = false;
-static bool g_puck_aux_fired = false;
-static int64_t g_puck_aux_down_ms = 0;
-static int64_t g_puck_last_recenter_ms = 0;
-
-static void trigger_puck_btn_recenter(int64_t now, int vol_restore_steps) {
-    if ((now - g_puck_last_recenter_ms) < 700) return;
-    g_puck_last_recenter_ms = now;
-    fprintf(stderr, "[aura_inputd] Puck physical button -> RECENTER_CURSOR (vol_restore=%d)\n", vol_restore_steps);
-    recenter_virtual_cursor();
-    send_gesture_event(GEST_RECENTER_CURSOR, "侧键光标回中");
-    char buf[64];
-    snprintf(buf, sizeof(buf), "K RECENTER_HAPTIC %d\n", vol_restore_steps);
-    send_client_line(buf);
-}
-
-static void handle_puck_btn_event(const struct input_event *ev, int64_t now) {
-    if (ev->type != EV_KEY || !g_cfg.puck_btn_recenter) return;
-    if (ev->code == KEY_VOLUMEDOWN) {
-        if (ev->value == 1) {
-            g_puck_vol_dn_held = true;
-            if (g_puck_vol_up_held || (g_puck_last_vol_up_ms > 0 && (now - g_puck_last_vol_up_ms) <= 320)) {
-                g_puck_last_vol_up_ms = 0;
-                g_puck_last_vol_dn_ms = 0;
-                trigger_puck_btn_recenter(now, 0);
-            } else if (g_puck_last_vol_dn_ms > 0 && (now - g_puck_last_vol_dn_ms) <= 380) {
-                g_puck_last_vol_dn_ms = 0;
-                trigger_puck_btn_recenter(now, +2);
-            } else {
-                g_puck_last_vol_dn_ms = now;
-            }
-        } else if (ev->value == 0) {
-            g_puck_vol_dn_held = false;
-        }
-    } else if (ev->code == KEY_VOLUMEUP) {
-        if (ev->value == 1) {
-            g_puck_vol_up_held = true;
-            if (g_puck_vol_dn_held || (g_puck_last_vol_dn_ms > 0 && (now - g_puck_last_vol_dn_ms) <= 320)) {
-                g_puck_last_vol_up_ms = 0;
-                g_puck_last_vol_dn_ms = 0;
-                trigger_puck_btn_recenter(now, 0);
-            } else if (g_puck_last_vol_up_ms > 0 && (now - g_puck_last_vol_up_ms) <= 380) {
-                g_puck_last_vol_up_ms = 0;
-                trigger_puck_btn_recenter(now, -2);
-            } else {
-                g_puck_last_vol_up_ms = now;
-            }
-        } else if (ev->value == 0) {
-            g_puck_vol_up_held = false;
-        }
-    } else if (ev->code == KEY_BACK || ev->code == KEY_OK || ev->code == KEY_KPMINUS) {
-        if (ev->value == 1) {
-            g_puck_aux_held = true;
-            g_puck_aux_fired = false;
-            g_puck_aux_down_ms = now;
-        } else if (ev->value == 0) {
-            g_puck_aux_held = false;
-            g_puck_aux_fired = false;
-        }
-    }
-}
-
 // ---------------- Periodic Timers ----------------
 
 static void tick_timers(int64_t now) {
@@ -1798,13 +1699,6 @@ static void tick_timers(int64_t now) {
         g_pending_tap = false;
         mouse_click(BTN_LEFT);
         send_gesture_event(GEST_LEFT_CLICK, "左键单击");
-    }
-
-    // 1b. Pending single Force-Click expiration -> fire Right Click! (220ms cleanly catches double force-click recenter)
-    if (g_pending_force_rclick_ms > 0 && now >= g_pending_force_rclick_ms) {
-        g_pending_force_rclick_ms = 0;
-        mouse_click(BTN_RIGHT);
-        send_gesture_event(GEST_FORCE_RIGHT_CLICK, "重压右键");
     }
 
     // 2. Stationary Force-Click sustain check (IQS9150 may pause SYN reports when thumb is completely still!)
@@ -1861,12 +1755,6 @@ static void tick_timers(int64_t now) {
     if (g_vol_held_dir != 0 && now >= g_vol_next_repeat_ms) {
         send_client_line(g_vol_held_dir > 0 ? "K UP\n" : "K DOWN\n");
         g_vol_next_repeat_ms = now + 170;
-    }
-
-    // 5b. Puck physical aux button long press (>= 450ms) -> recenter air mouse (only when opted in)
-    if (g_cfg.puck_btn_recenter && g_puck_aux_held && !g_puck_aux_fired && (now - g_puck_aux_down_ms) >= 450) {
-        g_puck_aux_fired = true;
-        trigger_puck_btn_recenter(now, 0);
     }
 
     // 6. Smooth 62.5Hz Kinetic Scroll Inertia (Fling Momentum + speed-scaled LRA flywheel ticks!)
@@ -3479,6 +3367,13 @@ static void *dim_worker_main(void *arg) {
     return NULL;
 }
 
+static bool is_hovering_wired_mirror(int64_t now) {
+    pthread_mutex_lock(&g_wm_mu);
+    bool inside = (g_wm_hid_enabled != 0 && g_wm_task_id > 0 && (now - g_wm_last_pkt_ms) < 250);
+    pthread_mutex_unlock(&g_wm_mu);
+    return inside;
+}
+
 static void send_laser_pose_udp(float yaw_rad, float pitch_rad, bool active, bool wake_mouse) {
     if (g_laser_udp_fd < 0) return;
     LaserPosePkt pkt;
@@ -3492,7 +3387,10 @@ static void send_laser_pose_udp(float yaw_rad, float pitch_rad, bool active, boo
     if (g_cfg.laser_beam) fl |= 4u;
     if (g_left_btn_held) fl |= 8u;
     if (g_tp_state == TP_FORCE_HELD || g_tp_state == TP_FORCE_ZOOM) fl |= 16u;
+    if (g_touch_swipe_active && (fl & 1u)) fl |= 32u;
     pkt.flags = fl;
+    pkt.swipe_dx = g_touch_swipe_dx;
+    pkt.swipe_dy = g_touch_swipe_dy;
     struct sockaddr_in dst;
     memset(&dst, 0, sizeof(dst));
     dst.sin_family = AF_INET;
@@ -3574,18 +3472,52 @@ static void handle_client_command(const char *line) {
         return;
     }
 
+    // Activity-gated Laser Wake / Sleep transitions from AuraService
+    if (strncmp(line, "L_WAKE", 6) == 0) {
+        if (!g_laser_active_state && g_cfg.air_mouse_enabled && g_cfg.laser_mode && !g_walk_sleeping) {
+            g_laser_active_state = true;
+            // Single clean wake nudge on SLEEP -> ACTIVE so CPM XRMouseDevice activates within 1 frame
+            g_laser_wake_sign = -g_laser_wake_sign;
+            uinput_emit(g_umouse_fd, EV_REL, REL_X, g_laser_wake_sign);
+            uinput_sync(g_umouse_fd);
+            g_last_mouse_ev_ms = now_ms();
+        }
+        return;
+    }
+    if (strncmp(line, "L_SLEEP", 7) == 0) {
+        g_laser_active_state = false;
+        if (g_touch_swipe_active) {
+            g_touch_swipe_active = false;
+            g_touch_swipe_dx = 0.0f;
+            g_touch_swipe_dy = 0.0f;
+        }
+        send_laser_pose_udp(g_last_laser_yaw, g_last_laser_pitch, false, false);
+        return;
+    }
+
     // High-frequency Absolute 3DoF Laser Pointer pose (milli-radians): "L <yaw_mrad> <pitch_mrad>"
     if (line[0] == 'L' && line[1] == ' ') {
         if (!g_cfg.air_mouse_enabled || !g_cfg.laser_mode || g_walk_sleeping) return;
         if (g_cfg.air_mouse_touch_clutch && count_valid_fingers(NULL, NULL) == 0) return;
-        // Freeze laser aim completely during Level 2 Force-Click / Roll Crown Zoom or 60ms tap stabilization!
-        if (g_tp_state == TP_FORCE_HELD || g_tp_state == TP_FORCE_ZOOM) return;
+        // Freeze laser aim cleanly during Level 2 Force-Click / Roll Crown Zoom while keeping beam alive!
+        if (g_tp_state == TP_FORCE_HELD || g_tp_state == TP_FORCE_ZOOM) {
+            send_laser_pose_udp(g_last_laser_yaw, g_last_laser_pitch, true, false);
+            return;
+        }
         int64_t now = now_ms();
         if (now < g_tap_freeze_until_ms) return;
         int ym = 0, pm = 0;
         if (sscanf(line + 2, "%d %d", &ym, &pm) == 2) {
             float yaw_rad = (float)ym * 0.001f;
             float pitch_rad = (float)pm * 0.001f;
+            g_laser_active_state = true;
+            if (g_touch_swipe_active) {
+                // Keep laser aim frozen while finger is actively swiping the window!
+                send_laser_pose_udp(g_last_laser_yaw, g_last_laser_pitch, true, false);
+                return;
+            }
+            g_last_laser_yaw = yaw_rad;
+            g_last_laser_pitch = pitch_rad;
             // Lock Drag if user started Tap-then-Hold and angled Puck slightly!
             if (g_tp_state == TP_DOUBLE_TAP_CANDIDATE) {
                 static float s_drag_y0 = 0.0f, s_drag_p0 = 0.0f;
@@ -3619,7 +3551,6 @@ static void handle_client_command(const char *line) {
         if (g_tp_state == TP_FORCE_HELD) {
             if (abs(g_roll_acc_mdeg) >= 8000) { // 8-deg intentional roll deadzone
                 g_tp_state = TP_FORCE_ZOOM;
-                g_pending_force_rclick_ms = 0;
                 int dir = (g_roll_acc_mdeg > 0) ? 1 : -1;
                 g_roll_acc_mdeg -= dir * 8000;
                 emit_zoom_step(dir);
@@ -3649,7 +3580,8 @@ static void handle_client_command(const char *line) {
                 release_drag_if_held();
                 stop_scroll_fling();
                 g_pending_tap = false;
-                g_pending_force_rclick_ms = 0;
+                g_touch_swipe_active = false;
+                g_laser_active_state = false;
                 g_tp_state = TP_IDLE;
                 g_primary_slot = -1;
                 haptic_enqueue(HAP_SLEEP, 0.70f);
@@ -3659,10 +3591,9 @@ static void handle_client_command(const char *line) {
                 fprintf(stderr, "[aura_inputd] WALK_SLEEP ON (air mouse + pad locked)\n");
             } else {
                 haptic_enqueue(HAP_WAKE, 0.78f);
-                recenter_virtual_cursor();
-                send_gesture_event(GEST_WALK_WAKE, "抬手唤醒回中");
+                send_gesture_event(GEST_WALK_WAKE, "抬手唤醒");
                 send_touch_overlay_frame(now, true);
-                fprintf(stderr, "[aura_inputd] WALK_SLEEP OFF (awake + recentered)\n");
+                fprintf(stderr, "[aura_inputd] WALK_SLEEP OFF (awake)\n");
             }
         }
         return;
@@ -3821,22 +3752,6 @@ static void handle_client_command(const char *line) {
         return;
     }
 
-    // Recenter Air Mouse virtual viewport & native XR mouse cursor
-    if (strncmp(line, "RECENTER_CURSOR", 15) == 0) {
-        recenter_virtual_cursor();
-        haptic_enqueue(HAP_RECENTER, 0.90f);
-        send_gesture_event(GEST_RECENTER_CURSOR, "光标已回中");
-        send_client_line("K RECENTER_HAPTIC 0\n");
-        return;
-    }
-    if (strncmp(line, "RECENTER_SHAKE", 14) == 0) {
-        recenter_virtual_cursor();
-        haptic_enqueue(HAP_RECENTER, 0.90f);
-        send_gesture_event(GEST_RECENTER_CURSOR, "甩腕光标回中");
-        send_client_line("K RECENTER_HAPTIC 0\n");
-        return;
-    }
-
     // Full 3-layer simultaneous multi-video playback & mixed audio
     // (System Multi Audio Focus + Multi-Offload + Chrome AudioFocusEnforcement bypass)
     if (strncmp(line, "MULTI_AUDIO ", 12) == 0) {
@@ -3971,8 +3886,6 @@ static void handle_client_command(const char *line) {
                 if (!g_cfg.scroll_inertia) stop_scroll_fling();
             } else if (strcmp(key, "head_follow") == 0) {
                 g_cfg.head_follow_mode = (int)val;
-            } else if (strcmp(key, "puck_btn_recenter") == 0) {
-                g_cfg.puck_btn_recenter = (int)val;
             } else if (strcmp(key, "input_v2") == 0) {
                 g_cfg.input_v2 = (int)val != 0 ? 1 : 0;
                 send_touch_overlay_frame(now_ms(), true);
@@ -4041,9 +3954,7 @@ static void handle_client_command(const char *line) {
                 g_cfg.sf_fov_scale = sc;
                 sync_sf_fov_props();
             } else if (strcmp(key, "viewport_clamp") == 0) {
-                int next = (int)val;
-                set_shake_recenter_disabled(next ? 1 : 0);
-                g_cfg.viewport_clamp = next;
+                g_cfg.viewport_clamp = (int)val;
                 g_cur_x = 0.0f;
                 g_cur_y = 0.0f;
                 g_clamp_mask = 0;
@@ -4152,12 +4063,14 @@ int main(void) {
 
     g_lra_fd = find_lra_haptics_device();
     g_sf_fov_hook_active = detect_sf_fov_hook_active();
+    if (g_cfg.laser_mode && !detect_sf_laser_udp_bound()) {
+        g_cfg.laser_mode = 0;
+        g_cfg.laser_beam = 0;
+    }
     sync_sf_fov_props();
 
     g_tp_fd = find_input_device("IQS9150");
     g_kb_fd = find_input_device("frames-virtual-keyboard");
-    g_puck_gpio_fd = find_input_device("gpio-keys");
-    g_puck_volup_fd = find_input_device("pmic_resin");
     update_grabs();
 
     fprintf(stderr, "[aura_inputd] Ready on 127.0.0.1:%d (tp=%d kb=%d lra=%d zoom=%d bump=%d sf_fov=%d)\n",
@@ -4183,9 +4096,9 @@ int main(void) {
     int64_t last_rescan = now_ms();
 
     while (g_running) {
-        struct pollfd pfds[8];
+        struct pollfd pfds[6];
         int nfds = 0;
-        int idx_srv = -1, idx_cli = -1, idx_tp = -1, idx_kb = -1, idx_gpio = -1, idx_vup = -1, idx_wm = -1, idx_bump = -1;
+        int idx_srv = -1, idx_cli = -1, idx_tp = -1, idx_kb = -1, idx_wm = -1, idx_bump = -1;
 
         idx_srv = nfds;
         pfds[nfds++] = (struct pollfd){ .fd = g_srv_fd, .events = POLLIN };
@@ -4204,14 +4117,6 @@ int main(void) {
         if (g_kb_fd >= 0) {
             idx_kb = nfds;
             pfds[nfds++] = (struct pollfd){ .fd = g_kb_fd, .events = POLLIN };
-        }
-        if (g_puck_gpio_fd >= 0) {
-            idx_gpio = nfds;
-            pfds[nfds++] = (struct pollfd){ .fd = g_puck_gpio_fd, .events = POLLIN };
-        }
-        if (g_puck_volup_fd >= 0) {
-            idx_vup = nfds;
-            pfds[nfds++] = (struct pollfd){ .fd = g_puck_volup_fd, .events = POLLIN };
         }
         if (g_bump_fd >= 0) {
             idx_bump = nfds;
@@ -4292,28 +4197,6 @@ int main(void) {
                     g_kb_grabbed = false;
                 }
             }
-            if (idx_gpio >= 0 && (pfds[idx_gpio].revents & (POLLIN | POLLHUP | POLLERR))) {
-                struct input_event evs[16];
-                ssize_t r = read(g_puck_gpio_fd, evs, sizeof(evs));
-                if (r > 0) {
-                    int count = (int)(r / sizeof(struct input_event));
-                    for (int i = 0; i < count; i++) handle_puck_btn_event(&evs[i], now);
-                } else if (r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR)) {
-                    close(g_puck_gpio_fd);
-                    g_puck_gpio_fd = -1;
-                }
-            }
-            if (idx_vup >= 0 && (pfds[idx_vup].revents & (POLLIN | POLLHUP | POLLERR))) {
-                struct input_event evs[16];
-                ssize_t r = read(g_puck_volup_fd, evs, sizeof(evs));
-                if (r > 0) {
-                    int count = (int)(r / sizeof(struct input_event));
-                    for (int i = 0; i < count; i++) handle_puck_btn_event(&evs[i], now);
-                } else if (r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR)) {
-                    close(g_puck_volup_fd);
-                    g_puck_volup_fd = -1;
-                }
-            }
         }
 
         tick_timers(now);
@@ -4338,8 +4221,6 @@ int main(void) {
         if (g_kb_grabbed) ioctl(g_kb_fd, EVIOCGRAB, 0);
         close(g_kb_fd);
     }
-    if (g_puck_gpio_fd >= 0) close(g_puck_gpio_fd);
-    if (g_puck_volup_fd >= 0) close(g_puck_volup_fd);
     if (g_umouse_fd >= 0) { ioctl(g_umouse_fd, UI_DEV_DESTROY); close(g_umouse_fd); }
     if (g_ukbd_fd >= 0) { ioctl(g_ukbd_fd, UI_DEV_DESTROY); close(g_ukbd_fd); }
     if (g_uzoom_fd >= 0) { ioctl(g_uzoom_fd, UI_DEV_DESTROY); close(g_uzoom_fd); }

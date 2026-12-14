@@ -356,7 +356,7 @@ public class TouchpadOverlayView extends View {
             labelPaint.setFakeBoldText(false);
             labelPaint.setTextSize(8.5f * dp);
             labelPaint.setColor(Color.argb(185, 200, 218, 235));
-            canvas.drawText("抬起 Puck 自动唤醒回中", padRect.centerX(), padRect.centerY() + 12f * dp, labelPaint);
+            canvas.drawText("抬起或移动 Puck 自动唤醒", padRect.centerX(), padRect.centerY() + 12f * dp, labelPaint);
         } else if (inputV2) {
             // Clean Zone-Free Input v2 surface (zero spatial strips!)
             float safeCx = (safeL + safeR) * 0.5f;
@@ -382,7 +382,7 @@ public class TouchpadOverlayView extends View {
                 canvas.drawRect(safeL, safeT, safeR, safeB, zoneFillPaint);
                 labelPaint.setColor(Color.rgb(165, 214, 167));
                 labelPaint.setTextSize(10.5f * dp);
-                canvas.drawText("↕ 2D 惯性滚动 ⇄", safeCx, safeCy + 4f * dp, labelPaint);
+                canvas.drawText("↕ 原生触控滑屏 ⇄", safeCx, safeCy + 4f * dp, labelPaint);
             } else if (dragging) {
                 labelPaint.setColor(Color.argb(200, 225, 190, 231));
                 labelPaint.setTextSize(10.5f * dp);
@@ -392,9 +392,9 @@ public class TouchpadOverlayView extends View {
                 labelPaint.setTextSize(8.6f * dp);
                 if (airMouseOn) {
                     canvas.drawText("无分区全板 · Input v2", safeCx, safeCy - 22f * dp, labelPaint);
-                    canvas.drawText("全板滑=2D惯性滚动 · 轻点=左键", safeCx, safeCy - 6f * dp, labelPaint);
-                    canvas.drawText("重压=右键 · 重压旋腕=缩放", safeCx, safeCy + 10f * dp, labelPaint);
-                    canvas.drawText("点一下再按住=拖动 · 双重压=回中", safeCx, safeCy + 26f * dp, labelPaint);
+                    canvas.drawText("全板滑=原生触控滑屏 · 轻点=左键", safeCx, safeCy - 6f * dp, labelPaint);
+                    canvas.drawText("重压=瞬发右键 · 重压旋腕=缩放", safeCx, safeCy + 10f * dp, labelPaint);
+                    canvas.drawText("点一下再按住=拖动 · 边缘过冲自校准", safeCx, safeCy + 26f * dp, labelPaint);
                 } else {
                     canvas.drawText("纯触控板模式 · Input v2", safeCx, safeCy - 14f * dp, labelPaint);
                     canvas.drawText("单指=移动 · 双指=2D滚动", safeCx, safeCy + 4f * dp, labelPaint);
