@@ -160,6 +160,11 @@ typedef struct {
 _Static_assert(sizeof(CreateQuadSettings) == 0x70, "CreateQuadSettings must be 0x70 bytes");
 
 typedef struct {
+    float cx, cy, cz;
+    float hx, hy, hz;
+} Box6f;
+
+typedef struct {
     int32_t task_id;
     float strength_pct; /* 0.0 = force flat, 1..150 = custom wrap % */
 } OverrideEntry;
@@ -228,6 +233,9 @@ static float g_swipe_anchor_x;
 static float g_swipe_anchor_y;
 static uint8_t g_swipe_args[0x68];
 
+/* Hook 13..17 curved resize handle diagnostic bitmask (one-shot per source/reason) */
+static uint32_t g_hl_diag_mask;
+
 /* External PLT & local .text symbols resolved via ld.lld --defsym */
 extern int plt_property_get(const char *key, char *val);
 extern double plt_atof(const char *s);
@@ -267,6 +275,15 @@ extern void plt_drawspace_line(void *ds, const vec3f *p0, const vec3f *p1, const
 extern void plt_drawspace_dtor(void *ds);
 extern float plt_frametime_get_delta_seconds(const void *ft);
 extern void plt_highlight_set_curvature_radius(void *hv, float radius);
+extern void plt_highlight_set_highlight_state(void *hv, int state);
+extern vec3f plt_node_local_from_world_point(const NodeHandle *nh, const vec3f *world_pt);
+extern vec3f plt_node_get_local_pos(const NodeHandle *nh);
+extern CompHandle32 plt_node_add_curved_quad_collider(const NodeHandle *nh, const vec2f *size, float *radius);
+extern void *plt_get_box_collider_pool(void *comp_mgr);
+extern void *plt_get_cqc_pool(void *comp_mgr);
+extern void *plt_pool_add(void *pool, NodeHandle nh);
+extern void plt_pool_remove(void *pool, uint32_t entity);
+extern CompHandle32 plt_setup_box_collider(void *comp_mgr, const CompHandle32 *handle, const Box6f *box);
 extern void plt_registry_get_hand_tracking(void); /* indirect x8 return: StatusOr<ref<IOpenXrHandTrackingActions>> */
 extern void plt_status_unref(void *status_rep);
 
@@ -2196,14 +2213,196 @@ void aurahacks_mouse_render_laser(void *mouse_platform, const uint8_t *raycast_s
 }
 
 /* ============================================================================
- * Native Curved Resize Handles & CurvedQuadCollider Sync (Hook 13)
+ * Native Curved Resize Handles, Interceptor Collider & Arc-Length Hit-Test
+ * (Hooks 13..17)
  *
- * HOOK 13: HighlightVisual::Update(const imp::FrameTime&) @ 0x4a306c8
- * Replaces `bl imp::FrameTime::GetDeltaSeconds() const@plt` (`x0=FrameTime*`, `x19=HighlightVisual* this`).
- * Drives Google's built-in HighlightVisual::SetCurvatureRadiusMeters(R_world / worldScale.x)
- * so all 16 resize-handle / border-highlight patches AND CurvedQuadCollider curve along the
- * exact same cylinder as PanelRenderer — eliminating flat resize handle occlusion!
+ * Root causes fixed:
+ *   1. Hook 13 (HighlightVisual::Update @ 0x4a306c8) alone may never tick when
+ *      HighlightVisual isn't in the active update subset; Hook 14
+ *      (ReformController::Update @ 0x4a36bd4) runs every frame on every active
+ *      Home Space window and has direct access to space-transform-task-<id>
+ *      and HighlightVisual*.
+ *   2. ReformHandler::SetOptions @ 0x480fbd0 unconditionally resets curvature to
+ *      options.curvature_radius_meters (0.0f) on focus/layout/resize updates;
+ *      Hook 15 preserves our live target curvature without flickering.
+ *   3. HighlightVisual::UpdatePatchGeometry never updates child node
+ *      "Inside Interceptor Box" ([hv + 0x3a8]), leaving it as a flat BoxCollider
+ *      protruding horizontally past curved panel edges; sync_interceptor_collider
+ *      swaps it between CurvedQuadCollider(kOne2, R_world / int_worldScale.x)
+ *      and flat BoxCollider in lockstep with HighlightNode.
+ *   4. ReformController::GetCurrentRenderState @ 0x4a36708 and
+ *      ReformController::UpdateCursorPosition @ 0x4a35cac compare straight-line
+ *      chord X (R*sin(s/R)) against flat arc-length corner thresholds and patch
+ *      centers, rejecting curved corner clicks & breaking hover glow; Hooks 16
+ *      & 17 unwrap cylinder hit points (x, y, z) -> (hl_pos.x + R*atan2(dx, R-dz),
+ *      y, hl_pos.z) so corner hit-testing and glow are exact up to 135 deg wrap.
  * ============================================================================ */
+
+static float sync_interceptor_collider(void *hv, float r_world, float fallback_ru) {
+    if (!hv) {
+        return 0.0f;
+    }
+    NodeHandle int_nh = *(const NodeHandle *)((const uint8_t *)hv + 0x3a8);
+    if (!int_nh.node_impl || !plt_node_is_valid(&int_nh)) {
+        return 0.0f;
+    }
+    void *base_view = *(void *const *)int_nh.node_impl;
+    if (!base_view) {
+        return 0.0f;
+    }
+    void *const *vt = *(void *const *const *)base_view;
+    if (!vt) {
+        return 0.0f;
+    }
+    typedef void *(*GetCompMgrFn)(void *);
+    GetCompMgrFn get_cm = (GetCompMgrFn)vt[0x58 / 8];
+    if (!get_cm) {
+        return 0.0f;
+    }
+    void *comp_mgr = get_cm(base_view);
+    if (!comp_mgr) {
+        return 0.0f;
+    }
+
+    if (r_world > 0.0f) {
+        float ru_int = fallback_ru;
+        vec3f isc = plt_node_get_world_scale(&int_nh);
+        float w_int_world = fabsf_inline(isc.x);
+        if (w_int_world >= 0.05f && w_int_world <= 30.0f) {
+            ru_int = r_world / w_int_world;
+        }
+        if (ru_int < 0.25f) {
+            ru_int = 0.25f;
+        }
+        vec2f k_one2 = {1.0f, 1.0f};
+        volatile CompHandle32 added = plt_node_add_curved_quad_collider(&int_nh, &k_one2, &ru_int);
+        (void)added;
+        void *box_pool = plt_get_box_collider_pool(comp_mgr);
+        if (box_pool) {
+            plt_pool_remove(box_pool, (uint32_t)int_nh.entity);
+        }
+        return ru_int;
+    } else {
+        void *box_pool = plt_get_box_collider_pool(comp_mgr);
+        if (box_pool) {
+            void *comp = plt_pool_add(box_pool, int_nh);
+            if (comp) {
+                CompHandle32 h;
+                h.entity = (uint64_t)(*(const uint32_t *)comp);
+                h.pool = *(void *const *)((const uint8_t *)comp + 0x18);
+                h.comp_ptr = comp;
+                h.gen = (uint64_t)(*(const uint32_t *)((const uint8_t *)comp + 0x10));
+                Box6f box = {0.0f, 0.0f, 0.0f, 0.5f, 0.5f, 0.0f};
+                volatile CompHandle32 setup_h = plt_setup_box_collider(comp_mgr, &h, &box);
+                (void)setup_h;
+            }
+        }
+        void *cqc_pool = plt_get_cqc_pool(comp_mgr);
+        if (cqc_pool) {
+            plt_pool_remove(cqc_pool, (uint32_t)int_nh.entity);
+        }
+        return 0.0f;
+    }
+}
+
+static int compute_highlight_target_r(void *hv, const NodeHandle *id_nh, int src,
+                                      int32_t *out_tid, float *out_r_world, float *out_target_r) {
+    if (!hv) {
+        return 0;
+    }
+    NodeHandle hl_nh = *(const NodeHandle *)hv;
+    if (!hl_nh.node_impl) {
+        return 0;
+    }
+
+    int32_t tid = TASK_ID_UNKNOWN;
+    if (id_nh && id_nh->node_impl) {
+        tid = resolve_task_id(id_nh);
+    }
+    if (tid <= 0) {
+        tid = resolve_task_id(&hl_nh);
+    }
+    if (tid <= 0) {
+        uint32_t bit = 1u << (uint32_t)(src & 7);
+        if ((g_hl_diag_mask & bit) == 0u) {
+            g_hl_diag_mask |= bit;
+            uint64_t nlen = 0;
+            const char *nm = node_get_name((id_nh && id_nh->node_impl) ? id_nh : &hl_nh, &nlen);
+            plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                          "hl_diag src=%d no_tid name=%.*s",
+                          src, (int)(nlen > 32 ? 32 : nlen), nm ? nm : "<null>");
+        }
+        return 0;
+    }
+
+    /* Match the widest tracked PanelRenderer for this TaskId */
+    float r_world = -1.0f;
+    float best_w = -1.0f;
+    for (int i = 0; i < MAX_TRACKED_PANELS; ++i) {
+        if (g_panels[i].valid && g_panels[i].task_id == tid && g_panels[i].w_world > best_w) {
+            best_w = g_panels[i].w_world;
+            r_world = g_panels[i].built_r_world;
+        }
+    }
+    if (r_world < 0.0f) {
+        return 0;
+    }
+
+    float target_r = 0.0f;
+    if (r_world > 0.0f) {
+        vec3f sc = plt_node_get_world_scale(&hl_nh);
+        float w_hl_world = fabsf_inline(sc.x);
+        if (w_hl_world < 0.05f || w_hl_world > 30.0f) {
+            uint32_t bit = 1u << (uint32_t)((src & 7) + 8);
+            if ((g_hl_diag_mask & bit) == 0u) {
+                g_hl_diag_mask |= bit;
+                plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                              "hl_diag src=%d bad_scale task=%d w_hl=%.3f",
+                              src, tid, (double)w_hl_world);
+            }
+            return 0;
+        }
+        /* HighlightVisual::UpdatePatchGeometry curves a unit [-0.5..0.5] quad scaled by (W_hl, H_hl, W_hl),
+         * so its dimensionless radius is R_world / worldScale.x == R_local / W_hl. */
+        target_r = r_world / w_hl_world;
+        if (target_r < 0.25f) {
+            target_r = 0.25f;
+        }
+    }
+
+    *out_tid = tid;
+    *out_r_world = r_world;
+    *out_target_r = target_r;
+    return 1;
+}
+
+static void sync_highlight_curvature(void *hv, const NodeHandle *id_nh, int src) {
+    int32_t tid = 0;
+    float r_world = 0.0f;
+    float target_r = 0.0f;
+    if (!compute_highlight_target_r(hv, id_nh, src, &tid, &r_world, &target_r)) {
+        return;
+    }
+
+    float cur_r = *(const float *)((const uint8_t *)hv + 0x4ec);
+    int need_update = 0;
+    if (target_r == 0.0f) {
+        need_update = (cur_r != 0.0f);
+    } else if (cur_r <= 0.0f || fabsf_inline(cur_r - target_r) > (0.012f * target_r)) {
+        need_update = 1;
+    }
+
+    if (need_update) {
+        plt_highlight_set_curvature_radius(hv, target_r);
+        float ru_int = sync_interceptor_collider(hv, r_world, target_r);
+        plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                      "hl_curve src=%d task=%d Rw=%.2fm -> Ru=%.3f (int=%.3f)",
+                      src, tid, (double)r_world, (double)target_r, (double)ru_int);
+    }
+}
+
+/* HOOK 13: HighlightVisual::Update(const imp::FrameTime&) @ 0x4a306c8
+ * Replaces `bl imp::FrameTime::GetDeltaSeconds() const@plt` (`x0=FrameTime*`, `x19=HighlightVisual* this`). */
 static float aurahacks_highlight_update_impl(const void *frame_time, void *hv)
     __attribute__((used, noinline));
 
@@ -2218,61 +2417,132 @@ void aurahacks_highlight_update_hook(void) {
 
 static float aurahacks_highlight_update_impl(const void *frame_time, void *hv) {
     float dt = plt_frametime_get_delta_seconds(frame_time);
-    if (!hv) {
-        return dt;
-    }
-
-    NodeHandle nh = *(const NodeHandle *)hv;
-    if (!nh.node_impl) {
-        return dt;
-    }
-
-    int32_t tid = resolve_task_id(&nh);
-    if (tid <= 0) {
-        return dt;
-    }
-
-    /* Match the widest tracked PanelRenderer for this TaskId */
-    float r_world = -1.0f;
-    float best_w = -1.0f;
-    for (int i = 0; i < MAX_TRACKED_PANELS; ++i) {
-        if (g_panels[i].valid && g_panels[i].task_id == tid && g_panels[i].w_world > best_w) {
-            best_w = g_panels[i].w_world;
-            r_world = g_panels[i].built_r_world;
-        }
-    }
-    if (r_world < 0.0f) {
-        return dt;
-    }
-
-    float target_r = 0.0f;
-    if (r_world > 0.0f) {
-        vec3f sc = plt_node_get_world_scale(&nh);
-        float w_hl_world = fabsf_inline(sc.x);
-        if (w_hl_world < 0.05f || w_hl_world > 30.0f) {
-            return dt;
-        }
-        /* HighlightVisual::UpdatePatchGeometry curves a unit [-0.5..0.5] quad scaled by (W_hl, H_hl, W_hl),
-         * so its dimensionless radius is R_world / worldScale.x == R_local / W_hl. */
-        target_r = r_world / w_hl_world;
-        if (target_r < 0.25f) {
-            target_r = 0.25f;
-        }
-    }
-
-    float cur_r = *(const float *)((const uint8_t *)hv + 0x4ec);
-    int need_update = 0;
-    if (target_r == 0.0f) {
-        need_update = (cur_r != 0.0f);
-    } else if (cur_r <= 0.0f || fabsf_inline(cur_r - target_r) > (0.008f * target_r)) {
-        need_update = 1;
-    }
-
-    if (need_update) {
-        plt_highlight_set_curvature_radius(hv, target_r);
-        plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
-                      "hl_curve task=%d Rw=%.2fm -> Ru=%.3f",
-                      tid, (double)r_world, (double)target_r);
+    if (hv) {
+        sync_highlight_curvature(hv, (const NodeHandle *)hv, 1);
     }
     return dt;
+}
+
+/* HOOK 14: ReformController::Update(const imp::FrameTime&) @ 0x4a36bd4
+ * Replaces `bl HighlightVisual::SetHighlightState(RenderState)@plt`
+ * (`x0=HighlightVisual* hv`, `w1=RenderState`, `x20=ReformController* this`). */
+static void aurahacks_rc_update_impl(void *hv, int state, void *rc)
+    __attribute__((used, noinline));
+
+__attribute__((section(".text.entry_rc_update"), naked, used))
+void aurahacks_rc_update_hook(void) {
+    __asm__ volatile(
+        "bti c\n"
+        "mov x2, x20\n"
+        "b aurahacks_rc_update_impl\n"
+    );
+}
+
+static void aurahacks_rc_update_impl(void *hv, int state, void *rc) {
+    if (hv && rc) {
+        sync_highlight_curvature(hv, (const NodeHandle *)rc, 2);
+    }
+    plt_highlight_set_highlight_state(hv, state);
+}
+
+/* HOOK 15: ReformHandler::SetOptions @ 0x480fbd0
+ * Replaces `bl HighlightVisual::SetCurvatureRadiusMeters(float)@plt`
+ * (`x0=HighlightVisual* hv`, `s0=options.curvature_radius_meters`, `x19=ReformHandler* this`). */
+static void aurahacks_set_options_curve_impl(void *hv, float requested_r, void *rh)
+    __attribute__((used, noinline));
+
+__attribute__((section(".text.entry_set_options"), naked, used))
+void aurahacks_set_options_curve_hook(void) {
+    __asm__ volatile(
+        "bti c\n"
+        "mov x1, x19\n"
+        "b aurahacks_set_options_curve_impl\n"
+    );
+}
+
+static void aurahacks_set_options_curve_impl(void *hv, float requested_r, void *rh) {
+    if (!hv) {
+        return;
+    }
+    int32_t tid = 0;
+    float r_world = 0.0f;
+    float target_r = 0.0f;
+    if (compute_highlight_target_r(hv, (const NodeHandle *)rh, 3, &tid, &r_world, &target_r)) {
+        float final_r = (target_r > 0.0f) ? target_r : requested_r;
+        float cur_r = *(const float *)((const uint8_t *)hv + 0x4ec);
+        int need_update = (final_r == 0.0f)
+            ? (cur_r != 0.0f)
+            : (cur_r <= 0.0f || fabsf_inline(cur_r - final_r) > (0.012f * final_r));
+        if (need_update) {
+            plt_highlight_set_curvature_radius(hv, final_r);
+            float ru_int = sync_interceptor_collider(hv, (final_r > 0.0f) ? r_world : 0.0f, final_r);
+            plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                          "hl_curve src=3 task=%d Rw=%.2fm -> Ru=%.3f (int=%.3f)",
+                          tid, (double)r_world, (double)final_r, (double)ru_int);
+        }
+        return;
+    }
+    plt_highlight_set_curvature_radius(hv, requested_r);
+}
+
+/* HOOKS 16 & 17: Cylindrical Arc-Length Unwrap for Resize Corner Hit-Test & Hover Glow
+ *   Hook 16: ReformController::GetCurrentRenderState @ 0x4a36708
+ *   Hook 17: ReformController::UpdateCursorPosition  @ 0x4a35cac
+ * Both replace `bl imp::Node::LocalFromWorldPoint(TVec3<float> const&) const@plt`
+ * with identical live caller regs (`x0=&rc_nh`, `x1=&world_pt`, `x19=ReformController* this`). */
+static vec3f aurahacks_rc_unwrap_local_point_impl(const NodeHandle *rc_nh, const vec3f *world_pt,
+                                                  const void *rc)
+    __attribute__((used, noinline));
+
+__attribute__((section(".text.entry_rc_unwrap"), naked, used))
+void aurahacks_rc_unwrap_local_point_hook(void) {
+    __asm__ volatile(
+        "bti c\n"
+        "mov x2, x19\n"
+        "b aurahacks_rc_unwrap_local_point_impl\n"
+    );
+}
+
+static vec3f aurahacks_rc_unwrap_local_point_impl(const NodeHandle *rc_nh, const vec3f *world_pt,
+                                                  const void *rc) {
+    vec3f local_pt = plt_node_local_from_world_point(rc_nh, world_pt);
+    if (!rc) {
+        return local_pt;
+    }
+    const uint8_t *hv = *(const uint8_t *const *)((const uint8_t *)rc + 0xb0);
+    if (!hv) {
+        return local_pt;
+    }
+    float ru = *(const float *)(hv + 0x4ec);
+    if (ru <= 0.0f) {
+        return local_pt;
+    }
+    NodeHandle hl_nh = *(const NodeHandle *)hv;
+    if (!hl_nh.node_impl) {
+        return local_pt;
+    }
+    /* HighlightNode localScale.x == W_hl at [node_impl + 0x20] (verified in CursorPatchIntersection @ 0x4a30d70) */
+    float w_hl = fabsf_inline(*(const float *)((const uint8_t *)hl_nh.node_impl + 0x20));
+    if (w_hl < 0.05f || w_hl > 30.0f) {
+        return local_pt;
+    }
+    float r_local = ru * w_hl;
+    vec3f hl_pos = plt_node_get_local_pos(&hl_nh);
+    float dx = local_pt.x - hl_pos.x;
+    float dz = local_pt.z - hl_pos.z;
+    float denom = r_local - dz;
+    if (denom > 0.001f) {
+        float angle = plt_atan2f(dx, denom);
+        if (angle > 1.48f) angle = 1.48f;
+        if (angle < -1.48f) angle = -1.48f;
+        local_pt.x = hl_pos.x + r_local * angle;
+        local_pt.z = hl_pos.z;
+        if ((g_hl_diag_mask & (1u << 16)) == 0u) {
+            g_hl_diag_mask |= (1u << 16);
+            plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                          "hl_unwrap Rl=%.2fm chord=%.3f -> arc=%.3f",
+                          (double)r_local, (double)dx, (double)(r_local * angle));
+        }
+    }
+    return local_pt;
 }
