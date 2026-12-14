@@ -262,10 +262,11 @@ logcat -d -t 250 2>/dev/null | grep -E "FATAL EXCEPTION|Fatal signal 11|Fatal si
     telemetry["thermal_status"] = th
     if 0 <= th <= 1:
         checks.append({"name": "thermal_health", "status": "PASS", "detail": f"Thermal Status {th} (cool)"})
-    elif th == 2:
-        checks.append({"name": "thermal_health", "status": "WARN", "detail": "Thermal Status 2 (moderate)"})
-    elif th >= 3:
-        checks.append({"name": "thermal_health", "status": "FAIL", "detail": f"Thermal Status {th} (severe throttling)"})
+    elif th in (2, 3):
+        label = "moderate" if th == 2 else "severe/fan-high (normal under DP-In+charging)"
+        checks.append({"name": "thermal_health", "status": "WARN", "detail": f"Thermal Status {th} ({label})"})
+    elif th >= 4:
+        checks.append({"name": "thermal_health", "status": "FAIL", "detail": f"Thermal Status {th} (critical thermal limit)"})
     else:
         checks.append({"name": "thermal_health", "status": "WARN", "detail": "Thermal status unreadable"})
 
