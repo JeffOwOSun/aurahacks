@@ -1,5 +1,5 @@
 /*
- * AuraHacks SpaceFlinger Native Hooks v3.0 (ARM64 freestanding ELF64 extension)
+ * AuraHacks SpaceFlinger Native Hooks v3.1 (ARM64 freestanding ELF64 extension)
  *
  * Linked directly into appended 16 KB RX PT_LOAD @ VA 0x4d4a000 with 5 KB zero-init
  * RW .bss @ VA 0x4d48c00 (extending stock PT_LOAD[4] p_memsz) in
@@ -227,6 +227,8 @@ extern void plt_mouse_update_pos_scale(void *mouse_platform, const uint8_t *rayc
 extern void plt_drawspace_ctor(void *ds, uint64_t entity, uint32_t duration_frames, uint32_t vertex_space);
 extern void plt_drawspace_line(void *ds, const vec3f *p0, const vec3f *p1, const uint8_t rgba[4]);
 extern void plt_drawspace_dtor(void *ds);
+extern float plt_frametime_get_delta_seconds(const void *ft);
+extern void plt_highlight_set_curvature_radius(void *hv, float radius);
 
 static inline float fabsf_inline(float v) {
     return v < 0.0f ? -v : v;
@@ -448,7 +450,7 @@ static int32_t parse_task_id_from_name(const char *name, uint64_t len) {
 static int32_t resolve_task_id(const NodeHandle *start_nh) {
     if (!start_nh || !start_nh->node_impl) return TASK_ID_UNKNOWN;
     NodeHandle cur = *start_nh;
-    for (int hop = 0; hop < 6; ++hop) {
+    for (int hop = 0; hop < 8; ++hop) {
         uint64_t nlen = 0;
         const char *name = node_get_name(&cur, &nlen);
         int32_t tid = parse_task_id_from_name(name, nlen);
@@ -1955,4 +1957,86 @@ void aurahacks_mouse_render_laser(void *mouse_platform, const uint8_t *raycast_s
     plt_drawspace_line(ds_buf, &s1, &e1, glow_col);
     plt_drawspace_line(ds_buf, &s2, &e2, glow_col);
     plt_drawspace_dtor(ds_buf);
+}
+
+/* ============================================================================
+ * Native Curved Resize Handles & CurvedQuadCollider Sync (Hook 13)
+ *
+ * HOOK 13: HighlightVisual::Update(const imp::FrameTime&) @ 0x4a306c8
+ * Replaces `bl imp::FrameTime::GetDeltaSeconds() const@plt` (`x0=FrameTime*`, `x19=HighlightVisual* this`).
+ * Drives Google's built-in HighlightVisual::SetCurvatureRadiusMeters(R_world / worldScale.x)
+ * so all 16 resize-handle / border-highlight patches AND CurvedQuadCollider curve along the
+ * exact same cylinder as PanelRenderer — eliminating flat resize handle occlusion!
+ * ============================================================================ */
+static float aurahacks_highlight_update_impl(const void *frame_time, void *hv)
+    __attribute__((used, noinline));
+
+__attribute__((section(".text.entry_highlight"), naked, used))
+void aurahacks_highlight_update_hook(void) {
+    __asm__ volatile(
+        "bti c\n"
+        "mov x1, x19\n"
+        "b aurahacks_highlight_update_impl\n"
+    );
+}
+
+static float aurahacks_highlight_update_impl(const void *frame_time, void *hv) {
+    float dt = plt_frametime_get_delta_seconds(frame_time);
+    if (!hv) {
+        return dt;
+    }
+
+    NodeHandle nh = *(const NodeHandle *)hv;
+    if (!nh.node_impl) {
+        return dt;
+    }
+
+    int32_t tid = resolve_task_id(&nh);
+    if (tid <= 0) {
+        return dt;
+    }
+
+    /* Match the widest tracked PanelRenderer for this TaskId */
+    float r_world = -1.0f;
+    float best_w = -1.0f;
+    for (int i = 0; i < MAX_TRACKED_PANELS; ++i) {
+        if (g_panels[i].valid && g_panels[i].task_id == tid && g_panels[i].w_world > best_w) {
+            best_w = g_panels[i].w_world;
+            r_world = g_panels[i].built_r_world;
+        }
+    }
+    if (r_world < 0.0f) {
+        return dt;
+    }
+
+    float target_r = 0.0f;
+    if (r_world > 0.0f) {
+        vec3f sc = plt_node_get_world_scale(&nh);
+        float w_hl_world = fabsf_inline(sc.x);
+        if (w_hl_world < 0.05f || w_hl_world > 30.0f) {
+            return dt;
+        }
+        /* HighlightVisual::UpdatePatchGeometry curves a unit [-0.5..0.5] quad scaled by (W_hl, H_hl, W_hl),
+         * so its dimensionless radius is R_world / worldScale.x == R_local / W_hl. */
+        target_r = r_world / w_hl_world;
+        if (target_r < 0.25f) {
+            target_r = 0.25f;
+        }
+    }
+
+    float cur_r = *(const float *)((const uint8_t *)hv + 0x4ec);
+    int need_update = 0;
+    if (target_r == 0.0f) {
+        need_update = (cur_r != 0.0f);
+    } else if (cur_r <= 0.0f || fabsf_inline(cur_r - target_r) > (0.008f * target_r)) {
+        need_update = 1;
+    }
+
+    if (need_update) {
+        plt_highlight_set_curvature_radius(hv, target_r);
+        plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                      "hl_curve task=%d Rw=%.2fm -> Ru=%.3f",
+                      tid, (double)r_world, (double)target_r);
+    }
+    return dt;
 }
