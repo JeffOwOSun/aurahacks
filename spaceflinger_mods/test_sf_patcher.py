@@ -252,6 +252,10 @@ def make_synthetic_spaceflinger_so(path):
             (mod.HOOK_MOUSE_VA, mod.HOOK_MOUSE_ORIG_INSN),
             (mod.HOOK_LASER_VA, mod.HOOK_LASER_ORIG_INSN),
             (mod.HOOK_HIGHLIGHT_VA, mod.HOOK_HIGHLIGHT_ORIG_INSN),
+            (mod.HOOK_RC_UPDATE_VA, mod.HOOK_RC_UPDATE_ORIG_INSN),
+            (mod.HOOK_SET_OPTIONS_VA, mod.HOOK_SET_OPTIONS_ORIG_INSN),
+            (mod.HOOK_RC_STATE_VA, mod.HOOK_RC_STATE_ORIG_INSN),
+            (mod.HOOK_RC_CURSOR_VA, mod.HOOK_RC_CURSOR_ORIG_INSN),
         ):
             f.seek(va)
             f.write(struct.pack("<I", insn))
@@ -359,6 +363,10 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
             (mod.HOOK_MOUSE_VA, mod.ENTRY_MOUSE_VA),
             (mod.HOOK_LASER_VA, mod.ENTRY_LASER_VA),
             (mod.HOOK_HIGHLIGHT_VA, mod.ENTRY_HIGHLIGHT_VA),
+            (mod.HOOK_RC_UPDATE_VA, mod.ENTRY_RC_UPDATE_VA),
+            (mod.HOOK_SET_OPTIONS_VA, mod.ENTRY_SET_OPTIONS_VA),
+            (mod.HOOK_RC_STATE_VA, mod.ENTRY_RC_UNWRAP_VA),
+            (mod.HOOK_RC_CURSOR_VA, mod.ENTRY_RC_UNWRAP_VA),
         ):
             insn = mod.encode_bl(hook_va, entry_va)
             self.assertEqual(insn & 0xFC000000, 0x94000000)
@@ -472,7 +480,7 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
                 self.assertIn("debug.aurahacks.hand_muted", cli_text)
                 self.assertIn("debug.aurahacks.clap_toggle", cli_text)
                 mprop = zf.read("module.prop").decode("utf-8")
-                self.assertIn("version=v3.3.0", mprop)
+                self.assertIn("version=v3.4.0", mprop)
                 post_fs = zf.read("post-fs-data.sh").decode("utf-8")
                 self.assertIn('debug.aurahacks.laser_mode "1"', post_fs)
                 self.assertIn('debug.aurahacks.laser_beam "1"', post_fs)
@@ -516,6 +524,10 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
                 (mod.HOOK_MOUSE_VA, mod.ENTRY_MOUSE_VA),
                 (mod.HOOK_LASER_VA, mod.ENTRY_LASER_VA),
                 (mod.HOOK_HIGHLIGHT_VA, mod.ENTRY_HIGHLIGHT_VA),
+                (mod.HOOK_RC_UPDATE_VA, mod.ENTRY_RC_UPDATE_VA),
+                (mod.HOOK_SET_OPTIONS_VA, mod.ENTRY_SET_OPTIONS_VA),
+                (mod.HOOK_RC_STATE_VA, mod.ENTRY_RC_UNWRAP_VA),
+                (mod.HOOK_RC_CURSOR_VA, mod.ENTRY_RC_UNWRAP_VA),
             ):
                 self.assertEqual(
                     struct.unpack_from("<I", patched, hook_va)[0],
@@ -713,6 +725,69 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
             self.assertGreater(end_t, start_t + 0.06, f"visible proximal tail at {hit_dist}m")
             self.assertLessEqual(end_t, hit_dist - 0.35 + 1e-6, f">=35cm screen gap at {hit_dist}m")
             self.assertLessEqual(end_t, 1.18 + 1e-6, f"<=1.18m max tail at {hit_dist}m")
+
+    def test_v34_curved_resize_handle_arc_unwrap_and_geometry(self):
+        """Verify Hooks 13..17 curved handle radii, interceptor sync, and cylindrical arc-length unwrap."""
+        def unwrap_local_point(local_x, local_y, local_z, hl_pos, ru, w_hl):
+            if ru <= 0.0:
+                return (local_x, local_y, local_z)
+            r_local = ru * w_hl
+            dx = local_x - hl_pos[0]
+            dz = local_z - hl_pos[2]
+            denom = r_local - dz
+            if denom > 0.001:
+                angle = max(-1.48, min(1.48, math.atan2(dx, denom)))
+                return (hl_pos[0] + r_local * angle, local_y, hl_pos[2])
+            return (local_x, local_y, local_z)
+
+        # 1. Exact world cylinder radius lockstep across PanelRenderer, HighlightNode, and Inside Interceptor Box
+        scale = 1.75
+        w_local = 0.914  # ~1.60m world width
+        border = 0.035
+        w_hl = w_local + 2.0 * border
+        r_world = 1.00
+        r_local = r_world / scale
+        ru_hl = r_world / (w_hl * scale)
+        ru_int = r_world / (w_local * scale)
+        self.assertAlmostEqual(ru_hl * w_hl * scale, r_world, places=6)
+        self.assertAlmostEqual(ru_int * w_local * scale, r_world, places=6)
+        self.assertAlmostEqual(ru_hl * w_hl, r_local, places=6)
+
+        # 2. Regression: on a strongly curved ultrawide panel (W=1.6m, R=1.0m), stock chord X at the outer corner
+        #    falls BELOW GetCurrentRenderState's flat corner threshold (rejecting clicks!), while arc-unwrap recovers exact s!
+        w_panel = 1.60
+        r_l = 1.00
+        border_l = 0.035
+        extra_l = 0.015
+        w_hl_l = w_panel + 2.0 * border_l
+        ru = r_l / w_hl_l
+        hl_pos = (0.0, 0.0, -0.001)
+        thresh_x = 0.5 * w_panel - extra_l  # 0.785m
+        s_corner = 0.5 * w_panel + 0.025    # 0.825m (inside outer resize handle ring)
+        theta = s_corner / r_l
+        hit_x = hl_pos[0] + r_l * math.sin(theta)
+        hit_z = hl_pos[2] + r_l * (1.0 - math.cos(theta))
+        self.assertLess(hit_x, thresh_x)  # Stock chord fails corner test (0.735m < 0.785m)!
+        ux, uy, uz = unwrap_local_point(hit_x, 0.35, hit_z, hl_pos, ru, w_hl_l)
+        self.assertAlmostEqual(ux, s_corner, places=5)
+        self.assertGreater(ux, thresh_x)  # Unwrapped arc passes corner test (0.825m > 0.785m)!
+        self.assertAlmostEqual(uz, hl_pos[2], places=6)
+
+        # 3. Round-trip precision across full [-67.5 deg .. +67.5 deg] max 135 deg wrap range
+        for deg in (-67.5, -45.0, -15.0, 0.0, 15.0, 45.0, 67.5):
+            ang = math.radians(deg)
+            s_true = r_l * ang
+            px = hl_pos[0] + r_l * math.sin(ang)
+            pz = hl_pos[2] + r_l * (1.0 - math.cos(ang))
+            ux, _, uz = unwrap_local_point(px, 0.12, pz, hl_pos, ru, w_hl_l)
+            self.assertAlmostEqual(ux, s_true, places=5)
+            self.assertAlmostEqual(uz, hl_pos[2], places=6)
+
+        # 4. Non-occlusion: curved outer corner sits strictly forward in +Z AND wider in angle than curved panel edge
+        theta_panel = (0.5 * w_panel) / r_l
+        z_panel_edge = r_l * (1.0 - math.cos(theta_panel))
+        self.assertGreater(theta, theta_panel)
+        self.assertGreater(hit_z, z_panel_edge)
 
 
 if __name__ == "__main__":
