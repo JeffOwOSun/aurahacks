@@ -167,6 +167,7 @@ def make_synthetic_spaceflinger_so(path):
             (mod.HOOK_WM_HOVER_VA, mod.HOOK_WM_HOVER_ORIG_INSN),
             (mod.HOOK_MOUSE_VA, mod.HOOK_MOUSE_ORIG_INSN),
             (mod.HOOK_LASER_VA, mod.HOOK_LASER_ORIG_INSN),
+            (mod.HOOK_HIGHLIGHT_VA, mod.HOOK_HIGHLIGHT_ORIG_INSN),
         ):
             f.seek(va)
             f.write(struct.pack("<I", insn))
@@ -273,6 +274,7 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
             (mod.HOOK_WM_HOVER_VA, mod.ENTRY_WM_HOVER_VA),
             (mod.HOOK_MOUSE_VA, mod.ENTRY_MOUSE_VA),
             (mod.HOOK_LASER_VA, mod.ENTRY_LASER_VA),
+            (mod.HOOK_HIGHLIGHT_VA, mod.ENTRY_HIGHLIGHT_VA),
         ):
             insn = mod.encode_bl(hook_va, entry_va)
             self.assertEqual(insn & 0xFC000000, 0x94000000)
@@ -423,6 +425,7 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
                 (mod.HOOK_WM_HOVER_VA, mod.ENTRY_WM_HOVER_VA),
                 (mod.HOOK_MOUSE_VA, mod.ENTRY_MOUSE_VA),
                 (mod.HOOK_LASER_VA, mod.ENTRY_LASER_VA),
+                (mod.HOOK_HIGHLIGHT_VA, mod.ENTRY_HIGHLIGHT_VA),
             ):
                 self.assertEqual(
                     struct.unpack_from("<I", patched, hook_va)[0],

@@ -1,6 +1,6 @@
-# XREAL Aura SpaceFlinger v2.3: Adaptive Curved Panels, 4K Supersampling, Strict Clap Toggle & WiredMirror USB HID
+# XREAL Aura SpaceFlinger v3.1: Adaptive Curved Panels, Curved Resize Handles, 4K Supersampling, Strict Clap, WiredMirror HID & 3DoF Laser
 
-Zero-brick KernelSU module (`xreal_spaceflinger_mods` v2.3) that patches `/system_ext/lib64/libspaceflinger_jni_vulkan.so` **in-place via bind-mount** (no `/system_ext` flashing, no AVB tampering, zero vendor binaries committed to this repo).
+Zero-brick KernelSU module (`xreal_spaceflinger_mods` v3.1) that patches `/system_ext/lib64/libspaceflinger_jni_vulkan.so` **in-place via bind-mount** (no `/system_ext` flashing, no AVB tampering, zero vendor binaries committed to this repo).
 
 ## Features
 
@@ -11,7 +11,8 @@ Zero-brick KernelSU module (`xreal_spaceflinger_mods` v2.3) that patches `/syste
      - `100%` = eye-centered equidistant cylinder ($R_{\text{world}} \approx D$)
      - `>100%` (up to `150%`) = tighter immersive wrap ($R_{\text{world}} \approx D / 1.5$)
    - **Panel-Anchored Stability**: Caches `vec3f built_pos` in `PanelCacheEntry` so adaptive curvature recalculates **only when the panel itself moves (`>5 cm`, dragged/recentered), resizes (`>2.5%`), or config `panel_ver` changes** — completely eliminating synchronous Vulkan mesh rebuilds during 6DoF head Z-translation.
-   - Smoothstep width fade-in across $W_{\text{world}} \in [0.40\text{m}, 1.05\text{m}]$ so small captions/dialogs stay flat, automatic max total wrap angle clamp ($\le 135^\circ$) to prevent over-curling, and **bit-exact synchronization** between `PanelRenderer` (`R_local = R_world / S`) and `PanelCollider` (`curvature = 1 / R_world`).
+   - **Native Curved Resize Handles & `CurvedQuadCollider` (Hook 13)**: Hooks `HighlightVisual::Update` (`0x4a306c8`) and invokes Google's built-in `HighlightVisual::SetCurvatureRadiusMeters(R_world / worldScale.x)` whenever a panel's radius or size changes. All 16 border-highlight / resize-corner patches curve seamlessly along the exact same cylinder as `PanelRenderer`, and `HighlightVisual::UpdatePatchGeometry` automatically swaps its flat `BoxCollider` for `CurvedQuadCollider` — completely eliminating flat resize handle occlusion!
+   - Smoothstep width fade-in across $W_{\text{world}} \in [0.40\text{m}, 1.05\text{m}]$ so small captions/dialogs stay flat, automatic max total wrap angle clamp ($\le 135^\circ$) to prevent over-curling, and **bit-exact synchronization** between `PanelRenderer` (`R_local = R_world / S`), `PanelCollider` (`curvature = 1 / R_world`), and `HighlightVisual` (`R_unit = R_world / worldScale.x`).
 
 2. **Per-Window Independent Overrides & Live Hot-Reload**
    - Resolves `TaskId` directly from Impress `Node` names (`window-task-<id>` at `NodeImpl + 0x50`) in both `PanelRenderer` and `PanelCollider` (walking parent chain and excluding `Caption` bars).
@@ -41,7 +42,7 @@ Zero-brick KernelSU module (`xreal_spaceflinger_mods` v2.3) that patches `/syste
 
 - **RW `.bss` extension**: Extends stock `PT_LOAD[4]` (`vaddr=0x4d37330`) `p_memsz` `0x11818 -> 0x12cd0` for 5 KB zero-init state at `0x4d48c00..0x4d4a000`.
 - **Appended RX segment**: Repurposes duplicate `PT_NOTE` (`0x318`, mirrored by `GNU_PROPERTY`) into a sorted 16 KB `PF_R|PF_X` `PT_LOAD[5]` at `vaddr=0x4d4a000`, `offset=align_up(eof, 0x1000)`.
-- **10 Hook Sites**:
+- **13 Hook Sites**:
   - `0x486dd10` (`PrecompositedPanelController::Update`) -> `aurahacks_calc_precomp_size` (`0x4d4a000`)
   - `0x495cc20` (`PanelRenderer::UpdateMesh(int)`) -> `aurahacks_panel_update_mesh` (`0x4d4a0a8`)
   - `0x48eefe8` (`PanelCollider::HasIntersection`) -> `aurahacks_ray_intersect` (`0x4d4a0c0`)
@@ -52,6 +53,9 @@ Zero-brick KernelSU module (`xreal_spaceflinger_mods` v2.3) that patches `/syste
   - `0x4900928` (`GestureNavigationInput::updateState`) -> `aurahacks_is_gnav_displayed` (`0x4d4a580`)
   - `0x48c13a8` (`InputFlingerProxy::addPointer` ongoing) -> `aurahacks_wm_input_ongoing` (`0x4d4a59c`)
   - `0x48c1930` (`InputFlingerProxy::addPointer` hover/down) -> `aurahacks_wm_input_hover` (`0x4d4a5d8`)
+  - `0x49037e8` (`MouseDevice::updateState`) -> `aurahacks_mouse_update_pointer` (`0x4d4a614`)
+  - `0x49ce358` (`MousePlatform::Update`) -> `aurahacks_mouse_render_laser` (`0x4d4b6a8`)
+  - `0x4a306c8` (`HighlightVisual::Update`) -> `aurahacks_highlight_update_hook` (`0x4d4b93c`)
 
 ## Build, Test & Install
 
