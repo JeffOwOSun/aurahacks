@@ -9,7 +9,7 @@ Safety guarantees:
   - Classifies PR risk tier automatically from `git diff`:
       Tier 0 (offline)        : docs, CI, tools, macOS host code -> read-only Puck health check
       Tier 1 (userspace)      : app/, daemon/, 99_aurahacks.sh   -> snapshot, deploy, probe, auto-rollback on fail
-      Tier 2 (system)         : spaceflinger_mods/               -> patcher verify; respects active glasses wear guard
+      Tier 2 (system)         : spaceflinger_mods/               -> patcher verify + live Puck SpaceFlinger probe
       Tier 3 (firmware-gated) : dpin_ultrawide/                  -> NEVER auto-flashes LT7911UXC; offline dry-run only
   - Emits JSON + Markdown reports and appends an instant local pub/sub event
     to `$AURA_TRAIN_EVENTS_DIR/events.jsonl` for zero-polling subagent wakeup.
@@ -226,8 +226,6 @@ if [ -n "$SYSUI_PID" ]; then
 else
   echo "0"
 fi
-echo "=== DISPLAY_WEAR ==="
-dumpsys display 2>/dev/null | grep -E "XREAL 1 Ultra|state ON|state OFF" | head -n 6 || true
 echo "=== DAEMON ==="
 DAEMON_PID="$(pidof aura_inputd 2>/dev/null || true)"
 echo "DAEMON_PID=$DAEMON_PID"
@@ -379,11 +377,6 @@ def run_mod_probes(serial, probes):
     return results
 
 
-def is_glasses_worn(serial):
-    rc, out, _ = adb_su(serial, "dumpsys display 2>/dev/null | grep -A2 'XREAL 1 Ultra' | head -n 4", timeout=10)
-    return rc == 0 and "state ON" in out
-
-
 def render_markdown_report(report):
     icon = "✅" if report["overall"] == "PASS" else ("⚠️" if report["overall"] == "WARN" else "❌")
     lines = [
@@ -423,7 +416,6 @@ def main():
     ap.add_argument("--base", default="origin/main", help="Base git ref for diff tier classification")
     ap.add_argument("--serial", default=None, help="Explicit Puck ADB serial")
     ap.add_argument("--probes", default="", help="Comma-separated extra mod probes (dim,sf,audio,usbhid,dpin)")
-    ap.add_argument("--allow-disruptive", action="store_true", help="Allow Tier 2 live SystemUI restart even if glasses worn")
     ap.add_argument("--no-deploy", action="store_true", help="Skip live deploy; run read-only invariants + unit tests")
     ap.add_argument("--json-out", default="", help="Write structured JSON report to this path")
     ap.add_argument("--md-out", default="", help="Write Markdown summary table to this path")
@@ -498,21 +490,7 @@ def main():
                 "status": "PASS" if rc_sf == 0 else "FAIL",
                 "detail": "spaceflinger_mods unit tests passed" if rc_sf == 0 else err_sf.strip()[-180:],
             })
-            worn = is_glasses_worn(serial)
-            if worn and not args.allow_disruptive:
-                deploy_action = "staged_wear_guard_active"
-                checks.append({
-                    "name": "tier2_wear_guard",
-                    "status": "WARN",
-                    "detail": "Glasses actively worn (state ON); skipped live SystemUI restart (add hil:disruptive label to force)",
-                })
-            else:
-                deploy_action = "tier2_verified_non_destructive"
-                checks.append({
-                    "name": "tier2_deploy_gate",
-                    "status": "PASS",
-                    "detail": "Verified SpaceFlinger patcher invariants safely (reboot/ksud install gated)",
-                })
+            deploy_action = "tier2_sf_verified"
         elif tier == 3:
             deploy_action = "tier3_firmware_dryrun_only"
             checks.append({

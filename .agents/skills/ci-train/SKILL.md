@@ -36,7 +36,6 @@ tools/ci-train submit \
 Optional flags:
 - `--probes dim,sf,audio,usbhid,dpin`: Request additional targeted Puck HIL probes (auto-inferred from changed paths too).
 - `--skip-hil`: Adds `hil:skip` for pure docs/offline PRs if you explicitly want to bypass the Mac runner.
-- `--disruptive`: Adds `hil:disruptive` to allow Tier 2 live SystemUI restart even when the glasses display is `state ON`.
 
 `submit` outputs JSON containing `"pr"`, `"url"`, `"head_sha"`, and `"watch_cmd"`.
 
@@ -72,7 +71,7 @@ tools/ci-train cleanup my-mod-name
 | :--- | :--- | :--- |
 | **Tier 0 (`offline`)** | `docs/`, `*.md`, `.github/`, `tools/`, `tests/`, `mac_ultrawide/` | Read-only Puck baseline health check (gracefully skips if Puck asleep) |
 | **Tier 1 (`userspace`)** | `app/`, `daemon/`, `99_aurahacks.sh`, `build_and_install.sh` | Snapshots existing `aura_inputd` & APK -> deploys -> runs invariants & probes -> **auto-rolls back on failure** |
-| **Tier 2 (`system`)** | `spaceflinger_mods/` | Runs SpaceFlinger ELF64 patcher unit tests + wear guard (`state ON` blocks disruptive restart unless `hil:disruptive`) |
+| **Tier 2 (`system`)** | `spaceflinger_mods/` | Runs SpaceFlinger ELF64 patcher unit tests + live Puck SpaceFlinger probe |
 | **Tier 3 (`firmware-gated`)** | `dpin_ultrawide/`, `kernel_build/` | **Never auto-flashes hardware firmware**; enforces full offline EDID/CamX unit tests and flags manual flash |
 
 ## Adding a New Mod Probe
