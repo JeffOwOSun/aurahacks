@@ -1,6 +1,7 @@
 package com.xreal.aurahacks;
 
 import android.content.Context;
+import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.os.Handler;
 import android.os.Looper;
@@ -338,6 +339,10 @@ public class OverlayManager {
         });
     }
 
+    public boolean canShowOverlay() {
+        return (AuraAccessibilityService.getInstance() != null) || Settings.canDrawOverlays(appCtx);
+    }
+
     public void showTempleBanner(String msg) {
         main.post(() -> {
             main.removeCallbacks(hideHudRunnable);
@@ -347,7 +352,29 @@ public class OverlayManager {
                 templeHudView.showBanner(msg);
                 templeHudView.setAlpha(0.92f);
             }
-            main.postDelayed(hideHudRunnable, 1800);
+            main.postDelayed(hideHudRunnable, 2100);
+        });
+    }
+
+    public void showHandMuteToast(boolean muted, boolean fromClap) {
+        final String title = muted
+                ? (fromClap ? "👏 手势追踪已关闭" : "✋ 手势追踪已关闭")
+                : (fromClap ? "👏 手势追踪已开启" : "✋ 手势追踪已开启");
+        final String subtitle = muted
+                ? "再次双击拍手可恢复 · 仅保留触摸板 / 空鼠"
+                : "手势射线与捏合交互已恢复";
+        final int accent = muted
+                ? Color.argb(225, 255, 183, 77)
+                : Color.argb(225, 79, 224, 196);
+        main.post(() -> {
+            main.removeCallbacks(hideHudRunnable);
+            hudVisible = true;
+            syncWindowState();
+            if (templeHudView != null) {
+                templeHudView.showBanner(title, subtitle, accent, 2400L);
+                templeHudView.setAlpha(0.95f);
+            }
+            main.postDelayed(hideHudRunnable, 2750L);
         });
     }
 }
