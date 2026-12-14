@@ -898,7 +898,7 @@ def probe_uinput_idle_silence(serial):
     and hides the hand-tracking cursor even when hand_muted=0).
     """
     script = r"""
-DEV=$(getevent -lp 2>/dev/null | grep -B1 "AuraHacks Air Mouse" | grep "add device" | head -n 1 | awk '{print $4}')
+DEV=$(getevent -lp 2>/dev/null | grep -B1 "AuraHacks AirMouse" | grep "add device" | head -n 1 | awk '{print $4}')
 echo "DEV=$DEV"
 if [ -n "$DEV" ] && [ -e "$DEV" ]; then
   REL_CNT=$(timeout 1.5 getevent -t "$DEV" 2>/dev/null | grep -c " 0002 000[01] " || true)
