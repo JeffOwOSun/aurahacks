@@ -18,6 +18,7 @@ import android.media.AudioManager;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.Settings;
@@ -56,6 +57,7 @@ public class AuraService extends Service implements SensorEventListener {
     public static final String ACTION_PREVIEW_HUD = "com.xreal.aurahacks.PREVIEW_HUD";
     public static final String ACTION_PREVIEW_TOUCHPAD = "com.xreal.aurahacks.PREVIEW_TOUCHPAD";
     public static final String ACTION_RECENTER_CURSOR = "com.xreal.aurahacks.RECENTER_CURSOR";
+    public static final String ACTION_TEST_HAPTIC = "com.xreal.aurahacks.TEST_HAPTIC";
     public static final String ACTION_SET_HAND = "com.xreal.aurahacks.SET_HAND";
     public static final String EXTRA_DISABLE_HAND = "disable_hand";
     public static final String ACTION_SET_HZ = "com.xreal.aurahacks.SET_HZ";
@@ -79,6 +81,11 @@ public class AuraService extends Service implements SensorEventListener {
     public static volatile String activeHeadGyroName = "未连接";
     public static volatile String lastGestureLabel = "-";
     public static volatile boolean isFlipPaused = false;
+    public static volatile boolean isWalkSleeping = false;
+    public static volatile boolean isLraHardwareReady = false;
+    public static volatile boolean isSfFovHookActive = false;
+    public static volatile int livePressure = 0;
+    public static volatile int peakPressure = 0;
     public static volatile String batteryTelemetry = "等待 Root 电池数据…";
     public static volatile String wmHidTelemetry = "USB HID 待开启（通过 DP-In 同一根 USB-C 线直控 Mac/PC）";
     public static volatile String activeHzMode = "auto";
@@ -147,6 +154,8 @@ public class AuraService extends Service implements SensorEventListener {
     private SensorManager sensorManager;
     private Sensor puckGyro;
     private Sensor puckAccel;
+    private Sensor puckGameRot;
+    private Sensor puckProximity;
     private Sensor headGyro;
     private Sensor headAccel;
     private SensorManager.DynamicSensorCallback dynamicSensorCb;
@@ -157,13 +166,32 @@ public class AuraService extends Service implements SensorEventListener {
     private final PanelState.StreamBuilder panelStream = new PanelState.StreamBuilder();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    // Gravity-compensated Air Mouse state (Puck IMU)
+    // Gravity-compensated Air Mouse & Absolute 3DoF Laser Pointer state (Puck IMU)
     private final float[] gravity = new float[]{0f, 0f, 9.81f};
     private boolean hasGravity = false;
     private long lastGyroNs = 0;
     private float accX = 0f, accY = 0f;
+    private float accRollMdeg = 0f;
     private final AtomicInteger pendingDx = new AtomicInteger(0);
     private final AtomicInteger pendingDy = new AtomicInteger(0);
+    private final AtomicInteger pendingRollMdeg = new AtomicInteger(0);
+    private final AtomicInteger latestLaserYawMrad = new AtomicInteger(0);
+    private final AtomicInteger latestLaserPitchMrad = new AtomicInteger(0);
+    private final AtomicBoolean hasNewLaserPose = new AtomicBoolean(false);
+    private boolean hasLastAbsAngle = false;
+    private double lastAbsYawRad = 0.0, lastAbsPitchRad = 0.0;
+    private float absAccX = 0f, absAccY = 0f;
+
+    // Walking / Dog-Walking Vertical Auto-Sleep & Pocket Proximity state
+    private volatile boolean cfgWalkSleep = true;
+    private volatile boolean cfgInputV2 = true;
+    private volatile boolean cfgRightHanded = true;
+    private volatile boolean cfgRollZoom = true;
+    private volatile boolean cfgLaserMode = true;
+    private volatile boolean proxNear = false;
+    private long walkSleepCondSinceMs = 0L;
+    private long walkWakeCondSinceMs = 0L;
+    private long lastPressUiNotifyMs = 0L;
 
     // Single-handed wrist-flick / shake-to-recenter detector on 200Hz Puck gyro
     private int lastShakeDir = 0;
@@ -274,6 +302,23 @@ public class AuraService extends Service implements SensorEventListener {
             Prefs.putInt(this, Prefs.KEY_HEAD_FOLLOW, 0);
             Prefs.putBool(this, Prefs.KEY_SHOW_BOUNDS, false);
         }
+        if (!Prefs.getBool(this, "migrated_v3_input_v2", false)) {
+            Prefs.putBool(this, "migrated_v3_input_v2", true);
+            Prefs.putBool(this, Prefs.KEY_PUCK_BTN_RECENTER, false);
+            Prefs.putBool(this, Prefs.KEY_SHAKE_RECENTER, false);
+            Prefs.putBool(this, Prefs.KEY_INPUT_V2, true);
+            Prefs.putBool(this, Prefs.KEY_RIGHT_HANDED, true);
+            Prefs.putBool(this, Prefs.KEY_HAPTICS_ENABLED, true);
+            Prefs.putInt(this, Prefs.KEY_HAPTICS_STRENGTH, 75);
+            Prefs.putBool(this, Prefs.KEY_FORCE_PRESS, true);
+            Prefs.putInt(this, Prefs.KEY_FORCE_THRESH, 3200);
+            Prefs.putBool(this, Prefs.KEY_ROLL_ZOOM, true);
+            Prefs.putBool(this, Prefs.KEY_WALK_SLEEP, true);
+            Prefs.putBool(this, Prefs.KEY_SF_FOV_CLAMP, true);
+            Prefs.putInt(this, Prefs.KEY_SF_FOV_SCALE, 88);
+            Prefs.putBool(this, Prefs.KEY_LASER_MODE, true);
+            Prefs.putBool(this, Prefs.KEY_LASER_BEAM, true);
+        }
 
         initSensors();
         reloadCachedPrefs();
@@ -293,6 +338,7 @@ public class AuraService extends Service implements SensorEventListener {
         reloadCachedPrefs();
         overlayManager.attachIfAllowed();
         overlayManager.updateAirMouseVisual(cfgAirMouse);
+        overlayManager.updateInputV2Visual(cfgInputV2, cfgRightHanded, isWalkSleeping);
         overlayManager.updateOverlayConfig(
                 Prefs.getBool(this, Prefs.KEY_SHOW_OVERLAY, true),
                 Prefs.getBool(this, Prefs.KEY_OVERLAY_ALWAYS, false),
@@ -310,6 +356,8 @@ public class AuraService extends Service implements SensorEventListener {
             overlayManager.previewTouchpad();
         } else if (ACTION_RECENTER_CURSOR.equals(action)) {
             enqueueCmd("RECENTER_CURSOR");
+        } else if (ACTION_TEST_HAPTIC.equals(action)) {
+            enqueueCmd("HAPTIC test");
         } else if (ACTION_SET_HAND.equals(action) && intent != null) {
             boolean disable = intent.getBooleanExtra(EXTRA_DISABLE_HAND, false);
             cfgHandDisabled = disable;
@@ -437,6 +485,37 @@ public class AuraService extends Service implements SensorEventListener {
             sensorManager.registerListener(this, puckAccel, SensorManager.SENSOR_DELAY_GAME);
         }
 
+        List<Sensor> grvs = sensorManager.getSensorList(Sensor.TYPE_GAME_ROTATION_VECTOR);
+        for (Sensor s : grvs) {
+            String n = s.getName().toLowerCase(Locale.US);
+            if (n.contains("non-wakeup") || s.getVendor().toLowerCase(Locale.US).contains("qti")) {
+                puckGameRot = s;
+                break;
+            }
+        }
+        if (puckGameRot == null) {
+            puckGameRot = sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR);
+        }
+        if (puckGameRot != null) {
+            sensorManager.registerListener(this, puckGameRot, 5000);
+            Log.i(TAG, "Registered Puck 3DoF GameRotationVector: " + puckGameRot.getName());
+        }
+
+        puckProximity = sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY);
+        if (puckProximity == null) {
+            for (Sensor s : sensorManager.getSensorList(Sensor.TYPE_ALL)) {
+                String n = s.getName().toLowerCase(Locale.US);
+                if (n.contains("proximity") && !n.contains("wakeup")) {
+                    puckProximity = s;
+                    break;
+                }
+            }
+        }
+        if (puckProximity != null) {
+            sensorManager.registerListener(this, puckProximity, SensorManager.SENSOR_DELAY_NORMAL);
+            Log.i(TAG, "Registered Puck proximity: " + puckProximity.getName() + " maxRange=" + puckProximity.getMaximumRange());
+        }
+
         attachHeadSensors();
         if (sensorManager.isDynamicSensorDiscoverySupported()) {
             dynamicSensorCb = new SensorManager.DynamicSensorCallback() {
@@ -510,26 +589,39 @@ public class AuraService extends Service implements SensorEventListener {
         cfgInvX = Prefs.getBool(this, Prefs.KEY_INVERT_X, false);
         cfgInvY = Prefs.getBool(this, Prefs.KEY_INVERT_Y, false);
         cfgHeadFollow = Prefs.getInt(this, Prefs.KEY_HEAD_FOLLOW, 0);
-        cfgShakeRecenter = Prefs.getBool(this, Prefs.KEY_SHAKE_RECENTER, true);
+        cfgShakeRecenter = Prefs.getBool(this, Prefs.KEY_SHAKE_RECENTER, false);
         cfgFlipPause = Prefs.getBool(this, Prefs.KEY_FLIP_PAUSE, true);
         cfgStability = Math.max(0, Math.min(3, Prefs.getInt(this, Prefs.KEY_STABILITY, 2)));
         cfgHandDisabled = HandGestureHelper.isHandGesturesDisabled(this);
+        cfgInputV2 = Prefs.getBool(this, Prefs.KEY_INPUT_V2, true);
+        cfgRightHanded = Prefs.getBool(this, Prefs.KEY_RIGHT_HANDED, true);
+        cfgRollZoom = Prefs.getBool(this, Prefs.KEY_ROLL_ZOOM, true);
+        cfgWalkSleep = Prefs.getBool(this, Prefs.KEY_WALK_SLEEP, true);
+        cfgLaserMode = Prefs.getBool(this, Prefs.KEY_LASER_MODE, true);
         activeHzMode = Prefs.getString(this, Prefs.KEY_REFRESH_MODE, "auto");
         if (!cfgFlipPause && isFlipPaused) {
             isFlipPaused = false;
             flipHolding = false;
             flipGesture.reset();
         }
+        if (!cfgWalkSleep && isWalkSleeping) {
+            isWalkSleeping = false;
+            walkSleepCondSinceMs = 0L;
+            walkWakeCondSinceMs = 0L;
+            enqueueCmd("WALK_SLEEP 0");
+        }
     }
 
     private void pushAllConfigToDaemon() {
         enqueueCmd("CFG custom_pad " + (Prefs.getBool(this, Prefs.KEY_CUSTOM_PAD, true) ? 1 : 0));
+        enqueueCmd("CFG input_v2 " + (Prefs.getBool(this, Prefs.KEY_INPUT_V2, true) ? 1 : 0));
+        enqueueCmd("CFG right_handed " + (Prefs.getBool(this, Prefs.KEY_RIGHT_HANDED, true) ? 1 : 0));
         enqueueCmd("CFG air_mouse " + (Prefs.getBool(this, Prefs.KEY_AIR_MOUSE, true) ? 1 : 0));
         enqueueCmd("CFG touch_clutch " + (Prefs.getBool(this, Prefs.KEY_TOUCH_CLUTCH, false) ? 1 : 0));
         enqueueCmd("CFG temple_hud " + (Prefs.getBool(this, Prefs.KEY_TEMPLE_HUD, true) ? 1 : 0));
         enqueueCmd("CFG edge_deadzone " + Prefs.getInt(this, Prefs.KEY_EDGE_DEADZONE, 10));
         enqueueCmd("CFG palm_major " + Prefs.getInt(this, Prefs.KEY_PALM_MAJOR, 115));
-        enqueueCmd("CFG palm_pressure " + Prefs.getInt(this, Prefs.KEY_PALM_PRESSURE, 500));
+        enqueueCmd("CFG palm_pressure " + Prefs.getInt(this, Prefs.KEY_PALM_PRESSURE, 300));
         enqueueCmd("CFG long_press_ms " + Prefs.getInt(this, Prefs.KEY_LONG_PRESS_MS, 420));
         enqueueCmd(String.format(Locale.US, "CFG pad_sens %.2f", Prefs.getFloat(this, Prefs.KEY_PAD_SENS, 1.15f)));
         enqueueCmd(String.format(Locale.US, "CFG scroll_sens %.2f", Prefs.getFloat(this, Prefs.KEY_SCROLL_SENS, 1.0f)));
@@ -537,7 +629,17 @@ public class AuraService extends Service implements SensorEventListener {
         enqueueCmd("CFG scroll_inertia " + (Prefs.getBool(this, Prefs.KEY_SCROLL_INERTIA, true) ? 1 : 0));
         enqueueCmd("CFG viewport_clamp " + (Prefs.getBool(this, Prefs.KEY_VIEWPORT_CLAMP, true) ? 1 : 0));
         enqueueCmd("CFG head_follow " + Prefs.getInt(this, Prefs.KEY_HEAD_FOLLOW, 0));
-        enqueueCmd("CFG puck_btn_recenter " + (Prefs.getBool(this, Prefs.KEY_PUCK_BTN_RECENTER, true) ? 1 : 0));
+        enqueueCmd("CFG puck_btn_recenter " + (Prefs.getBool(this, Prefs.KEY_PUCK_BTN_RECENTER, false) ? 1 : 0));
+        enqueueCmd("CFG haptics_enabled " + (Prefs.getBool(this, Prefs.KEY_HAPTICS_ENABLED, true) ? 1 : 0));
+        enqueueCmd("CFG haptics_strength " + Prefs.getInt(this, Prefs.KEY_HAPTICS_STRENGTH, 75));
+        enqueueCmd("CFG force_press " + (Prefs.getBool(this, Prefs.KEY_FORCE_PRESS, true) ? 1 : 0));
+        enqueueCmd("CFG force_thresh " + Prefs.getInt(this, Prefs.KEY_FORCE_THRESH, 3200));
+        enqueueCmd("CFG roll_zoom " + (Prefs.getBool(this, Prefs.KEY_ROLL_ZOOM, true) ? 1 : 0));
+        enqueueCmd("CFG sf_fov_clamp " + (Prefs.getBool(this, Prefs.KEY_SF_FOV_CLAMP, true) ? 1 : 0));
+        enqueueCmd("CFG sf_fov_scale " + Prefs.getInt(this, Prefs.KEY_SF_FOV_SCALE, 88));
+        enqueueCmd("CFG laser_mode " + (Prefs.getBool(this, Prefs.KEY_LASER_MODE, true) ? 1 : 0));
+        enqueueCmd("CFG laser_beam " + (Prefs.getBool(this, Prefs.KEY_LASER_BEAM, true) ? 1 : 0));
+        enqueueCmd(String.format(Locale.US, "CFG laser_sens %.2f", Prefs.getFloat(this, Prefs.KEY_AIR_SENS, 1.0f)));
         enqueueCmd("MULTI_AUDIO " + (Prefs.getBool(this, Prefs.KEY_MULTI_AUDIO, true) ? 1 : 0));
         enqueueCmd("BYPASS " + (Prefs.getBool(this, Prefs.KEY_BYPASS_CHARGING, true) ? 1 : 0)
                 + " " + Prefs.getInt(this, Prefs.KEY_BYPASS_LIMIT, 80));
@@ -687,7 +789,72 @@ public class AuraService extends Service implements SensorEventListener {
             return;
         }
 
-        // 2. Puck onboard IMU (Air Mouse)
+        // 2. Puck onboard sensors (Proximity + GameRotationVector 3DoF Laser + IMU)
+        if (event.sensor == puckProximity) {
+            float maxR = Math.max(1.0f, puckProximity.getMaximumRange());
+            proxNear = (event.values[0] < maxR * 0.5f);
+            return;
+        }
+        if (event.sensor == puckGameRot) {
+            if (!cfgLaserMode || !cfgAirMouse || !isDaemonConnected || isWalkSleeping || isFlipPaused || flipHolding) {
+                hasLastAbsAngle = false;
+                absAccX = absAccY = 0f;
+                return;
+            }
+            float qx = event.values[0];
+            float qy = event.values[1];
+            float qz = event.values[2];
+            float qw;
+            if (event.values.length >= 4 && event.values[3] != 0f) {
+                qw = event.values[3];
+            } else {
+                float s2 = 1f - (qx * qx + qy * qy + qz * qz);
+                qw = (s2 > 0f) ? (float) Math.sqrt(s2) : 0f;
+            }
+            float vx = 2f * (qx * qy - qw * qz);
+            float vy = 1f - 2f * (qx * qx + qz * qz);
+            float vz = 2f * (qy * qz + qw * qx);
+            if (vz > 1f) vz = 1f;
+            if (vz < -1f) vz = -1f;
+
+            double yawRad = Math.atan2(vx, vy);
+            double pitchRad = Math.asin(vz);
+
+            if (isSfFovHookActive) {
+                latestLaserYawMrad.set((int) Math.round(yawRad * 1000.0));
+                latestLaserPitchMrad.set((int) Math.round(pitchRad * 1000.0));
+                hasNewLaserPose.set(true);
+            } else {
+                if (!hasLastAbsAngle) {
+                    lastAbsYawRad = yawRad;
+                    lastAbsPitchRad = pitchRad;
+                    hasLastAbsAngle = true;
+                    return;
+                }
+                double dYaw = yawRad - lastAbsYawRad;
+                if (dYaw > Math.PI) dYaw -= 2.0 * Math.PI;
+                if (dYaw < -Math.PI) dYaw += 2.0 * Math.PI;
+                double dPitch = pitchRad - lastAbsPitchRad;
+                lastAbsYawRad = yawRad;
+                lastAbsPitchRad = pitchRad;
+                if (Math.hypot(dYaw, dPitch) < 0.00045) return;
+
+                float gain = HEAD_COUNTS_PER_RAD * cfgAirSens;
+                float dx = (float) (dYaw * gain) * (cfgInvX ? -1f : 1f);
+                float dy = (float) (-dPitch * gain) * (cfgInvY ? -1f : 1f);
+                absAccX += dx;
+                absAccY += dy;
+                int ix = (int) absAccX;
+                int iy = (int) absAccY;
+                if (ix != 0 || iy != 0) {
+                    absAccX -= ix;
+                    absAccY -= iy;
+                    pendingDx.addAndGet(ix);
+                    pendingDy.addAndGet(iy);
+                }
+            }
+            return;
+        }
         int type = event.sensor.getType();
         if (type == Sensor.TYPE_ACCELEROMETER) {
             if (!hasGravity) {
@@ -696,36 +863,86 @@ public class AuraService extends Service implements SensorEventListener {
                 gravity[2] = event.values[2];
                 hasGravity = true;
             } else {
-                // Low-pass filter to isolate gravity direction
                 final float alpha = 0.85f;
                 gravity[0] = alpha * gravity[0] + (1f - alpha) * event.values[0];
                 gravity[1] = alpha * gravity[1] + (1f - alpha) * event.values[1];
                 gravity[2] = alpha * gravity[2] + (1f - alpha) * event.values[2];
             }
-            // AuraPointer Flip-to-Pause / Resume on touchpad normal (+Z face up, -Z face down)
-            if (cfgFlipPause && cfgAirMouse) {
-                float gn = (float) Math.sqrt(gravity[0] * gravity[0] + gravity[1] * gravity[1] + gravity[2] * gravity[2]);
-                if (gn > 2.0f) {
-                    float faceUp = gravity[2] / gn;
-                    FlipGesture.Result r = flipGesture.sample(event.timestamp, faceUp);
-                    if (r == FlipGesture.Result.TOGGLE) {
-                        isFlipPaused = !isFlipPaused;
-                        flipHolding = false;
-                        lagYaw = lagPitch = heldYaw = heldPitch = 0.0;
-                        accX = accY = 0f;
-                        final boolean nowPaused = isFlipPaused;
-                        Log.i(TAG, "Flip-to-Pause toggled -> paused=" + nowPaused);
-                        mainHandler.post(() -> {
-                            playHapticTick();
-                            overlayManager.showTempleBanner(nowPaused
-                                    ? "⏸ 空鼠已暂停（再次翻转恢复 · 触控板仍可用）"
-                                    : "▶ 空鼠已恢复");
-                            lastGestureLabel = nowPaused ? "翻转暂停空鼠" : "翻转恢复空鼠";
-                            notifyUi();
-                        });
+
+            float gn = (float) Math.sqrt(gravity[0] * gravity[0] + gravity[1] * gravity[1] + gravity[2] * gravity[2]);
+
+            // Walking / Dog-Walking Vertical Auto-Sleep (with hysteresis + pocket proximity assist)
+            if (cfgWalkSleep && cfgAirMouse && gn > 2.0f) {
+                float ngx = Math.abs(gravity[0] / gn);
+                float ngy = Math.abs(gravity[1] / gn);
+                float ngz = gravity[2] / gn;
+                long nowMs = event.timestamp / 1_000_000L;
+
+                boolean verticalPosture = (ngy > 0.819f) || (ngx > 0.866f);
+                boolean pocketProx = proxNear && (ngz < 0.72f);
+                boolean faceDownSustained = (ngz < -0.60f);
+
+                if (!isWalkSleeping) {
+                    if (verticalPosture || pocketProx || faceDownSustained) {
+                        if (walkSleepCondSinceMs == 0L) walkSleepCondSinceMs = nowMs;
+                        long needMs = (verticalPosture || pocketProx) ? 300L : 650L;
+                        if ((nowMs - walkSleepCondSinceMs) >= needMs) {
+                            isWalkSleeping = true;
+                            walkSleepCondSinceMs = 0L;
+                            walkWakeCondSinceMs = 0L;
+                            lagYaw = lagPitch = heldYaw = heldPitch = 0.0;
+                            accX = accY = accRollMdeg = 0f;
+                            enqueueCmd("WALK_SLEEP 1");
+                            overlayManager.updateInputV2Visual(cfgInputV2, cfgRightHanded, true);
+                            mainHandler.post(() -> {
+                                overlayManager.showTempleBanner("⏸ 竖持休眠（空鼠与触控已锁定 · 抬手自动唤醒）");
+                                notifyUi();
+                            });
+                        }
                     } else {
-                        flipHolding = (r == FlipGesture.Result.HOLD);
+                        walkSleepCondSinceMs = 0L;
                     }
+                } else {
+                    boolean horizontalAwake = (ngy < 0.643f) && (ngx < 0.68f) && (ngz > 0.48f) && !pocketProx;
+                    if (horizontalAwake) {
+                        if (walkWakeCondSinceMs == 0L) walkWakeCondSinceMs = nowMs;
+                        if ((nowMs - walkWakeCondSinceMs) >= 200L) {
+                            isWalkSleeping = false;
+                            walkWakeCondSinceMs = 0L;
+                            walkSleepCondSinceMs = 0L;
+                            enqueueCmd("WALK_SLEEP 0");
+                            overlayManager.updateInputV2Visual(cfgInputV2, cfgRightHanded, false);
+                            mainHandler.post(() -> {
+                                overlayManager.showTempleBanner("▶ 已唤醒并自动回中光标");
+                                notifyUi();
+                            });
+                        }
+                    } else {
+                        walkWakeCondSinceMs = 0L;
+                    }
+                }
+            }
+
+            if (cfgFlipPause && cfgAirMouse && !isWalkSleeping && gn > 2.0f) {
+                float faceUp = gravity[2] / gn;
+                FlipGesture.Result r = flipGesture.sample(event.timestamp, faceUp);
+                if (r == FlipGesture.Result.TOGGLE) {
+                    isFlipPaused = !isFlipPaused;
+                    flipHolding = false;
+                    lagYaw = lagPitch = heldYaw = heldPitch = 0.0;
+                    accX = accY = 0f;
+                    final boolean nowPaused = isFlipPaused;
+                    Log.i(TAG, "Flip-to-Pause toggled -> paused=" + nowPaused);
+                    mainHandler.post(() -> {
+                        playHapticTick();
+                        overlayManager.showTempleBanner(nowPaused
+                                ? "⏸ 空鼠已暂停（再次翻转恢复 · 触控板仍可用）"
+                                : "▶ 空鼠已恢复");
+                        lastGestureLabel = nowPaused ? "翻转暂停空鼠" : "翻转恢复空鼠";
+                        notifyUi();
+                    });
+                } else {
+                    flipHolding = (r == FlipGesture.Result.HOLD);
                 }
             } else {
                 flipHolding = false;
@@ -748,33 +965,55 @@ public class AuraService extends Service implements SensorEventListener {
             float wy = event.values[1];
             float wz = event.values[2];
 
-            // Roll-invariant gravity-projected world yaw & pitch!
+            // Roll-invariant gravity-projected world yaw, pitch, AND orthogonal wrist roll!
             float gx = gravity[0], gy = gravity[1], gz = gravity[2];
             float gNorm = (float) Math.sqrt(gx * gx + gy * gy + gz * gz);
-            float yawRate, pitchRate;
+            float yawRate, pitchRate, rollRate;
             if (gNorm > 2.0f) {
                 float ux = gx / gNorm, uy = gy / gNorm, uz = gz / gNorm;
                 yawRate = wx * ux + wy * uy + wz * uz;
 
-                // Forward axis of puck is +Y (pointing toward screen).
-                // Blend toward -Z if puck is pointed nearly straight vertically.
                 float fx = 0f, fy = 1f, fz = 0f;
                 if (Math.abs(uy) > 0.90f) {
                     fx = 0f; fy = 0f; fz = -1f;
                 }
-                // right = normalize(forward x up)
                 float rx = fy * uz - fz * uy;
                 float ry = fz * ux - fx * uz;
                 float rz = fx * uy - fy * ux;
                 float rNorm = (float) Math.sqrt(rx * rx + ry * ry + rz * rz);
                 if (rNorm > 0.05f) {
-                    pitchRate = (wx * rx + wy * ry + wz * rz) / rNorm;
+                    float rux = rx / rNorm, ruy = ry / rNorm, ruz = rz / rNorm;
+                    pitchRate = wx * rux + wy * ruy + wz * ruz;
+                    float hfx = uy * ruz - uz * ruy;
+                    float hfy = uz * rux - ux * ruz;
+                    float hfz = ux * ruy - uy * rux;
+                    rollRate = wx * hfx + wy * hfy + wz * hfz;
                 } else {
                     pitchRate = wx;
+                    rollRate = wy;
                 }
             } else {
                 yawRate = wz;
                 pitchRate = wx;
+                rollRate = wy;
+            }
+
+            if (cfgRollZoom && !isWalkSleeping && Math.abs(rollRate) > 0.03f) {
+                accRollMdeg += (float) (Math.toDegrees(rollRate * dt) * 1000.0);
+                int ri = (int) accRollMdeg;
+                if (ri != 0) {
+                    accRollMdeg -= ri;
+                    pendingRollMdeg.addAndGet(ri);
+                }
+            }
+
+            if (isWalkSleeping) {
+                lagYaw = lagPitch = heldYaw = heldPitch = 0.0;
+                accX = accY = 0f;
+                return;
+            }
+            if (cfgLaserMode && puckGameRot != null) {
+                return;
             }
 
             // Single-handed wrist-flick / shake-to-recenter detector (works even while clamped at edge!)
@@ -898,6 +1137,14 @@ public class AuraService extends Service implements SensorEventListener {
                         if (dx != 0 || dy != 0) {
                             sb.append("M ").append(dx).append(' ').append(dy).append('\n');
                         }
+                        if (hasNewLaserPose.getAndSet(false)) {
+                            sb.append("L ").append(latestLaserYawMrad.get()).append(' ')
+                                    .append(latestLaserPitchMrad.get()).append('\n');
+                        }
+                        int droll = pendingRollMdeg.getAndSet(0);
+                        if (droll != 0) {
+                            sb.append("R ").append(droll).append('\n');
+                        }
                         int hdx = pendingHeadDx.getAndSet(0);
                         int hdy = pendingHeadDy.getAndSet(0);
                         if (hdx != 0 || hdy != 0) {
@@ -967,8 +1214,16 @@ public class AuraService extends Service implements SensorEventListener {
     }
 
     private void handleDaemonLine(String line) {
+        if (line.startsWith("HELLO ")) {
+            String[] p = line.split(" ");
+            if (p.length >= 4) {
+                isLraHardwareReady = "1".equals(p[2]);
+                isSfFovHookActive = "1".equals(p[3]);
+                notifyUi();
+            }
+            return;
+        }
         if (line.startsWith("T ")) {
-            // Format: T <state> <dragging> <lp_pct> <air_on> <count> [slot,x,y,pressure,major,isPalm ...]
             String[] parts = line.split(" ");
             if (parts.length < 6) return;
             try {
@@ -978,6 +1233,7 @@ public class AuraService extends Service implements SensorEventListener {
                 int lpPct = Integer.parseInt(parts[3]);
                 boolean airOn = Integer.parseInt(parts[4]) != 0;
                 int count = Integer.parseInt(parts[5]);
+                int maxP = 0;
                 List<TouchpadOverlayView.Finger> list = new ArrayList<>(count);
                 for (int i = 0; i < count && (6 + i) < parts.length; i++) {
                     String[] f = parts[6 + i].split(",");
@@ -989,8 +1245,16 @@ public class AuraService extends Service implements SensorEventListener {
                         finger.pressure = Integer.parseInt(f[3]);
                         finger.major = Integer.parseInt(f[4]);
                         finger.isPalm = Integer.parseInt(f[5]) != 0;
+                        if (!finger.isPalm && finger.pressure > maxP) maxP = finger.pressure;
                         list.add(finger);
                     }
+                }
+                livePressure = maxP;
+                if (maxP > peakPressure) peakPressure = maxP;
+                long nowMs = System.currentTimeMillis();
+                if (nowMs - lastPressUiNotifyMs >= 120) {
+                    lastPressUiNotifyMs = nowMs;
+                    notifyUi();
                 }
                 overlayManager.updateTouchFrame(state, dragging, lpPct, airOn, list);
             } catch (Throwable ignored) {}
@@ -1239,9 +1503,16 @@ public class AuraService extends Service implements SensorEventListener {
     }
 
     private void playHapticTick() {
+        if (isDaemonConnected && isLraHardwareReady) {
+            enqueueCmd("HAPTIC click");
+            return;
+        }
         try {
             if (vibrator != null && vibrator.hasVibrator()) {
-                vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK));
+                VibrationAttributes attrs = new VibrationAttributes.Builder()
+                        .setUsage(VibrationAttributes.USAGE_HARDWARE_FEEDBACK)
+                        .build();
+                vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK), attrs);
             }
         } catch (Throwable ignored) {}
     }

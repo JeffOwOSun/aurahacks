@@ -46,6 +46,10 @@ public class TouchpadOverlayView extends View {
     public static final int TP_TWO_FINGER_SCROLL = 9;
     public static final int TP_BOTTOM_HSCROLL = 10;
     public static final int TP_AIR_TOGGLE = 11;
+    public static final int TP_V2_SCROLL = 12;
+    public static final int TP_FORCE_HELD = 13;
+    public static final int TP_FORCE_ZOOM = 14;
+    public static final int TP_FORCE_RELEASED = 15;
 
     public static class Finger {
         public int slot;
@@ -69,6 +73,9 @@ public class TouchpadOverlayView extends View {
     private float targetAlpha = 0.58f;
     private int edgeDeadzonePct = 10;
     private int bottomYPct = 78;
+    private boolean inputV2 = true;
+    private boolean rightHanded = true;
+    private boolean walkSleeping = false;
     private boolean loggedDrawOnce = false;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -172,6 +179,21 @@ public class TouchpadOverlayView extends View {
         }
     }
 
+    public void setInputV2Config(boolean v2, boolean rightHand) {
+        if (this.inputV2 != v2 || this.rightHanded != rightHand) {
+            this.inputV2 = v2;
+            this.rightHanded = rightHand;
+            invalidate();
+        }
+    }
+
+    public void setWalkSleeping(boolean sleeping) {
+        if (this.walkSleeping != sleeping) {
+            this.walkSleeping = sleeping;
+            invalidate();
+        }
+    }
+
     public void setBottomYPct(int pct) {
         int clamped = Math.max(55, Math.min(96, pct));
         if (this.bottomYPct != clamped) {
@@ -212,11 +234,11 @@ public class TouchpadOverlayView extends View {
         this.gestureBadge = label;
         this.gestureBadgeUntil = System.currentTimeMillis() + 1250;
         if (gestId == 10 || gestId == 1) gestureHighlightZone = 1;
-        else if (gestId == 11 || gestId == 2 || gestId == 4) gestureHighlightZone = 2;
-        else if (gestId == 7) gestureHighlightZone = 3;
+        else if (gestId == 11 || gestId == 2 || gestId == 4 || gestId == 16) gestureHighlightZone = 2;
+        else if (gestId == 7 || gestId == 15) gestureHighlightZone = 3;
         else if (gestId == 12) gestureHighlightZone = 4;
-        else if (gestId == 5 || gestId == 13) gestureHighlightZone = 5;
-        else if (gestId == 14) gestureHighlightZone = 6;
+        else if (gestId == 5 || gestId == 13 || gestId == 17 || gestId == 18) gestureHighlightZone = 5;
+        else if (gestId == 14 || gestId == 19 || gestId == 20) gestureHighlightZone = 6;
         else gestureHighlightZone = 0;
 
         animate().cancel();
@@ -286,9 +308,22 @@ public class TouchpadOverlayView extends View {
         canvas.drawRoundRect(padRect, corner, corner, bgPaint);
 
         // Exact deadzone & zone coordinates synced 1:1 with aura_inputd.c:
-        float dzL = edgeDeadzonePct / 100f;
-        float dzR = dzL * 0.50f;
-        float dzY = dzL * 0.45f;
+        float dzBase = edgeDeadzonePct / 100f;
+        float dzL, dzR, dzY;
+        if (inputV2) {
+            if (rightHanded) {
+                dzR = dzBase;
+                dzL = dzBase * 0.35f;
+            } else {
+                dzL = dzBase;
+                dzR = dzBase * 0.35f;
+            }
+            dzY = dzBase * 0.45f;
+        } else {
+            dzL = dzBase;
+            dzR = dzBase * 0.50f;
+            dzY = dzBase * 0.45f;
+        }
 
         float safeL = padRect.left + pw * dzL;
         float safeR = padRect.right - pw * dzR;
@@ -304,20 +339,69 @@ public class TouchpadOverlayView extends View {
         if (edgeDeadzonePct > 0) {
             canvas.save();
             canvas.clipRect(padRect);
-            // Left rim
             canvas.drawRect(padRect.left, padRect.top, safeL, padRect.bottom, deadzonePaint);
-            // Right rim
             canvas.drawRect(safeR, padRect.top, padRect.right, padRect.bottom, deadzonePaint);
-            // Top rim (between safeL and safeR)
             canvas.drawRect(safeL, padRect.top, safeR, safeT, deadzonePaint);
-            // Bottom rim (between safeL and safeR)
             canvas.drawRect(safeL, safeB, safeR, padRect.bottom, deadzonePaint);
             canvas.restore();
         }
 
         boolean fullTrackpadMode = (tpState == TP_MOVE || tpState == TP_DRAGGING);
 
-        if (!fullTrackpadMode) {
+        if (walkSleeping) {
+            labelPaint.setColor(Color.argb(235, 255, 204, 128));
+            labelPaint.setTextSize(10.5f * dp);
+            labelPaint.setFakeBoldText(true);
+            canvas.drawText("⏸ 竖持休眠锁定", padRect.centerX(), padRect.centerY() - 4f * dp, labelPaint);
+            labelPaint.setFakeBoldText(false);
+            labelPaint.setTextSize(8.5f * dp);
+            labelPaint.setColor(Color.argb(185, 200, 218, 235));
+            canvas.drawText("抬起 Puck 自动唤醒回中", padRect.centerX(), padRect.centerY() + 12f * dp, labelPaint);
+        } else if (inputV2) {
+            // Clean Zone-Free Input v2 surface (zero spatial strips!)
+            float safeCx = (safeL + safeR) * 0.5f;
+            float safeCy = (safeT + safeB) * 0.5f;
+            if (tpState == TP_FORCE_ZOOM) {
+                zoneFillPaint.setColor(Color.argb(72, 171, 71, 188));
+                canvas.drawRect(safeL, safeT, safeR, safeB, zoneFillPaint);
+                labelPaint.setColor(Color.rgb(234, 128, 252));
+                labelPaint.setTextSize(11f * dp);
+                labelPaint.setFakeBoldText(true);
+                canvas.drawText("⟳ 旋腕缩放表冠", safeCx, safeCy + 4f * dp, labelPaint);
+                labelPaint.setFakeBoldText(false);
+            } else if (tpState == TP_FORCE_HELD) {
+                zoneFillPaint.setColor(Color.argb(65, 255, 167, 38));
+                canvas.drawRect(safeL, safeT, safeR, safeB, zoneFillPaint);
+                labelPaint.setColor(Color.rgb(255, 204, 128));
+                labelPaint.setTextSize(10.5f * dp);
+                labelPaint.setFakeBoldText(true);
+                canvas.drawText("● 重压锁定（松手右键 / 旋腕缩放）", safeCx, safeCy + 4f * dp, labelPaint);
+                labelPaint.setFakeBoldText(false);
+            } else if (tpState == TP_V2_SCROLL || tpState == TP_TWO_FINGER_SCROLL) {
+                zoneFillPaint.setColor(Color.argb(48, 102, 187, 106));
+                canvas.drawRect(safeL, safeT, safeR, safeB, zoneFillPaint);
+                labelPaint.setColor(Color.rgb(165, 214, 167));
+                labelPaint.setTextSize(10.5f * dp);
+                canvas.drawText("↕ 2D 惯性滚动 ⇄", safeCx, safeCy + 4f * dp, labelPaint);
+            } else if (dragging) {
+                labelPaint.setColor(Color.argb(200, 225, 190, 231));
+                labelPaint.setTextSize(10.5f * dp);
+                canvas.drawText("点按拖动中", safeCx, safeCy + 4f * dp, labelPaint);
+            } else if (fingers.isEmpty()) {
+                labelPaint.setColor(Color.argb(145, 195, 228, 252));
+                labelPaint.setTextSize(8.6f * dp);
+                if (airMouseOn) {
+                    canvas.drawText("无分区全板 · Input v2", safeCx, safeCy - 22f * dp, labelPaint);
+                    canvas.drawText("全板滑=2D惯性滚动 · 轻点=左键", safeCx, safeCy - 6f * dp, labelPaint);
+                    canvas.drawText("重压=右键 · 重压旋腕=缩放", safeCx, safeCy + 10f * dp, labelPaint);
+                    canvas.drawText("点一下再按住=拖动 · 双重压=回中", safeCx, safeCy + 26f * dp, labelPaint);
+                } else {
+                    canvas.drawText("纯触控板模式 · Input v2", safeCx, safeCy - 14f * dp, labelPaint);
+                    canvas.drawText("单指=移动 · 双指=2D滚动", safeCx, safeCy + 4f * dp, labelPaint);
+                    canvas.drawText("重压=右键 · 点一下再按住=拖动", safeCx, safeCy + 20f * dp, labelPaint);
+                }
+            }
+        } else if (!fullTrackpadMode) {
             // Active scroll zone highlights
             if (tpState == TP_SIDE_SCROLL || gestureHighlightZone == 3) {
                 zoneFillPaint.setColor(Color.argb(105, 102, 187, 106));
@@ -385,18 +469,20 @@ public class TouchpadOverlayView extends View {
         }
 
         // 4. Outer border color reflects current mode
-        if (dragging) {
+        if (walkSleeping) {
+            borderPaint.setColor(Color.argb(215, 255, 183, 77));
+        } else if (dragging || tpState == TP_FORCE_ZOOM) {
             borderPaint.setColor(Color.argb(225, 206, 147, 216));
-        } else if (tpState == TP_SIDE_SCROLL || tpState == TP_BOTTOM_HSCROLL || tpState == TP_TWO_FINGER_SCROLL) {
+        } else if (tpState == TP_V2_SCROLL || tpState == TP_SIDE_SCROLL || tpState == TP_BOTTOM_HSCROLL || tpState == TP_TWO_FINGER_SCROLL) {
             borderPaint.setColor(Color.argb(215, 129, 199, 132));
-        } else if (tpState == TP_LONG_PRESS_FIRED) {
-            borderPaint.setColor(Color.argb(220, 255, 183, 77));
+        } else if (tpState == TP_FORCE_HELD || tpState == TP_LONG_PRESS_FIRED) {
+            borderPaint.setColor(Color.argb(225, 255, 183, 77));
         } else {
             borderPaint.setColor(Color.argb(175, 79, 195, 247));
         }
         canvas.drawRoundRect(padRect, corner, corner, borderPaint);
 
-        // 5. Draw live fingers (including red X palm markers in edge deadzone!)
+        // 5. Draw live fingers (including red X palm markers & Z-axis pressure progress ring!)
         for (Finger f : fingers) {
             float nx = Math.max(0f, Math.min(1f, f.x / TP_MAX_X));
             float ny = Math.max(0f, Math.min(1f, f.y / TP_MAX_Y));
@@ -411,13 +497,13 @@ public class TouchpadOverlayView extends View {
                 canvas.drawLine(fx + d, fy - d, fx - d, fy + d, palmPaint);
             } else {
                 float baseR = (8.5f + Math.min(f.pressure, 12000) / 12000f * 8f) * dp;
-                int mainColor = dragging
+                int mainColor = (dragging || tpState == TP_FORCE_ZOOM)
                         ? Color.rgb(206, 147, 216)
                         : (tpState == TP_AIR_TOGGLE)
                         ? Color.rgb(0, 229, 255)
-                        : (tpState == TP_SIDE_SCROLL || tpState == TP_BOTTOM_HSCROLL)
+                        : (tpState == TP_V2_SCROLL || tpState == TP_SIDE_SCROLL || tpState == TP_BOTTOM_HSCROLL)
                         ? Color.rgb(129, 199, 132)
-                        : (tpState == TP_LONG_PRESS_FIRED)
+                        : (tpState == TP_FORCE_HELD || tpState == TP_LONG_PRESS_FIRED)
                         ? Color.rgb(255, 183, 77)
                         : Color.rgb(79, 195, 247);
 
@@ -430,9 +516,10 @@ public class TouchpadOverlayView extends View {
                 fingerFillPaint.setColor(Color.WHITE);
                 canvas.drawCircle(fx, fy, 3.5f * dp, fingerFillPaint);
 
-                if (longPressPct > 0 && tpState == TP_SINGLE_CANDIDATE) {
+                if (longPressPct > 0 && (tpState == TP_SINGLE_CANDIDATE || tpState == TP_FORCE_HELD || tpState == TP_FORCE_ZOOM || tpState == TP_FORCE_RELEASED)) {
                     float ar = baseR + 5.5f * dp;
                     tmpRect.set(fx - ar, fy - ar, fx + ar, fy + ar);
+                    arcPaint.setColor(tpState == TP_FORCE_ZOOM ? Color.rgb(224, 128, 252) : Color.rgb(255, 183, 77));
                     canvas.drawArc(tmpRect, -90f, 360f * (longPressPct / 100f), false, arcPaint);
                 }
             }
