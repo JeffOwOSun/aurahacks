@@ -38,7 +38,6 @@ jobs:
       head_sha: ${{ steps.gate.outputs.head_sha }}
       base_sha: ${{ steps.gate.outputs.base_sha }}
       skip_hil: ${{ steps.gate.outputs.skip_hil }}
-      allow_disruptive: ${{ steps.gate.outputs.allow_disruptive }}
       probes: ${{ steps.gate.outputs.probes }}
       eject_reason: ${{ steps.gate.outputs.eject_reason }}
     steps:
@@ -199,7 +198,6 @@ jobs:
           set_out("head_sha", head_sha)
           set_out("base_sha", main_sha)
           set_out("skip_hil", "true" if "hil:skip" in labels else "false")
-          set_out("allow_disruptive", "true" if "hil:disruptive" in labels else "false")
           set_out("probes", probes)
           print(f"Gatekeeper PASSED: PR #{pr_num} ({head_ref} @ {head_sha[:10]} over main @ {main_sha[:10]})")
           PYEOF
@@ -285,9 +283,6 @@ jobs:
         id: hil
         run: |
           EXTRA_ARGS=""
-          if [ "${{ needs.gatekeeper.outputs.allow_disruptive }}" = "true" ]; then
-            EXTRA_ARGS="$EXTRA_ARGS --allow-disruptive"
-          fi
           if [ -n "${{ needs.gatekeeper.outputs.probes }}" ]; then
             EXTRA_ARGS="$EXTRA_ARGS --probes ${{ needs.gatekeeper.outputs.probes }}"
           fi
