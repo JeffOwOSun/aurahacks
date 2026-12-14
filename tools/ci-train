@@ -5,7 +5,7 @@ tools/ci-train: Centralized GitHub PR Merge Train & Subagent Validation Subscrib
 Usage:
   tools/ci-train worktree <name> [--from origin/main]
   tools/ci-train cleanup <name>
-  tools/ci-train submit [--title "..."] [--body "..."] [--probes dim,sf] [--skip-hil] [--disruptive]
+  tools/ci-train submit [--title "..."] [--body "..."] [--probes dim,sf] [--skip-hil]
   tools/ci-train watch --pr <N> [--until terminal|hil] [--timeout 900] [--format json|text]
   tools/ci-train retry --pr <N>
   tools/ci-train status [--format text|json]
@@ -221,8 +221,6 @@ def cmd_submit(args):
     add_labels = ["train:queued"]
     if args.skip_hil:
         add_labels.append("hil:skip")
-    if args.disruptive:
-        add_labels.append("hil:disruptive")
     for lbl in add_labels:
         run(["gh", "pr", "edit", str(pr_num), "--repo", slug, "--add-label", lbl], cwd=root, check=True)
 
@@ -463,7 +461,6 @@ def main():
     p_sub.add_argument("--probes", default="", help="Comma-separated HIL probes (dim,sf,audio,usbhid,dpin)")
     p_sub.add_argument("--base", default="main", help="Base branch (default main)")
     p_sub.add_argument("--skip-hil", action="store_true", help="Offline CI only (adds hil:skip)")
-    p_sub.add_argument("--disruptive", action="store_true", help="Allow Tier 2 SystemUI restart even while worn")
     p_sub.add_argument("--allow-dirty", action="store_true", help="Allow uncommitted files in worktree")
     p_sub.set_defaults(func=cmd_submit)
 

@@ -85,7 +85,7 @@ tools/ci-train status
 ```
 
 - **Security**: Only non-fork branches owned by the repository maintainer pass the cloud `gatekeeper` job and run on the self-hosted Mac HIL runner; external fork PRs run strictly in GitHub-hosted cloud CI (`ci.yml`).
-- **Safety Tiers**: `tests/hil/run_hil.py` automatically classifies changes into Tier 0 (offline/docs), Tier 1 (userspace APK/daemon with snapshot + auto-rollback), Tier 2 (`spaceflinger_mods` with active-wear guard), and Tier 3 (`dpin_ultrawide` dry-run only — hardware firmware is never auto-flashed in CI).
+- **Safety Tiers**: `tests/hil/run_hil.py` automatically classifies changes into Tier 0 (offline/docs), Tier 1 (userspace APK/daemon with snapshot + auto-rollback), Tier 2 (`spaceflinger_mods` patcher verification + live probe), and Tier 3 (`dpin_ultrawide` dry-run only — hardware firmware is never auto-flashed in CI).
 
 ---
 
