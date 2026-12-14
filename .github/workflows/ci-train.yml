@@ -1,0 +1,459 @@
+name: CI Train (Merge Queue + Puck HIL)
+
+on:
+  pull_request_target:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Specific PR number to validate (empty = oldest open train:queued PR)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: write
+  actions: write
+
+# Strict single-track train: only one PR validates on the physical Puck & merges to main at a time.
+# Any additional PRs with label `train:queued` are automatically drained FIFO by `finalize`.
+concurrency:
+  group: aurahacks-ci-train
+  cancel-in-progress: false
+
+jobs:
+  gatekeeper:
+    name: Gatekeeper (Security, Queue & Rebase)
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request_target' &&
+       github.event.action == 'labeled' &&
+       github.event.label.name == 'train:queued')
+    runs-on: ubuntu-latest
+    outputs:
+      trusted: ${{ steps.gate.outputs.trusted }}
+      pr_number: ${{ steps.gate.outputs.pr_number }}
+      head_ref: ${{ steps.gate.outputs.head_ref }}
+      head_sha: ${{ steps.gate.outputs.head_sha }}
+      base_sha: ${{ steps.gate.outputs.base_sha }}
+      skip_hil: ${{ steps.gate.outputs.skip_hil }}
+      allow_disruptive: ${{ steps.gate.outputs.allow_disruptive }}
+      probes: ${{ steps.gate.outputs.probes }}
+      eject_reason: ${{ steps.gate.outputs.eject_reason }}
+    steps:
+      - name: Select queued PR, enforce public-repo trust & update with latest main
+        id: gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_PR: ${{ inputs.pr_number }}
+          EVT_PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          ACTOR: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, re, subprocess, sys, time
+
+          def gh(*args, check=True):
+              p = subprocess.run(["gh", *args], capture_output=True, text=True)
+              if check and p.returncode != 0:
+                  raise RuntimeError(f"gh {' '.join(args)} failed ({p.returncode}): {p.stderr or p.stdout}")
+              return p
+
+          def set_out(k, v):
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+                  f.write(f"{k}={v}\n")
+
+          repo = os.environ["REPO"]
+          owner = os.environ["OWNER"]
+          actor = os.environ["ACTOR"]
+          run_url = os.environ["RUN_URL"]
+
+          # Default untrusted / noop
+          set_out("trusted", "false")
+          set_out("eject_reason", "")
+
+          # 1. Pick candidate PR
+          pr_num = (os.environ.get("INPUT_PR") or "").strip()
+          if not pr_num and os.environ.get("EVENT_NAME") == "pull_request_target":
+              pr_num = (os.environ.get("EVT_PR") or "").strip()
+
+          if not pr_num:
+              p = gh("pr", "list", "--repo", repo, "--state", "open", "--label", "train:queued",
+                     "--json", "number", "--jq", "sort_by(.number) | .[0].number // empty")
+              pr_num = p.stdout.strip()
+
+          if not pr_num:
+              print("No open PR with label train:queued found; exiting cleanly.")
+              sys.exit(0)
+
+          pr = json.loads(gh("api", f"repos/{repo}/pulls/{pr_num}").stdout)
+          labels = {l["name"] for l in pr.get("labels", [])}
+
+          if pr.get("state") != "open":
+              print(f"PR #{pr_num} is not open ({pr.get('state')}); skipping.")
+              sys.exit(0)
+          if "train:queued" not in labels:
+              print(f"PR #{pr_num} does not have label train:queued; skipping.")
+              sys.exit(0)
+
+          # 2. IRONCLAD PUBLIC-REPO SECURITY GATE (blocks all external fork PRs from self-hosted Mac runner!)
+          head_repo = (pr.get("head", {}).get("repo") or {}).get("full_name", "")
+          pr_author = (pr.get("user") or {}).get("login", "")
+          allowed_actors = {owner, "github-actions[bot]"}
+          if head_repo != repo or pr_author != owner or actor not in allowed_actors:
+              print(f"SECURITY BLOCK: head_repo={head_repo!r} pr_author={pr_author!r} actor={actor!r} (expected {repo!r}/{owner!r})")
+              sys.exit(0)
+
+          # 3. Transition train:queued -> train:running
+          gh("pr", "edit", str(pr_num), "--repo", repo, "--remove-label", "train:queued", check=False)
+          gh("pr", "edit", str(pr_num), "--repo", repo, "--remove-label", "train:ejected", check=False)
+          gh("pr", "edit", str(pr_num), "--repo", repo, "--add-label", "train:running")
+
+          # 4. Bring PR branch up to date with latest main BEFORE testing so CI + HIL validate the exact merged tree
+          main_sha = gh("api", f"repos/{repo}/git/ref/heads/main", "--jq", ".object.sha").stdout.strip()
+          head_sha = pr["head"]["sha"]
+          head_ref = pr["head"]["ref"]
+
+          cmp = json.loads(gh("api", f"repos/{repo}/compare/{head_sha}...main").stdout)
+          behind_by = cmp.get("ahead_by", 0)
+          if behind_by > 0:
+              print(f"PR #{pr_num} is behind main by {behind_by} commit(s); updating branch...")
+              upd = gh("api", "-X", "PUT", f"repos/{repo}/pulls/{pr_num}/update-branch",
+                       "-f", f"expected_head_sha={head_sha}", check=False)
+              if upd.returncode != 0:
+                  reason = f"Merge conflict updating `{head_ref}` with `main@{main_sha[:10]}`: {(upd.stderr or upd.stdout).strip()[:240]}"
+                  verdict = {
+                      "status": "CONFLICT",
+                      "pr": int(pr_num),
+                      "head_sha": head_sha,
+                      "main_sha": None,
+                      "reason": reason,
+                      "failed_jobs": ["gatekeeper"],
+                      "run_url": run_url,
+                  }
+                  body = (
+                      f"### ❌ CI Train Ejected: Merge Conflict\n\n"
+                      f"{reason}\n\n"
+                      f"Rebase `{head_ref}` onto latest `origin/main` and run `tools/ci-train submit`.\n\n"
+                      f"<!-- ci-train-verdict:{json.dumps(verdict, separators=(',', ':'))} -->"
+                  )
+                  gh("pr", "edit", str(pr_num), "--repo", repo, "--remove-label", "train:running", check=False)
+                  gh("pr", "edit", str(pr_num), "--repo", repo, "--add-label", "train:ejected", check=False)
+                  gh("pr", "comment", str(pr_num), "--repo", repo, "--body", body, check=False)
+                  set_out("eject_reason", "conflict")
+                  sys.exit(0)
+              # Wait briefly for GitHub to reflect updated head SHA
+              for _ in range(8):
+                  time.sleep(2)
+                  pr = json.loads(gh("api", f"repos/{repo}/pulls/{pr_num}").stdout)
+                  if pr["head"]["sha"] != head_sha:
+                      head_sha = pr["head"]["sha"]
+                      break
+
+          # Verify mergeable state cleanly
+          for _ in range(6):
+              if pr.get("mergeable") is not None:
+                  break
+              time.sleep(2)
+              pr = json.loads(gh("api", f"repos/{repo}/pulls/{pr_num}").stdout)
+
+          if pr.get("mergeable") is False or pr.get("mergeable_state") == "dirty":
+              reason = f"PR #{pr_num} has merge conflicts against `main@{main_sha[:10]}` (state={pr.get('mergeable_state')})"
+              verdict = {
+                  "status": "CONFLICT",
+                  "pr": int(pr_num),
+                  "head_sha": head_sha,
+                  "main_sha": None,
+                  "reason": reason,
+                  "failed_jobs": ["gatekeeper"],
+                  "run_url": run_url,
+              }
+              body = (
+                  f"### ❌ CI Train Ejected: Merge Conflict\n\n"
+                  f"{reason}\n\n"
+                  f"<!-- ci-train-verdict:{json.dumps(verdict, separators=(',', ':'))} -->"
+              )
+              gh("pr", "edit", str(pr_num), "--repo", repo, "--remove-label", "train:running", check=False)
+              gh("pr", "edit", str(pr_num), "--repo", repo, "--add-label", "train:ejected", check=False)
+              gh("pr", "comment", str(pr_num), "--repo", repo, "--body", body, check=False)
+              set_out("eject_reason", "conflict")
+              sys.exit(0)
+
+          # Extract optional requested HIL probes from <!-- ci-train-meta:{...} -->
+          probes = ""
+          m = re.search(r"<!--\s*ci-train-meta:(\{.*?\})\s*-->", pr.get("body") or "", re.S)
+          if m:
+              try:
+                  meta = json.loads(m.group(1))
+                  probes = ",".join(meta.get("probes") or [])
+              except Exception:
+                  pass
+
+          set_out("trusted", "true")
+          set_out("pr_number", str(pr_num))
+          set_out("head_ref", head_ref)
+          set_out("head_sha", head_sha)
+          set_out("base_sha", main_sha)
+          set_out("skip_hil", "true" if "hil:skip" in labels else "false")
+          set_out("allow_disruptive", "true" if "hil:disruptive" in labels else "false")
+          set_out("probes", probes)
+          print(f"Gatekeeper PASSED: PR #{pr_num} ({head_ref} @ {head_sha[:10]} over main @ {main_sha[:10]})")
+          PYEOF
+
+  offline-ci:
+    name: Stage 1 · Offline CI & Build
+    needs: gatekeeper
+    if: needs.gatekeeper.outputs.trusted == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout verified same-repo commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gatekeeper.outputs.head_sha }}
+          fetch-depth: 0
+
+      - name: Shell syntax & ShellCheck
+        run: |
+          for s in build_and_install.sh stop_daemon.sh 99_aurahacks.sh kernel_build/*.sh mac_ultrawide/*.sh; do
+            echo "Checking $s"
+            bash -n "$s"
+          done
+          shellcheck -S error build_and_install.sh stop_daemon.sh 99_aurahacks.sh kernel_build/*.sh mac_ultrawide/*.sh
+
+      - name: Run Python Unit Tests (DP-In, SpaceFlinger, CI Train/HIL)
+        run: |
+          python3 -m unittest discover -s dpin_ultrawide -v
+          python3 -m unittest discover -s spaceflinger_mods -v
+          python3 -m unittest discover -s tests/hil -v
+
+      - name: Blob & Personal Path Guard
+        run: |
+          BAD_FILES="$(git ls-files | grep -E '\.(bin|apk|img|ko|zip|so)$' || true)"
+          if [ -n "$BAD_FILES" ]; then
+            echo "ERROR: Proprietary or compiled binary tracked in git:"
+            echo "$BAD_FILES"
+            exit 1
+          fi
+          if git grep -nE '/Users/[a-zA-Z0-9._-]+/' -- ':!.github/workflows/ci.yml' ':!.github/workflows/ci-train.yml'; then
+            echo "ERROR: Hardcoded macOS /Users/<name> path found in tracked files!"
+            exit 1
+          fi
+
+      - name: Setup JDK 17 & Android SDK/NDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Run Java Unit Tests (PanelStateTest)
+        run: |
+          mkdir -p /tmp/panel_test_classes
+          javac --release 11 -d /tmp/panel_test_classes \
+            app/src/com/xreal/aurahacks/PanelState.java \
+            app/test/PanelStateTest.java
+          java -cp /tmp/panel_test_classes com.xreal.aurahacks.PanelStateTest
+
+      - name: Build AuraHacks APK & ARM64 aura_inputd
+        run: |
+          SDK_BIN="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDK_BIN" --licenses >/dev/null || true
+          "$SDK_BIN" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          ./build_and_install.sh --build-only
+
+  puck-hil:
+    name: Stage 2 · Real Puck HIL (Self-Hosted Mac)
+    needs: [gatekeeper, offline-ci]
+    if: >-
+      needs.gatekeeper.outputs.trusted == 'true' &&
+      needs.gatekeeper.outputs.skip_hil != 'true' &&
+      needs.offline-ci.result == 'success'
+    runs-on: [self-hosted, macOS, puck-hil]
+    timeout-minutes: 8
+    steps:
+      - name: Checkout verified commit on Mac HIL runner
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gatekeeper.outputs.head_sha }}
+          fetch-depth: 0
+
+      - name: Run XREAL Aura Puck HIL Validator
+        id: hil
+        run: |
+          EXTRA_ARGS=""
+          if [ "${{ needs.gatekeeper.outputs.allow_disruptive }}" = "true" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --allow-disruptive"
+          fi
+          if [ -n "${{ needs.gatekeeper.outputs.probes }}" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --probes ${{ needs.gatekeeper.outputs.probes }}"
+          fi
+          python3 tests/hil/run_hil.py \
+            --pr "${{ needs.gatekeeper.outputs.pr_number }}" \
+            --sha "${{ needs.gatekeeper.outputs.head_sha }}" \
+            --base "origin/main" \
+            --json-out hil_report.json \
+            --md-out hil_report.md \
+            $EXTRA_ARGS
+
+      - name: Upload HIL Report Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: puck-hil-report-pr-${{ needs.gatekeeper.outputs.pr_number }}
+          path: |
+            hil_report.json
+            hil_report.md
+          if-no-files-found: ignore
+          retention-days: 14
+
+  finalize:
+    name: Stage 3 · Finalize, Merge & Drain Queue
+    needs: [gatekeeper, offline-ci, puck-hil]
+    if: always() && (needs.gatekeeper.outputs.trusted == 'true' || needs.gatekeeper.outputs.eject_reason != '')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download HIL Report (if produced)
+        if: needs.gatekeeper.outputs.trusted == 'true'
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: puck-hil-report-pr-${{ needs.gatekeeper.outputs.pr_number }}
+          path: hil_artifacts
+
+      - name: Merge or Eject PR, Publish Verdict & Drain Next Queued PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TRUSTED: ${{ needs.gatekeeper.outputs.trusted }}
+          PR_NUM: ${{ needs.gatekeeper.outputs.pr_number }}
+          HEAD_SHA: ${{ needs.gatekeeper.outputs.head_sha }}
+          SKIP_HIL: ${{ needs.gatekeeper.outputs.skip_hil }}
+          OFFLINE_RES: ${{ needs.offline-ci.result }}
+          HIL_RES: ${{ needs.puck-hil.result }}
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, subprocess, sys
+
+          def gh(*args, check=True):
+              p = subprocess.run(["gh", *args], capture_output=True, text=True)
+              if check and p.returncode != 0:
+                  raise RuntimeError(f"gh {' '.join(args)} failed ({p.returncode}): {p.stderr or p.stdout}")
+              return p
+
+          repo = os.environ["REPO"]
+          run_url = os.environ["RUN_URL"]
+          trusted = os.environ["TRUSTED"] == "true"
+          pr_num = os.environ["PR_NUM"]
+          head_sha = os.environ["HEAD_SHA"]
+          skip_hil = os.environ["SKIP_HIL"] == "true"
+          offline_res = os.environ["OFFLINE_RES"]
+          hil_res = os.environ["HIL_RES"]
+
+          hil_md = ""
+          hil_json = None
+          if os.path.exists("hil_artifacts/hil_report.md"):
+              hil_md = open("hil_artifacts/hil_report.md", encoding="utf-8").read().strip()
+          if os.path.exists("hil_artifacts/hil_report.json"):
+              try:
+                  hil_json = json.load(open("hil_artifacts/hil_report.json", encoding="utf-8"))
+              except Exception:
+                  pass
+
+          if trusted and pr_num:
+              hil_ok = (hil_res == "success") or (skip_hil and hil_res == "skipped")
+              all_ok = (offline_res == "success") and hil_ok
+
+              if all_ok:
+                  # Merge into main (squash keeps linear history and records exact main_sha)
+                  m = gh("pr", "merge", pr_num, "--repo", repo, "--squash", "--delete-branch", check=False)
+                  if m.returncode == 0:
+                      pr_info = json.loads(gh("pr", "view", pr_num, "--repo", repo, "--json", "mergeCommit,mergedAt").stdout)
+                      main_sha = (pr_info.get("mergeCommit") or {}).get("oid") or gh("api", f"repos/{repo}/git/ref/heads/main", "--jq", ".object.sha").stdout.strip()
+                      gh("pr", "edit", pr_num, "--repo", repo, "--remove-label", "train:running", check=False)
+                      gh("pr", "edit", pr_num, "--repo", repo, "--add-label", "train:landed", check=False)
+                      verdict = {
+                          "status": "LANDED",
+                          "pr": int(pr_num),
+                          "head_sha": head_sha,
+                          "main_sha": main_sha,
+                          "offline_ci": offline_res,
+                          "puck_hil": hil_res,
+                          "hil_overall": (hil_json or {}).get("overall", "SKIPPED" if skip_hil else "PASS"),
+                          "run_url": run_url,
+                      }
+                      body = (
+                          f"### 🚂✅ CI Train Landed on `main`\n\n"
+                          f"- **Landed commit**: `{main_sha}`\n"
+                          f"- **Validated head SHA**: `{head_sha[:10]}`\n"
+                          f"- **Stage 1 (Offline CI)**: `{offline_res}` · **Stage 2 (Puck HIL)**: `{hil_res}`\n"
+                          f"- **Workflow Run**: {run_url}\n\n"
+                          + (hil_md + "\n\n" if hil_md else "")
+                          + f"<!-- ci-train-verdict:{json.dumps(verdict, separators=(',', ':'))} -->"
+                      )
+                      gh("pr", "comment", pr_num, "--repo", repo, "--body", body, check=False)
+                      print(f"LANDED PR #{pr_num} -> main@{main_sha}")
+                  else:
+                      reason = f"gh pr merge failed: {(m.stderr or m.stdout).strip()[:240]}"
+                      gh("pr", "edit", pr_num, "--repo", repo, "--remove-label", "train:running", check=False)
+                      gh("pr", "edit", pr_num, "--repo", repo, "--add-label", "train:ejected", check=False)
+                      verdict = {
+                          "status": "EJECTED",
+                          "pr": int(pr_num),
+                          "head_sha": head_sha,
+                          "main_sha": None,
+                          "reason": reason,
+                          "failed_jobs": ["finalize-merge"],
+                          "run_url": run_url,
+                      }
+                      body = (
+                          f"### 🚂❌ CI Train Ejected (Merge Step Failed)\n\n"
+                          f"{reason}\n\n"
+                          f"- **Workflow Run**: {run_url}\n\n"
+                          f"<!-- ci-train-verdict:{json.dumps(verdict, separators=(',', ':'))} -->"
+                      )
+                      gh("pr", "comment", pr_num, "--repo", repo, "--body", body, check=False)
+              else:
+                  failed = []
+                  if offline_res != "success":
+                      failed.append(f"offline-ci:{offline_res}")
+                  if not hil_ok:
+                      failed.append(f"puck-hil:{hil_res}")
+                  reason = "Validation failed in " + ", ".join(failed)
+                  if hil_json:
+                      bad_checks = [f"{c['name']} ({c['detail']})" for c in hil_json.get("checks", []) if c.get("status") == "FAIL"]
+                      if bad_checks:
+                          reason += " -> " + "; ".join(bad_checks)[:300]
+                  gh("pr", "edit", pr_num, "--repo", repo, "--remove-label", "train:running", check=False)
+                  gh("pr", "edit", pr_num, "--repo", repo, "--add-label", "train:ejected", check=False)
+                  verdict = {
+                      "status": "EJECTED",
+                      "pr": int(pr_num),
+                      "head_sha": head_sha,
+                      "main_sha": None,
+                      "reason": reason,
+                      "failed_jobs": failed,
+                      "hil_overall": (hil_json or {}).get("overall"),
+                      "rolled_back": (hil_json or {}).get("rolled_back", False),
+                      "run_url": run_url,
+                  }
+                  body = (
+                      f"### 🚂❌ CI Train Ejected\n\n"
+                      f"- **Reason**: {reason}\n"
+                      f"- **Workflow Run**: {run_url}\n\n"
+                      + (hil_md + "\n\n" if hil_md else "")
+                      + f"Fix the issue on your branch, push, and run `tools/ci-train retry --pr {pr_num}` (or `tools/ci-train submit`).\n\n"
+                      + f"<!-- ci-train-verdict:{json.dumps(verdict, separators=(',', ':'))} -->"
+                  )
+                  gh("pr", "comment", pr_num, "--repo", repo, "--body", body, check=False)
+
+          # Drain next oldest train:queued PR automatically (FIFO)
+          nxt = gh("pr", "list", "--repo", repo, "--state", "open", "--label", "train:queued",
+                   "--json", "number", "--jq", "sort_by(.number) | .[0].number // empty", check=False).stdout.strip()
+          if nxt:
+              print(f"Auto-draining next queued PR #{nxt}...")
+              gh("workflow", "run", "ci-train.yml", "--repo", repo, "--ref", "main", "-f", f"pr_number={nxt}", check=False)
+          PYEOF
