@@ -64,15 +64,27 @@ typedef struct {
     float x, y, z, w;
 } Quat4;
 
-/* android::Line verified from MouseDevice::updateState @ 0x49037ac..0x49037e8 */
+/* Axrif_MouseSourceState exact ABI verified from populateMouseSourceState @ 0x48b03b4
+ * and ImpressPoseToAxrifPose @ 0x48b6440 (28-byte Transform pose copied verbatim to +0x04..+0x1f). */
 typedef struct {
-    vec3f origin;      /* +0x00..+0x0b */
-    vec3f target;      /* +0x0c..+0x17 */
-    uint16_t flags;    /* +0x18..+0x19 (0x0100) */
-    uint16_t pad1a;    /* +0x1a..+0x1b */
-    vec3f direction;   /* +0x1c..+0x27 */
-} AndroidLine;
-_Static_assert(sizeof(AndroidLine) == 40, "AndroidLine must be 40 bytes");
+    uint8_t is_valid;      /* +0x00: 1 when CPM/AXRIF mouse peripheral is active */
+    uint8_t pad0[3];       /* +0x01..+0x03 */
+    vec3f   position;      /* +0x04..+0x0f: world-space ray origin */
+    Quat4   orientation;   /* +0x10..+0x1f: world-space quat (x,y,z,w); local -Z is ray forward */
+    uint8_t btn_primary;   /* +0x20 */
+    uint8_t btn_secondary; /* +0x21 */
+    uint8_t btn_tertiary;  /* +0x22 */
+    uint8_t pad1;          /* +0x23 */
+    float   scroll_x;      /* +0x24 */
+    float   scroll_y;      /* +0x28 */
+    uint8_t has_scroll;    /* +0x2c */
+    uint8_t pad2[3];       /* +0x2d..+0x2f */
+} AxrifMouseSourceState;
+_Static_assert(__builtin_offsetof(AxrifMouseSourceState, position) == 0x04, "position offset");
+_Static_assert(__builtin_offsetof(AxrifMouseSourceState, orientation) == 0x10, "orientation offset");
+_Static_assert(__builtin_offsetof(AxrifMouseSourceState, btn_primary) == 0x20, "btn_primary offset");
+_Static_assert(__builtin_offsetof(AxrifMouseSourceState, scroll_x) == 0x24, "scroll_x offset");
+_Static_assert(__builtin_offsetof(AxrifMouseSourceState, has_scroll) == 0x2c, "has_scroll offset");
 
 /* Real XREAL Aura optical frustum tangents from dumpsys cpm (left_fov = +/-0.509374 x +/-0.303251 rad) */
 #define OPTICAL_TAN_X 0.55843f
@@ -222,7 +234,7 @@ extern int plt_connect(int fd, const void *addr, uint32_t addrlen);
 extern long plt_write(int fd, const void *buf, uint64_t count);
 extern int plt_close(int fd);
 extern void plt_axrif_update_hands(void *axrif_ctx, void *hands_state);
-extern void plt_update_pointer(void *pds, int clicking, const AndroidLine *ray, int buttons, int64_t ts);
+extern void plt_axrif_update_mouse(void *axrif_ctx, AxrifMouseSourceState *mouse_state);
 extern void plt_mouse_update_pos_scale(void *mouse_platform, const uint8_t *raycast_state);
 extern void plt_drawspace_ctor(void *ds, uint64_t entity, uint32_t duration_frames, uint32_t vertex_space);
 extern void plt_drawspace_line(void *ds, const vec3f *p0, const vec3f *p1, const uint8_t rgba[4]);
@@ -1093,13 +1105,15 @@ void aurahacks_axrif_update_hands(void *axrif_ctx, uint8_t *hands) {
                 float dz = lp[2] - rp[2];
                 float d2 = dx * dx + dy * dy + dz * dz;
                 float ady = fabsf_inline(dy);
+                float adz = fabsf_inline(dz);
 
-                /* Strict physical clap thresholds (10cm rebound hysteresis + fast closing stroke
-                 * + vertical palm alignment) to prevent typing, Puck-holding, and folding triggers. */
-                const float CLOSE_D2 = 0.006084f; /* (0.078 m)^2 = 7.8 cm */
-                const float OPEN_D2  = 0.030625f; /* (0.175 m)^2 = 17.5 cm */
-                const float FAR_D2   = 0.040000f; /* (0.200 m)^2 = 20.0 cm */
-                const float MAX_DY   = 0.070f;    /* 7.0 cm max vertical offset at impact */
+                /* Strict physical palm-contact clap thresholds (5.2cm contact + 12.8cm rebound
+                 * + fast closing stroke + tight vertical/depth alignment) to reject laptop typing. */
+                const float CLOSE_D2 = 0.002704f; /* (0.052 m)^2 = 5.2 cm actual palm contact */
+                const float OPEN_D2  = 0.032400f; /* (0.180 m)^2 = 18.0 cm */
+                const float FAR_D2   = 0.048400f; /* (0.220 m)^2 = 22.0 cm */
+                const float MAX_DY   = 0.045f;    /* 4.5 cm max vertical offset at impact */
+                const float MAX_DZ   = 0.055f;    /* 5.5 cm max depth offset at impact */
 
                 if (d2 > FAR_D2) {
                     s->last_far_ms = now;
@@ -1119,7 +1133,7 @@ void aurahacks_axrif_update_hands(void *axrif_ctx, uint8_t *hands) {
                     }
                 } else if (st == 1u) {
                     if (d2 < CLOSE_D2) {
-                        if (ady < MAX_DY && (uint32_t)(now - s->last_far_ms) <= 300u) {
+                        if (ady < MAX_DY && adz < MAX_DZ && (uint32_t)(now - s->last_far_ms) <= 300u) {
                             s->clap_ms = now;
                             s->clap_count = 1u;
                             st = 2u;
@@ -1141,7 +1155,7 @@ void aurahacks_axrif_update_hands(void *axrif_ctx, uint8_t *hands) {
                         s->last_open_ms = now;
                     } else if (d2 < CLOSE_D2) {
                         uint32_t close_ms = now - s->last_open_ms;
-                        if (dt >= 180u && dt <= 650u && close_ms <= 300u && ady < MAX_DY) {
+                        if (dt >= 180u && dt <= 650u && close_ms <= 300u && ady < MAX_DY && adz < MAX_DZ) {
                             uint8_t cnt = (uint8_t)(s->clap_count + 1u);
                             s->clap_count = cnt;
                             s->clap_ms = now;
@@ -1464,6 +1478,11 @@ static inline vec3f quat_rotate(Quat4 q, vec3f v) {
 
 static inline Quat4 quat_shortest_arc(vec3f a, vec3f b) {
     float d = a.x * b.x + a.y * b.y + a.z * b.z;
+    if (d < -0.9999f) {
+        /* 180-degree antipodal turn around vertical +Y axis */
+        Quat4 flip = {0.0f, 1.0f, 0.0f, 0.0f};
+        return flip;
+    }
     Quat4 q;
     q.x = a.y * b.z - a.z * b.y;
     q.y = a.z * b.x - a.x * b.z;
@@ -1639,26 +1658,32 @@ static void refresh_fov_props(uint64_t now_ms) {
             g_fov_last_rec_seq = read_prop_uint("debug.aurahacks.fov_recenter", 0u);
             g_fov_cfg_loaded = 1u;
             plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
-                          "fov_laser v3.1 ready: clamp=%u scale=%.2f laser=%u beam=%u",
+                          "fov_laser v3.2 (AXRIF) ready: clamp=%u scale=%.2f laser=%u beam=%u",
                           (unsigned)g_fov_clamp_en, (double)g_fov_scale,
                           (unsigned)g_laser_en, (unsigned)g_laser_beam_en);
         }
     }
 }
 
+/*
+ * HOOK 11: AxrifInputManager::updateSourceStates() @ 0x48af644
+ * Replaces `bl Axrif_UpdateMouseSourceState@plt` (runs at 90Hz under CPM XRMouseDevice!).
+ * Always binds 127.0.0.1:19839 on first frame so aura_inputd & HIL detect live laser support.
+ */
 __attribute__((section(".text.entry_mouse"), used))
-void aurahacks_mouse_update_pointer(void *pds, int clicking,
-                                    const AndroidLine *ray,
-                                    int buttons, int64_t ts) {
-    if (!ray) {
-        plt_update_pointer(pds, clicking, ray, buttons, ts);
-        return;
-    }
-
+void aurahacks_mouse_update_pointer(void *axrif_ctx, AxrifMouseSourceState *mouse) {
     uint64_t now_ms = now_monotonic_ms();
     refresh_fov_props(now_ms);
-    if (g_laser_en) {
-        poll_laser_udp(now_ms);
+    /* Always ensure UDP 19839 is bound & drained so aura_inputd sees live AXRIF laser readiness */
+    poll_laser_udp(now_ms);
+
+    if (!mouse || !mouse->is_valid) {
+        g_mouse_init = 0;
+        g_mouse_was_clamped = 0;
+        g_laser_aligned = 0;
+        g_last_beam_flags = 0;
+        plt_axrif_update_mouse(axrif_ctx, mouse);
+        return;
     }
 
     int laser_live = g_laser_en && ((g_laser_pkt_flags & 1u) != 0u) &&
@@ -1669,13 +1694,13 @@ void aurahacks_mouse_update_pointer(void *pds, int clicking,
         g_mouse_was_clamped = 0;
         g_laser_aligned = 0;
         g_last_beam_flags = 0;
-        plt_update_pointer(pds, clicking, ray, buttons, ts);
+        plt_axrif_update_mouse(axrif_ctx, mouse);
         return;
     }
 
     Quat4 cam_q;
     if (!get_eye_world_rot(&cam_q)) {
-        plt_update_pointer(pds, clicking, ray, buttons, ts);
+        plt_axrif_update_mouse(axrif_ctx, mouse);
         return;
     }
 
@@ -1690,9 +1715,12 @@ void aurahacks_mouse_update_pointer(void *pds, int clicking,
         }
     }
 
+    const vec3f fwd_local = {0.0f, 0.0f, -1.0f};
+    vec3f eye_pos = mouse->position;
+    vec3f raw_dir = vec3_norm(quat_rotate(quat_norm(mouse->orientation), fwd_local));
+
     /* PATH A: True Absolute 3DoF Laser Pointer (hand-anchored origin + 6-axis gravity-locked quaternion!) */
     if (laser_live) {
-        vec3f fwd_local = {0.0f, 0.0f, -1.0f};
         vec3f cam_fwd = vec3_norm(quat_rotate(cam_q, fwd_local));
         /* Horizontal camera basis for ergonomic virtual hand/puck anchor below-right (or below-left) of eyes */
         float fh_l2 = cam_fwd.x * cam_fwd.x + cam_fwd.z * cam_fwd.z;
@@ -1706,18 +1734,18 @@ void aurahacks_mouse_update_pointer(void *pds, int clicking,
         float hsign = (g_laser_pkt_flags & 2u) ? 1.0f : -1.0f;
 
         vec3f puck_origin;
-        puck_origin.x = ray->origin.x + right_h.x * (0.15f * hsign) + fwd_h.x * 0.20f;
-        puck_origin.y = ray->origin.y - 0.22f;
-        puck_origin.z = ray->origin.z + right_h.z * (0.15f * hsign) + fwd_h.z * 0.20f;
+        puck_origin.x = eye_pos.x + right_h.x * (0.15f * hsign) + fwd_h.x * 0.20f;
+        puck_origin.y = eye_pos.y - 0.22f;
+        puck_origin.z = eye_pos.z + right_h.z * (0.15f * hsign) + fwd_h.z * 0.20f;
 
         float sens = (g_laser_pkt_sens >= 0.40f) ? g_laser_pkt_sens : g_laser_prop_sens;
 
         if (!g_laser_aligned || want_recenter) {
             /* Parallax-exact alignment: aim laser from puck_origin directly through eye center @ 1.5m! */
             vec3f target_c;
-            target_c.x = ray->origin.x + cam_fwd.x * 1.50f - puck_origin.x;
-            target_c.y = ray->origin.y + cam_fwd.y * 1.50f - puck_origin.y;
-            target_c.z = ray->origin.z + cam_fwd.z * 1.50f - puck_origin.z;
+            target_c.x = eye_pos.x + cam_fwd.x * 1.50f - puck_origin.x;
+            target_c.y = eye_pos.y + cam_fwd.y * 1.50f - puck_origin.y;
+            target_c.z = eye_pos.z + cam_fwd.z * 1.50f - puck_origin.z;
             vec3f dc = vec3_norm(target_c);
             float cy = plt_atan2f(dc.x, -dc.z);
             float cp_in = dc.y;
@@ -1748,9 +1776,9 @@ void aurahacks_mouse_update_pointer(void *pds, int clicking,
         /* Optional optical FOV soft-leash on laser tip (@ 1.5m) with overshoot yaw self-calibration */
         if (g_fov_clamp_en) {
             vec3f tip_rel;
-            tip_rel.x = (puck_origin.x + d_laser.x * 1.50f) - ray->origin.x;
-            tip_rel.y = (puck_origin.y + d_laser.y * 1.50f) - ray->origin.y;
-            tip_rel.z = (puck_origin.z + d_laser.z * 1.50f) - ray->origin.z;
+            tip_rel.x = (puck_origin.x + d_laser.x * 1.50f) - eye_pos.x;
+            tip_rel.y = (puck_origin.y + d_laser.y * 1.50f) - eye_pos.y;
+            tip_rel.z = (puck_origin.z + d_laser.z * 1.50f) - eye_pos.z;
             vec3f d_eye = quat_rotate(quat_conj(cam_q), tip_rel);
             float lim_x = OPTICAL_TAN_X * g_fov_scale;
             float lim_y = OPTICAL_TAN_Y * g_fov_scale;
@@ -1775,9 +1803,9 @@ void aurahacks_mouse_update_pointer(void *pds, int clicking,
                 vec3f eye_dir_c = vec3_norm((vec3f){tx, ty, -1.0f});
                 vec3f w_eye_c = vec3_norm(quat_rotate(cam_q, eye_dir_c));
                 vec3f clamped_tip;
-                clamped_tip.x = ray->origin.x + w_eye_c.x * 1.50f - puck_origin.x;
-                clamped_tip.y = ray->origin.y + w_eye_c.y * 1.50f - puck_origin.y;
-                clamped_tip.z = ray->origin.z + w_eye_c.z * 1.50f - puck_origin.z;
+                clamped_tip.x = eye_pos.x + w_eye_c.x * 1.50f - puck_origin.x;
+                clamped_tip.y = eye_pos.y + w_eye_c.y * 1.50f - puck_origin.y;
+                clamped_tip.z = eye_pos.z + w_eye_c.z * 1.50f - puck_origin.z;
                 d_laser = vec3_norm(clamped_tip);
                 /* Absorb horizontal yaw overshoot so reversing wrist detaches immediately (zero dead air!) */
                 float new_wy = plt_atan2f(d_laser.x, -d_laser.z);
@@ -1792,34 +1820,26 @@ void aurahacks_mouse_update_pointer(void *pds, int clicking,
         }
 
         g_mouse_clamped = d_laser;
-        g_mouse_raw_prev = vec3_norm(ray->direction);
+        g_mouse_raw_prev = raw_dir;
         g_mouse_init = 1;
         g_last_beam_origin = puck_origin;
         g_last_beam_dir = d_laser;
         g_last_beam_flags = g_laser_pkt_flags;
         g_last_beam_ms = now_ms;
 
-        AndroidLine mod;
-        mod.origin = puck_origin;
-        mod.target.x = puck_origin.x + d_laser.x;
-        mod.target.y = puck_origin.y + d_laser.y;
-        mod.target.z = puck_origin.z + d_laser.z;
-        mod.flags = ray->flags;
-        mod.pad1a = ray->pad1a;
-        mod.direction = d_laser;
-
-        plt_update_pointer(pds, clicking, &mod, buttons, ts);
+        mouse->position = puck_origin;
+        mouse->orientation = quat_shortest_arc(fwd_local, d_laser);
+        plt_axrif_update_mouse(axrif_ctx, mouse);
         return;
     }
 
     /* PATH B: Relative Air Mouse with Real Optical FOV Soft Leash */
     g_laser_aligned = 0;
     g_last_beam_flags = 0;
-    vec3f d_raw = vec3_norm(ray->direction);
+    vec3f d_raw = raw_dir;
     vec3f d_cand;
 
     if (want_recenter) {
-        vec3f fwd_local = {0.0f, 0.0f, -1.0f};
         d_cand = vec3_norm(quat_rotate(cam_q, fwd_local));
         g_mouse_init = 1;
         g_mouse_was_clamped = 0;
@@ -1875,16 +1895,8 @@ void aurahacks_mouse_update_pointer(void *pds, int clicking,
     }
     g_mouse_was_clamped = (uint8_t)clamped;
 
-    AndroidLine mod;
-    mod.origin = ray->origin;
-    mod.target.x = ray->origin.x + g_mouse_clamped.x;
-    mod.target.y = ray->origin.y + g_mouse_clamped.y;
-    mod.target.z = ray->origin.z + g_mouse_clamped.z;
-    mod.flags = ray->flags;
-    mod.pad1a = ray->pad1a;
-    mod.direction = g_mouse_clamped;
-
-    plt_update_pointer(pds, clicking, &mod, buttons, ts);
+    mouse->orientation = quat_shortest_arc(fwd_local, g_mouse_clamped);
+    plt_axrif_update_mouse(axrif_ctx, mouse);
 }
 
 /* ============================================================================
