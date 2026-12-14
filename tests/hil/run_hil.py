@@ -898,14 +898,20 @@ echo "=== CRASHES ==="
     return checks, telemetry
 
 
-def evaluate_input_pipeline_state(laser_mode, udp_19839_bound, hand_muted, clap_toggles_recent):
+def evaluate_input_pipeline_state(laser_mode, udp_19839_bound, hand_muted, clap_toggles_recent,
+                                  glasses_on=True, sf_laser_capable=False):
     """Pure logic for input pipeline invariant gate (unit-tested offline)."""
     if laser_mode == 1 and udp_19839_bound == 0:
-        return False, "FAIL", "laser_mode=1 but UDP 19839 (:4D7F) NOT bound in SpaceFlinger (cursor frozen!)"
+        if glasses_on:
+            return False, "FAIL", "laser_mode=1 but UDP 19839 (:4D7F) NOT bound in SpaceFlinger (cursor frozen!)"
+        if not sf_laser_capable:
+            return False, "FAIL", "laser_mode=1 but SpaceFlinger v3.2+ AXRIF laser module NOT mounted!"
     if clap_toggles_recent >= 2:
         return False, "FAIL", f"clap_toggle storm detected ({clap_toggles_recent} toggles while idle!)"
     if hand_muted == 1:
         return True, "WARN", f"hand_muted=1 (laser_mode={laser_mode}, udp19839={udp_19839_bound})"
+    if laser_mode == 1 and udp_19839_bound == 0 and not glasses_on and sf_laser_capable:
+        return True, "PASS", f"laser_mode=1, sf_v3.2+_armed (glasses OFF, UDP 19839 binds on wake), hand_muted=0, clap_toggles={clap_toggles_recent}"
     return True, "PASS", f"laser_mode={laser_mode}, udp19839={udp_19839_bound}, hand_muted=0, clap_toggles={clap_toggles_recent}"
 
 
@@ -981,7 +987,10 @@ LM="$(getprop debug.aurahacks.laser_mode 2>/dev/null || echo 0)"
 HM="$(getprop debug.aurahacks.hand_muted 2>/dev/null || echo 0)"
 UDP_19839="$(awk '$2 ~ /:4D7F$/ {{c++}} END {{print c+0}}' /proc/net/udp 2>/dev/null || echo 0)"
 CLAPS="$({sf_log} | grep -c 'Clap toggle' || true)"
-echo "LM=$LM HM=$HM UDP_19839=$UDP_19839 CLAPS=$CLAPS"
+GLASSES_ON="$(dumpsys display 2>/dev/null | grep -A2 'XREAL 1 Ultra' | grep -c 'state ON' || echo 0)"
+SF_MNT="$(grep -c '{SF_DST_PATH}' /proc/mounts 2>/dev/null || echo 0)"
+SF_VC="$(grep -m1 '^versionCode=' '{SF_MOD_DIR}/module.prop' 2>/dev/null | cut -d= -f2 || echo 0)"
+echo "LM=$LM HM=$HM UDP_19839=$UDP_19839 CLAPS=$CLAPS GLASSES_ON=$GLASSES_ON SF_MNT=$SF_MNT SF_VC=$SF_VC"
 """
     rc, out, err = adb_su(serial, script, timeout=10)
     if rc != 0:
@@ -991,12 +1000,14 @@ echo "LM=$LM HM=$HM UDP_19839=$UDP_19839 CLAPS=$CLAPS"
         if not m or not m.group(1).strip():
             return 0
         v = m.group(1).strip()
-        return 1 if v.startswith(("1", "t", "T")) else (int(v) if v.isdigit() else 0)
+        return 1 if v.startswith(("1", "t", "T")) and not v.isdigit() else (int(v) if v.isdigit() else 0)
     lm = _gi(r"LM=([^\s]*)")
     hm = _gi(r"HM=([^\s]*)")
     u39 = _gi(r"UDP_19839=([^\s]*)")
     claps = _gi(r"CLAPS=([^\s]*)")
-    return evaluate_input_pipeline_state(lm, u39, hm, claps)
+    glasses_on = _gi(r"GLASSES_ON=([^\s]*)") > 0
+    sf_capable = (_gi(r"SF_MNT=([^\s]*)") > 0) and (_gi(r"SF_VC=([^\s]*)") >= 320)
+    return evaluate_input_pipeline_state(lm, u39, hm, claps, glasses_on=glasses_on, sf_laser_capable=sf_capable)
 
 
 def _mac_get_cursor_and_displays():
@@ -1233,19 +1244,29 @@ echo "UDP_19838=$UDP_19838 UDP_19840=$UDP_19840 ZOOM_DEV=$ZOOM_DEV"
             sf_log = f"logcat -d -T '{since_ts}' -s AuraHacksSF:I 2>/dev/null" if since_ts else "logcat -d -t 120 -s AuraHacksSF:I 2>/dev/null"
             script = f"""
 LM="$(getprop debug.aurahacks.laser_mode)"
+LB="$(getprop debug.aurahacks.laser_beam)"
 FC="$(getprop debug.aurahacks.fov_clamp)"
 UDP_19839="$(awk '$2 ~ /:4D7F$/ {{c++}} END {{print c+0}}' /proc/net/udp 2>/dev/null || echo 0)"
+GLASSES_ON="$(dumpsys display 2>/dev/null | grep -A2 'XREAL 1 Ultra' | grep -c 'state ON' || echo 0)"
+SF_VC="$(grep -m1 '^versionCode=' '{SF_MOD_DIR}/module.prop' 2>/dev/null | cut -d= -f2 || echo 0)"
 LOG_LINE="$({sf_log} | grep -E 'fov_laser|cfg v' | tail -n 1 || true)"
-echo "LM=$LM FC=$FC UDP_19839=$UDP_19839 LOG=$LOG_LINE"
+echo "LM=$LM LB=$LB FC=$FC UDP_19839=$UDP_19839 GLASSES_ON=$GLASSES_ON SF_VC=$SF_VC LOG=$LOG_LINE"
 """
             rc, out, _ = adb_su(serial, script, timeout=10)
             m_lm = re.search(r"LM=([^\s]*)", out)
             m_u = re.search(r"UDP_19839=(\d+)", out)
-            lm_on = (m_lm and m_lm.group(1).strip().startswith(("1", "t", "T")))
+            m_go = re.search(r"GLASSES_ON=(\d+)", out)
+            m_vc = re.search(r"SF_VC=(\d+)", out)
+            lm_on = bool(m_lm and m_lm.group(1).strip().startswith(("1", "t", "T")))
             u39 = int(m_u.group(1)) if m_u else 0
-            ok = (rc == 0) and not (lm_on and u39 == 0)
-            detail = out.strip().replace("\n", " ")[:160] or "props checked"
+            glasses_on = (int(m_go.group(1)) if m_go else 0) > 0
+            sf_vc = int(m_vc.group(1)) if m_vc else 0
             if lm_on and u39 == 0:
+                ok = (rc == 0) and (not glasses_on) and (sf_vc >= 320)
+            else:
+                ok = (rc == 0)
+            detail = out.strip().replace("\n", " ")[:160] or "props checked"
+            if lm_on and u39 == 0 and not ok:
                 detail = f"FAIL: laser_mode=1 but UDP 19839 not bound ({detail})"
             results.append({
                 "name": "probe:laser",
