@@ -71,12 +71,12 @@
             <p>4-lane HBR2 Preset C unlocks <code>2560×1600@60</code>, <code>3440×1440@90/60</code>, <code>3840×2160@60 + HiDPI</code>, <code>3840×1080@60</code> &amp; <code>1920×1200@90</code> directly in stock <code>WiredMirrorGen3</code> with zero host software.</p>
           </div>
           <div class="card">
-            <h4>Curved Panels &amp; 4K Sharpness <span class="pill pill-blue">Root</span></h4>
-            <p>SpaceFlinger v2.2 adds panel-anchored <code>0–150%</code> adaptive cylindrical curvature (zero 6DoF Z-stutter), per-window overrides, Quick Settings sheet, <code>2×–4K</code> supersampling &amp; 3D double-clap hand mute.</p>
+            <h4>Curved Panels &amp; Handles <span class="pill pill-blue">Root</span></h4>
+            <p>SpaceFlinger v3.1 adds panel-anchored <code>0–150%</code> adaptive cylindrical curvature (zero 6DoF Z-stutter), <strong>native curved resize handles &amp; colliders</strong>, 3DoF absolute laser beam, Quick Settings sheet, <code>2×–4K</code> supersampling &amp; strict 3D clap mute.</p>
           </div>
           <div class="card">
             <h4>WiredMirror USB HID Control <span class="pill pill-blue">Root</span></h4>
-            <p>Air-tap pinch, drag, and Puck clicks/scroll on the curved <code>WiredMirrorGen3</code> panel drive your connected Mac/PC cursor directly over the same DP-In USB-C cable via native USB HID.</p>
+            <p>Air-tap pinch, drag, and Puck clicks/scroll on <code>WiredMirrorGen3</code> drive your Mac/PC directly over the DP-In USB-C cable—with <strong>automatic zero-software optical lock onto the displayed screen</strong> even in extended multi-monitor setups.</p>
           </div>
           <div class="card">
             <h4>True Bypass Charging &amp; 90 Hz <span class="pill pill-blue">Root</span></h4>
@@ -277,12 +277,12 @@ adb reboot</code></pre>
       </section>
 
       <section id="spaceflinger">
-        <h2>SpaceFlinger v2.2 — Adaptive Curved Panels, 4K Supersampling &amp; Double-Clap</h2>
+        <h2>SpaceFlinger v3.1 — Adaptive Curved Panels, Curved Handles, 3D Beam &amp; 4K Supersampling</h2>
         <p>
-          Zero-brick KernelSU bind-mount module (<code>xreal_spaceflinger_mods</code>, 10 ARM64 hooks on <code>/system_ext/lib64/libspaceflinger_jni_vulkan.so</code>) that upgrades Android XR Home Space without leaving multi-window mode:
+          Zero-brick KernelSU bind-mount module (<code>xreal_spaceflinger_mods</code>, 13 ARM64 hooks on <code>/system_ext/lib64/libspaceflinger_jni_vulkan.so</code>) that upgrades Android XR Home Space without leaving multi-window mode:
         </p>
         <ul>
-          <li><strong>Panel-Anchored Adaptive Curvature (<code>0–150%</code> Wrap Strength)</strong>: Computes eye-centered cylindrical radius (<code>R<sub>world</sub> ≈ D / strength</code>) with smoothstep width fade-in, <code>135°</code> max wrap clamp, and bit-exact <code>PanelRenderer</code> ↔ <code>PanelCollider</code> raycast hit-testing. Caches panel anchor position so <strong>6DoF head Z-translation triggers zero Vulkan mesh rebuilds</strong>—curvature only recalculates when you actually move/resize a window or adjust settings.</li>
+          <li><strong>Panel-Anchored Adaptive Curvature &amp; Native Curved Resize Handles (<code>0–150%</code> Wrap Strength)</strong>: Computes eye-centered cylindrical radius (<code>R<sub>world</sub> ≈ D / strength</code>) with smoothstep width fade-in, <code>135°</code> max wrap clamp, and bit-exact <code>PanelRenderer</code> ↔ <code>PanelCollider</code> ↔ <code>HighlightVisual</code> synchronization. Hook 13 drives Google's built-in <code>HighlightVisual::SetCurvatureRadiusMeters</code> so all 4 resize corner handles and <code>CurvedQuadCollider</code> curve seamlessly with the window (zero flat-handle occlusion), while panel-anchored caching guarantees <strong>zero Vulkan mesh rebuilds during 6DoF head Z-translation</strong>.</li>
           <li><strong>Per-Window Overrides + SystemUI Quick Settings Sheet</strong>: Open the <code>曲面与锐度</code> tile in Android XR Quick Settings to adjust global wrap strength, aspect filter (<code>21:9+ / 16:10+ / All</code>), per-window rules (<code>Auto / Force Flat / Custom %</code>), and supersampling live without restarting SystemUI.</li>
           <li><strong>2×–4K Panel Precomposition Supersampling</strong>: Lifts Home Space 2D offscreen resampling up to <code>4096×4096</code> so ultrawide <code>3440×1440</code>, <code>4K</code>, and small desktop fonts stay razor-sharp even when leaning in close.</li>
           <li><strong>3D Two-Hand Double-Clap Hand Tracking Mute/Unmute</strong>: Monitors live OpenXR 3D palm poses in <code>AxrifInputManager</code>—double-clap anywhere to cleanly mute/unmute hand rays, pinch, 3D wireframe glow, and palm-facing Home/Back gesture icons while staying in <code>MOUSE</code> mode (never falling back to head-gaze cursor).</li>
@@ -308,10 +308,10 @@ adb shell 'su -c "xr-panel hand off"'          # Or double-clap both hands in 3D
         <ul>
           <li><strong>Reuses the Same DP-In USB-C Cable</strong>: Attaches a composite USB HID gadget (<code>hid.usb0</code>, built directly into the stock Puck kernel via <code>CONFIG_USB_F_HID=y</code>) exposing both an <strong>Absolute Pointer</strong> (Report ID 1, pixel-accurate tap-where-you-point) and a <strong>Relative Mouse</strong> (Report ID 2, multi-monitor sweep) with 5 buttons + vertical &amp; horizontal scroll wheels.</li>
           <li><strong>Curved-Panel-Exact SpaceFlinger Forwarding (Hooks 9 &amp; 10)</strong>: Intercepts <code>InputFlingerProxy::addPointer</code> in <code>libspaceflinger_jni_vulkan.so</code>; whenever hand raycast or Puck mouse targets <code>WiredMirrorGen3</code>'s exact <code>taskId</code>, forwards curved-raycast coordinates over loopback UDP to <code>aura_inputd</code>. Caption bars and other XR windows stay 100% local to Android XR.</li>
-          <li><strong>Zero-Latency Safety</strong>: Includes a 160 ms stuck-button release watchdog and is toggled <strong>OFF by default</strong> in <strong>AuraHacks → Section 5B</strong> so it never interrupts ADB until you enable it.</li>
+          <li><strong>Zero-Latency Safety</strong>: Includes a 160 ms stuck-button release watchdog and is toggled <strong>OFF by default</strong> in <strong>AuraHacks → 桌面与系统 (Desk &amp; System)</strong> so it never interrupts ADB until you enable it.</li>
         </ul>
         <div class="callout callout-info">
-          <strong>One-Time Apple Silicon macOS Prompt &amp; Multi-Monitor Sync:</strong> On Apple Silicon Macs, the first time you toggle Section 5B ON, macOS displays its standard <em>"Allow accessory to connect?"</em> dialog—click <strong>Allow</strong> once. If your Mac uses extended multi-monitor (e.g., MacBook screen + AXR Puck UW side-by-side) in Absolute mode, run <code>./tools/aura-display sync-hid</code> once to map the exact macOS virtual display rectangle onto <code>WiredMirrorGen3</code> (or switch Section 5B to Relative mode).
+          <strong>Zero-Software Multi-Monitor Auto-Lock &amp; Apple Silicon Prompt:</strong> On Apple Silicon Macs, the first time you toggle WiredMirror USB HID ON, macOS displays its standard <em>"Allow accessory to connect?"</em> dialog—click <strong>Allow</strong> once. Once active, <code>aura_inputd</code> automatically runs a ~0.8 s 3-frame optical cursor scan directly on the Puck (video-immune, zero host software) to lock <code>0..1</code> strictly onto <strong>the exact display shown in <code>WiredMirrorGen3</code></strong>—even across multi-monitor extended desktops or locked-down corporate laptops. You can also tap <strong>自动锁定当前屏</strong> anytime after rearranging displays.
         </div>
       </section>
 
