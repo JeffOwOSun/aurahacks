@@ -90,13 +90,11 @@ public class MainActivity extends Activity {
 
     private Switch overviewAirSwitch;
     private Switch overviewHandSwitch;
-    private Switch overviewWalkSwitch;
+    private Switch overviewAutoSleepSwitch;
     private Switch handDisableSwitch;
     private Switch airMouseSwitch;
-    private Switch laserModeSwitch;
+    private Switch autoSleepSwitch;
     private Switch walkSleepSwitch;
-    private Button headFollowBtn;
-    private Button stabilityBtn;
     private Button wmHidModeBtn;
 
     private boolean suppressSwitchEvents = false;
@@ -214,15 +212,9 @@ public class MainActivity extends Activity {
     }
 
     private void runOneTimeMigrations() {
-        if (!Prefs.getBool(this, "migrated_v2_no_headfollow", false)) {
-            Prefs.putBool(this, "migrated_v2_no_headfollow", true);
-            Prefs.putInt(this, Prefs.KEY_HEAD_FOLLOW, 0);
+        if (!Prefs.getBool(this, "migrated_v3_3_laser_default", false)) {
+            Prefs.putBool(this, "migrated_v3_3_laser_default", true);
             Prefs.putBool(this, Prefs.KEY_SHOW_BOUNDS, false);
-        }
-        if (!Prefs.getBool(this, "migrated_v3_input_v2", false)) {
-            Prefs.putBool(this, "migrated_v3_input_v2", true);
-            Prefs.putBool(this, Prefs.KEY_PUCK_BTN_RECENTER, false);
-            Prefs.putBool(this, Prefs.KEY_SHAKE_RECENTER, false);
             Prefs.putBool(this, Prefs.KEY_INPUT_V2, true);
             Prefs.putBool(this, Prefs.KEY_RIGHT_HANDED, true);
             Prefs.putBool(this, Prefs.KEY_HAPTICS_ENABLED, true);
@@ -230,11 +222,13 @@ public class MainActivity extends Activity {
             Prefs.putBool(this, Prefs.KEY_FORCE_PRESS, true);
             Prefs.putInt(this, Prefs.KEY_FORCE_THRESH, 3200);
             Prefs.putBool(this, Prefs.KEY_ROLL_ZOOM, true);
-            Prefs.putBool(this, Prefs.KEY_WALK_SLEEP, true);
             Prefs.putBool(this, Prefs.KEY_SF_FOV_CLAMP, true);
             Prefs.putInt(this, Prefs.KEY_SF_FOV_SCALE, 88);
             Prefs.putBool(this, Prefs.KEY_LASER_MODE, true);
             Prefs.putBool(this, Prefs.KEY_LASER_BEAM, true);
+            Prefs.putBool(this, Prefs.KEY_AUTO_SLEEP, true);
+            Prefs.putBool(this, Prefs.KEY_WALK_SLEEP, false);
+            Prefs.putBool(this, Prefs.KEY_CLAP_TOGGLE, false);
         }
     }
 
@@ -283,19 +277,16 @@ public class MainActivity extends Activity {
         row1.setOrientation(LinearLayout.HORIZONTAL);
         Button btnLra = makeButton("✦ 测试 LRA 马达", Color.rgb(69, 39, 160));
         btnLra.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_TEST_HAPTIC));
-        Button btnRec = makeButton("⌖ 光标回中", Color.rgb(0, 105, 92));
-        btnRec.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_RECENTER_CURSOR));
         Button btnCurve = makeButton("◐ 曲面浮层", Color.rgb(2, 132, 199));
         btnCurve.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_SHOW_CURVE_PANEL));
         addRowButton(row1, btnLra, false);
-        addRowButton(row1, btnRec, true);
         addRowButton(row1, btnCurve, true);
         quickCard.addView(row1);
 
         LinearLayout toggleCard = makeCard(page, "核心开关速览");
         overviewAirSwitch = addSwitch(toggleCard,
-                "启用 Puck 空鼠 / 3DoF 激光指针",
-                "可在左侧「模块一 → 空鼠与 3DoF 激光」切换绝对激光模式与 3D 光束",
+                "启用 Puck 3DoF 绝对激光指针",
+                "腰部手势视角近端渐隐光束 + 触控板 1:1 直滑翻页（自带原生惯性）",
                 Prefs.getBool(this, Prefs.KEY_AIR_MOUSE, true),
                 (v, checked) -> {
                     if (suppressSwitchEvents) return;
@@ -303,13 +294,13 @@ public class MainActivity extends Activity {
                     syncService();
                     refreshStatus();
                 });
-        overviewWalkSwitch = addSwitch(toggleCard,
-                "遛狗 / 竖持自动休眠锁定",
-                "Puck 垂在身侧 (>55°) 或放入口袋 0.3s 锁死空鼠与触控，抬手自动唤醒回中（默认关闭）",
-                Prefs.getBool(this, Prefs.KEY_WALK_SLEEP, false),
+        overviewAutoSleepSwitch = addSwitch(toggleCard,
+                "平放桌面 / 静置自动关闭空鼠（不抢手势）",
+                "平放桌面 0.35s 或未主动移动 1.2s 自动彻底关闭激光并交还手势追踪；拿起即醒",
+                Prefs.getBool(this, Prefs.KEY_AUTO_SLEEP, true),
                 (v, checked) -> {
                     if (suppressSwitchEvents) return;
-                    Prefs.putBool(this, Prefs.KEY_WALK_SLEEP, checked);
+                    Prefs.putBool(this, Prefs.KEY_AUTO_SLEEP, checked);
                     syncService();
                     refreshStatus();
                 });
@@ -330,14 +321,14 @@ public class MainActivity extends Activity {
 
     private LinearLayout buildAirLaserPage() {
         LinearLayout page = makePageRoot(
-                "空鼠与 3DoF 绝对激光指针",
-                "免 Root · Root 3D 光束", COLOR_AMBER,
-                "基于 Puck 200Hz 重力锁定姿态的 1:1 绝对激光指向；Root + SpaceFlinger v3.1 解锁 3D 空间光束与真实光学 FOV 软边界。");
+                "3DoF 绝对激光指针",
+                "默认开启 · 腰部近端光束", COLOR_AMBER,
+                "SpaceFlinger v3.3 统一绝对 3DoF 激光指向：腰部手势视角起射、近端渐隐不挡屏幕、四向过冲即自动校准（无需回中）、平放/静置自动关闭交还手势追踪。");
 
-        LinearLayout cardLaser = makeCard(page, "3DoF 绝对激光指针（200Hz 重力锁定姿态）");
+        LinearLayout cardLaser = makeCard(page, "3DoF 绝对激光与近端渐隐光束");
         airMouseSwitch = addSwitch(cardLaser,
-                "启用 Puck 空鼠 / 激光指针",
-                "Input v2 架构：手腕管光标，整块触控板全权管 2D 滚动、点击与重压",
+                "启用 Puck 3DoF 绝对激光指针（默认开启）",
+                "手腕绝对 3DoF 指向 + 整块触控板直接模拟手指触屏 1:1 丝滑滚动与原生惯性（点按左键 / 重压瞬发右键）",
                 Prefs.getBool(this, Prefs.KEY_AIR_MOUSE, true),
                 (v, checked) -> {
                     if (suppressSwitchEvents) return;
@@ -345,25 +336,15 @@ public class MainActivity extends Activity {
                     syncService();
                     refreshStatus();
                 });
-        laserModeSwitch = addSwitch(cardLaser,
-                "绝对 3DoF 激光指向模式（SpaceFlinger v3.2 AXRIF · Root）",
-                "基于 Puck 200Hz 重力锁定四元数实现 1:1 绝对腕角激光指向；未安装 v3.2 模块时自动安全回退至相对空鼠",
-                Prefs.getBool(this, Prefs.KEY_LASER_MODE, false),
-                (v, checked) -> {
-                    if (suppressSwitchEvents) return;
-                    Prefs.putBool(this, Prefs.KEY_LASER_MODE, checked);
-                    syncService();
-                    refreshStatus();
-                });
         addSwitch(cardLaser,
-                "显示 3D 空间激光束（SpaceFlinger v3.2 Vulkan · Root）",
-                "配合绝对 3DoF 激光模式渲染 3D 光束（悬停青色 / 拖动紫红 / 重压琥珀）",
-                Prefs.getBool(this, Prefs.KEY_LASER_BEAM, false),
+                "显示近端渐隐 3D 激光束（默认开启）",
+                "从腰部/手部位置（眼下 ~52cm）起射，仅显示近端光尾并在距屏幕 35cm+ 处渐隐，绝不遮挡画面文字",
+                Prefs.getBool(this, Prefs.KEY_LASER_BEAM, true),
                 (v, checked) -> {
                     Prefs.putBool(this, Prefs.KEY_LASER_BEAM, checked);
                     syncService();
                 });
-        addSlider(cardLaser, "指向灵敏度 / 角度倍率（绝对模式建议 1.00x = 真实 1:1 激光）", 40, 250,
+        addSlider(cardLaser, "指向角度倍率（1.00x = 真实 1:1 腕角激光）", 40, 250,
                 Math.round(Prefs.getFloat(this, Prefs.KEY_AIR_SENS, 1.0f) * 100f),
                 val -> String.format(Locale.US, "%.2fx", val / 100f),
                 val -> {
@@ -371,11 +352,11 @@ public class MainActivity extends Activity {
                     syncService();
                 });
 
-        LinearLayout cardFov = makeCard(page, "真实光学视野软边界 & 遛狗自动休眠");
+        LinearLayout cardFov = makeCard(page, "视野软边界自动校准 & 静置自动关闭");
         addSwitch(cardFov,
-                "SpaceFlinger 真实光学 FOV 软边界（v3.2 AXRIF · Root）",
-                "视野内 100% 世界锁定抗头动抖动；甩过视野边缘即刻丢弃过冲并微震，反向回拉瞬间即等价回中",
-                Prefs.getBool(this, Prefs.KEY_SF_FOV_CLAMP, false),
+                "真实光学 FOV 软边界 + 四向过冲校准（默认开启）",
+                "上下左右甩到镜片视野边缘即自动吸收过冲（Overshoot = Calibration），反向回拉零死区，无需任何回中手势",
+                Prefs.getBool(this, Prefs.KEY_SF_FOV_CLAMP, true),
                 (v, checked) -> {
                     Prefs.putBool(this, Prefs.KEY_SF_FOV_CLAMP, checked);
                     syncService();
@@ -387,9 +368,19 @@ public class MainActivity extends Activity {
                     Prefs.putInt(this, Prefs.KEY_SF_FOV_SCALE, val);
                     syncService();
                 });
+        autoSleepSwitch = addSwitch(cardFov,
+                "平放桌面 / 未主动移动自动关闭空鼠（默认开启）",
+                "平放桌面 0.35s 或静置 1.2s 彻底关闭激光与光标，绝不抢手势追踪；拿起晃动或轻触触控板瞬间唤醒",
+                Prefs.getBool(this, Prefs.KEY_AUTO_SLEEP, true),
+                (v, checked) -> {
+                    if (suppressSwitchEvents) return;
+                    Prefs.putBool(this, Prefs.KEY_AUTO_SLEEP, checked);
+                    syncService();
+                    refreshStatus();
+                });
         walkSleepSwitch = addSwitch(cardFov,
-                "遛狗 / 竖持自动休眠锁定（空鼠 + 触控双锁 · 默认关闭）",
-                "Puck 垂在身侧 (>55°) 或放入口袋 0.3s 锁死输入并轻震；抬手放平 0.2s 唤醒并居中",
+                "遛狗 / 竖持兜内触控双锁（默认关闭）",
+                "Puck 垂在身侧 (>55°) 或放入口袋 0.3s 同时锁死触控板防兜内误触；抬手放平自动解锁",
                 Prefs.getBool(this, Prefs.KEY_WALK_SLEEP, false),
                 (v, checked) -> {
                     if (suppressSwitchEvents) return;
@@ -398,20 +389,7 @@ public class MainActivity extends Activity {
                     refreshStatus();
                 });
 
-        Button recBtn = makeButton("⌖ 立即居中校准激光 / 空鼠光标", Color.rgb(0, 105, 92));
-        recBtn.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_RECENTER_CURSOR));
-        addFullButton(cardFov, recBtn);
-
-        LinearLayout cardAdv = makeCard(page, "高级调校与兼容选项");
-        stabilityBtn = makeButton(stabilityLabel(Prefs.getInt(this, Prefs.KEY_STABILITY, 2)), Color.rgb(38, 70, 95));
-        stabilityBtn.setOnClickListener(v -> {
-            int next = (Prefs.getInt(this, Prefs.KEY_STABILITY, 2) + 1) % 4;
-            Prefs.putInt(this, Prefs.KEY_STABILITY, next);
-            stabilityBtn.setText(stabilityLabel(next));
-            syncService();
-        });
-        addFullButton(cardAdv, stabilityBtn);
-
+        LinearLayout cardAdv = makeCard(page, "基础偏置选项");
         addSwitch(cardAdv,
                 "仅手指触碰触控板时激活（离手冻结）",
                 "开启后手指轻放才瞄准，抬手立即冻结",
@@ -423,46 +401,6 @@ public class MainActivity extends Activity {
         addSwitch(cardAdv, "反转垂直轴 (Y)", "",
                 Prefs.getBool(this, Prefs.KEY_INVERT_Y, false),
                 (v, c) -> { Prefs.putBool(this, Prefs.KEY_INVERT_Y, c); syncService(); });
-        addSwitch(cardAdv,
-                "手腕翻转暂停/恢复（Flip-to-Pause）",
-                "朝下翻扣约 0.2 秒再翻回正面以暂停/恢复空鼠",
-                Prefs.getBool(this, Prefs.KEY_FLIP_PAUSE, true),
-                (v, c) -> { Prefs.putBool(this, Prefs.KEY_FLIP_PAUSE, c); syncService(); });
-        addSwitch(cardAdv,
-                "甩腕摇晃回中（默认关闭以防误触）",
-                "推荐改用视野边缘过冲回拉或双次重压回中",
-                Prefs.getBool(this, Prefs.KEY_SHAKE_RECENTER, false),
-                (v, c) -> { Prefs.putBool(this, Prefs.KEY_SHAKE_RECENTER, c); syncService(); });
-        addSwitch(cardAdv,
-                "Puck 物理音量键回中（默认关闭以保留原生音量键）",
-                "默认不接管侧边音量键；有盲操需要可自行打开",
-                Prefs.getBool(this, Prefs.KEY_PUCK_BTN_RECENTER, false),
-                (v, c) -> { Prefs.putBool(this, Prefs.KEY_PUCK_BTN_RECENTER, c); syncService(); });
-
-        headFollowBtn = makeButton(headFollowLabel(Prefs.getInt(this, Prefs.KEY_HEAD_FOLLOW, 0)), Color.rgb(55, 71, 79));
-        headFollowBtn.setOnClickListener(v -> {
-            int next = (Prefs.getInt(this, Prefs.KEY_HEAD_FOLLOW, 0) + 1) % 3;
-            Prefs.putInt(this, Prefs.KEY_HEAD_FOLLOW, next);
-            headFollowBtn.setText(headFollowLabel(next));
-            syncService();
-            refreshStatus();
-        });
-        addFullButton(cardAdv, headFollowBtn);
-
-        addSwitch(cardAdv,
-                "备用软件视野限位（SpaceFlinger 未生效时自动接管）",
-                "在未刷入 Hook 5 时提供内置软件边界与边缘微震",
-                Prefs.getBool(this, Prefs.KEY_VIEWPORT_CLAMP, true),
-                (v, c) -> { Prefs.putBool(this, Prefs.KEY_VIEWPORT_CLAMP, c); syncService(); });
-        addSlider(cardAdv, "备用软件视野框比例", 55, 140,
-                Prefs.getInt(this, Prefs.KEY_VIEWPORT_SCALE, 100),
-                val -> val + "%",
-                val -> { Prefs.putInt(this, Prefs.KEY_VIEWPORT_SCALE, val); syncService(); });
-        addSwitch(cardAdv,
-                "调试：投射视野边界框",
-                "平时建议保持关闭",
-                Prefs.getBool(this, Prefs.KEY_SHOW_BOUNDS, false),
-                (v, c) -> { Prefs.putBool(this, Prefs.KEY_SHOW_BOUNDS, c); syncService(); });
 
         return page;
     }
@@ -471,26 +409,26 @@ public class MainActivity extends Activity {
         LinearLayout page = makePageRoot(
                 "Input v2 触控与 LRA 线性马达",
                 "免 Root / Root LRA", COLOR_AMBER,
-                "整板无分区 2D 惯性滚动、IQS9150 Z 轴压力重压层 + 旋腕缩放表冠、边缘掌心防误触，以及 Root 硬件 233Hz HV-LRA 线性马达反馈。");
+                "整板无分区 90Hz 原生触控滑屏（带系统原生跟手 + 惯性回弹）、IQS9150 Z 轴压力 0ms 瞬发右键 + 旋腕缩放表冠、边缘掌心防误触，以及 Root 硬件 233Hz HV-LRA 线性马达反馈。");
 
         LinearLayout cardLra = makeCard(page, "PM8550B 233Hz HV-LRA 线性马达触觉反馈");
         addSwitch(cardLra,
                 "启用原生内核 LRA 线性马达震动",
-                "直通 /dev/input/event* 硬件原语（绕过 Android XR 系统 TOUCH 屏蔽）：点击咔嗒 / 滚动棘轮 / 重压按压 / 撞墙微震 / 回中双震",
+                "直通 /dev/input/event* 硬件原语（绕过 Android XR 系统 TOUCH 屏蔽）：点击咔嗒 / 滚动棘轮 / 重压按压 / 撞墙微震",
                 Prefs.getBool(this, Prefs.KEY_HAPTICS_ENABLED, true),
                 (v, c) -> { Prefs.putBool(this, Prefs.KEY_HAPTICS_ENABLED, c); syncService(); });
         addSlider(cardLra, "LRA 触觉强度", 10, 100,
                 Prefs.getInt(this, Prefs.KEY_HAPTICS_STRENGTH, 75),
                 val -> val + "%",
                 val -> { Prefs.putInt(this, Prefs.KEY_HAPTICS_STRENGTH, val); syncService(); });
-        Button testHapBtn = makeButton("✦ 测试 LRA 线性马达手感（Tick → Click → Thud → 回中双震）", Color.rgb(69, 39, 160));
+        Button testHapBtn = makeButton("✦ 测试 LRA 线性马达手感（Tick → Click → Thud）", Color.rgb(69, 39, 160));
         testHapBtn.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_TEST_HAPTIC));
         addFullButton(cardLra, testHapBtn);
 
         LinearLayout cardForce = makeCard(page, "Z 轴压力重压层 & 旋腕缩放表冠（IQS9150 实时校准）");
         addSwitch(cardForce,
-                "启用 Z 轴压力重压层（单次重压右键 / 双次重压回中）",
-                "达到压力阈值触发假按键震感并冻结光标防漂移，松手即右键；连重压两次 1 帧回中",
+                "启用 Z 轴压力重压层（0ms 瞬发右键 / 旋腕缩放）",
+                "达到压力阈值触发假按键震感并冻结激光防漂移，松手瞬间触发右键（无等待延迟）；按住并旋腕即可缩放",
                 Prefs.getBool(this, Prefs.KEY_FORCE_PRESS, true),
                 (v, c) -> { Prefs.putBool(this, Prefs.KEY_FORCE_PRESS, c); syncService(); });
         addSwitch(cardForce,
@@ -520,10 +458,10 @@ public class MainActivity extends Activity {
                 String::valueOf,
                 val -> { Prefs.putInt(this, Prefs.KEY_FORCE_THRESH, val); syncService(); refreshStatus(); });
 
-        LinearLayout cardPad = makeCard(page, "Input v2 无分区触控板 & 掌心防误触");
+        LinearLayout cardPad = makeCard(page, "Input v2 无分区触控板 & 原生触控滑屏");
         addInfoText(cardPad,
-                "• 轻触层：全板单指滑动 = 2D 惯性滚动（带飞轮微震） · 轻点 = 左键 · 点一下再按住 = 拖动\n"
-                        + "• 重压层：单次重压松手 = 右键 · 重压+旋腕 = 缩放表冠 · 快速双次重压 = 回中\n"
+                "• 轻触层：全板单指滑动 = 90Hz 原生触控滑屏（跟手 + 原生惯性，Mac 投屏窗口自动切为平滑滚轮） · 轻点 = 左键 · 点一下再按住 = 拖动\n"
+                        + "• 重压层：单次重压松手 = 0ms 瞬发右键 · 重压+旋腕 = 缩放表冠\n"
                         + "• 掌心防误触：右手模式右侧大鱼际死区更宽、左侧全展开",
                 12.2f, Color.rgb(185, 220, 245));
 
@@ -534,7 +472,7 @@ public class MainActivity extends Activity {
                 (v, c) -> { Prefs.putBool(this, Prefs.KEY_CUSTOM_PAD, c); syncService(); });
         addSwitch(cardPad,
                 "启用 Input v2 无分区正交交互（推荐）",
-                "取消难够的侧边/底边滑条，整块板全权 2D 滚动；关闭可切回旧版分区布局",
+                "取消难够的侧边/底边滑条，整块板全权 90Hz 触控滑屏；关闭可切回旧版分区布局",
                 Prefs.getBool(this, Prefs.KEY_INPUT_V2, true),
                 (v, c) -> { Prefs.putBool(this, Prefs.KEY_INPUT_V2, c); syncService(); });
         addSwitch(cardPad,
@@ -1017,16 +955,16 @@ public class MainActivity extends Activity {
         boolean daemonOk = AuraService.isDaemonConnected;
         boolean handOff = HandGestureHelper.isHandGesturesDisabled(this);
         boolean airOn = Prefs.getBool(this, Prefs.KEY_AIR_MOUSE, true);
-        boolean laserOn = Prefs.getBool(this, Prefs.KEY_LASER_MODE, false);
+        boolean autoSleepOn = Prefs.getBool(this, Prefs.KEY_AUTO_SLEEP, true);
         boolean walkOn = Prefs.getBool(this, Prefs.KEY_WALK_SLEEP, false);
 
         syncSwitchQuiet(handDisableSwitch, handOff);
         syncSwitchQuiet(overviewHandSwitch, handOff);
         syncSwitchQuiet(airMouseSwitch, airOn);
-        syncSwitchQuiet(laserModeSwitch, laserOn);
         syncSwitchQuiet(overviewAirSwitch, airOn);
+        syncSwitchQuiet(autoSleepSwitch, autoSleepOn);
+        syncSwitchQuiet(overviewAutoSleepSwitch, autoSleepOn);
         syncSwitchQuiet(walkSleepSwitch, walkOn);
-        syncSwitchQuiet(overviewWalkSwitch, walkOn);
 
         if (sidebarBadgeText != null) {
             String badge = (daemonOk ? "● daemon 已连" : "○ 未连接")
@@ -1041,12 +979,12 @@ public class MainActivity extends Activity {
             airLabel = "关（纯触控板）";
         } else if (AuraService.isWalkSleeping) {
             airLabel = "⏸ 竖持休眠锁定";
-        } else if (AuraService.isFlipPaused) {
-            airLabel = "⏸ 已翻转暂停";
-        } else if (laserOn) {
-            airLabel = AuraService.isSfFovHookActive ? "3DoF 绝对激光 + 3D光束 ✓" : "3DoF 1:1 绝对指向";
+        } else if (AuraService.isAutoSleeping) {
+            airLabel = "FLAT_DESK".equals(AuraService.autoSleepReason)
+                    ? "⏸ 平放桌面休眠（手势可用）"
+                    : "⏸ 静置自动休眠（手势可用）";
         } else {
-            airLabel = "相对空鼠 · 防抖" + stabilityShort(Prefs.getInt(this, Prefs.KEY_STABILITY, 2));
+            airLabel = AuraService.isSfFovHookActive ? "3DoF 绝对激光 + 近端光束 ✓" : "3DoF 绝对指向";
         }
 
         String txt = (daemonOk ? "● aura_inputd 已连接" : "○ 等待 aura_inputd 守护进程")
@@ -1089,7 +1027,7 @@ public class MainActivity extends Activity {
             rootDiagText.setText(
                     "• 守护进程 aura_inputd：" + (daemonOk ? "已连接（127.0.0.1:19837）✓" : "未连接 — 请运行 ./install_prebuilt.sh 启动")
                             + "\n• PM8550B LRA 线性马达：" + (AuraService.isLraHardwareReady ? "233Hz 硬件原语就绪 ✓" : "待 Root 权限或未就绪")
-                            + "\n• SpaceFlinger 光学 FOV / 3D 光束：" + (AuraService.isSfFovHookActive ? "v3.1 已激活 ✓" : "未检测到模块（软件兼容模式）")
+                            + "\n• SpaceFlinger v3.3 绝对激光 / 触屏滑屏：" + (AuraService.isSfFovHookActive ? "v3.3 已激活 ✓" : "未检测到模块（软件兼容模式）")
                             + "\n• 浮窗权限 (SYSTEM_ALERT_WINDOW)：" + (overlayOk ? "已授予 ✓" : "未授予 ✗")
                             + "\n• 头动随行无障碍 HUD 层：" + (headFollowOk ? "已激活 (0.68m 随行) ✓" : "待启用（运行安装脚本可自动开启）")
                             + "\n• 系统设置权限 (WRITE_SETTINGS)：" + (writeOk ? "已授予 ✓" : "未授予 ✗")
@@ -1108,30 +1046,6 @@ public class MainActivity extends Activity {
         return (mode == 0)
                 ? "模式：绝对定位（自动锁当前屏 · 点此切换）"
                 : "模式：相对鼠标（触摸板推光标 · 点此切换）";
-    }
-
-    private String stabilityShort(int lvl) {
-        switch (lvl) {
-            case 0: return "关";
-            case 1: return "轻";
-            case 3: return "强";
-            default: return "均衡";
-        }
-    }
-
-    private String stabilityLabel(int lvl) {
-        switch (lvl) {
-            case 0: return "相对空鼠点击防抖：关闭（原始零延迟 · 点此切换）";
-            case 1: return "相对空鼠点击防抖：轻度（点此切换）";
-            case 3: return "相对空鼠点击防抖：强力（点此切换）";
-            default: return "相对空鼠点击防抖：均衡（推荐 · 点此切换）";
-        }
-    }
-
-    private String headFollowLabel(int mode) {
-        if (mode == 1) return "旧版鼠标随眼模式：1:1 随头动跟随（实验性 · 点此关闭）";
-        if (mode == 2) return "旧版鼠标随眼模式：仅视野边缘拖带（实验性 · 点此关闭）";
-        return "旧版鼠标随眼模式：已关闭 · 原生空间鼠标（推荐 · 点此切换）";
     }
 
     private void syncService() {

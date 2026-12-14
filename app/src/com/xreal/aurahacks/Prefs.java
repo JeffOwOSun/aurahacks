@@ -13,14 +13,8 @@ public final class Prefs {
     public static final String KEY_TOUCH_CLUTCH = "air_mouse_touch_clutch";
     public static final String KEY_INVERT_X = "air_mouse_invert_x";
     public static final String KEY_INVERT_Y = "air_mouse_invert_y";
-    public static final String KEY_VIEWPORT_CLAMP = "air_mouse_viewport_clamp";
-    public static final String KEY_VIEWPORT_SCALE = "air_mouse_viewport_scale";
+    public static final String KEY_AUTO_SLEEP = "air_mouse_auto_sleep";
     public static final String KEY_SHOW_BOUNDS = "air_mouse_show_bounds";
-    public static final String KEY_HEAD_FOLLOW = "air_mouse_head_follow";
-    public static final String KEY_SHAKE_RECENTER = "air_mouse_shake_recenter";
-    public static final String KEY_PUCK_BTN_RECENTER = "puck_btn_recenter";
-    public static final String KEY_FLIP_PAUSE = "air_mouse_flip_pause";
-    public static final String KEY_STABILITY = "air_mouse_stability";
     public static final String KEY_MULTI_AUDIO = "multi_audio_focus";
     public static final String KEY_BYPASS_CHARGING = "bypass_charging_enabled";
     public static final String KEY_BYPASS_LIMIT = "bypass_charging_limit";

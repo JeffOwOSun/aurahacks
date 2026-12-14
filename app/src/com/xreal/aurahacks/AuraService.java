@@ -56,7 +56,6 @@ public class AuraService extends Service implements SensorEventListener {
     public static final String ACTION_SYNC_CONFIG = "com.xreal.aurahacks.SYNC_CONFIG";
     public static final String ACTION_PREVIEW_HUD = "com.xreal.aurahacks.PREVIEW_HUD";
     public static final String ACTION_PREVIEW_TOUCHPAD = "com.xreal.aurahacks.PREVIEW_TOUCHPAD";
-    public static final String ACTION_RECENTER_CURSOR = "com.xreal.aurahacks.RECENTER_CURSOR";
     public static final String ACTION_TEST_HAPTIC = "com.xreal.aurahacks.TEST_HAPTIC";
     public static final String ACTION_SET_HAND = "com.xreal.aurahacks.SET_HAND";
     public static final String EXTRA_DISABLE_HAND = "disable_hand";
@@ -79,9 +78,9 @@ public class AuraService extends Service implements SensorEventListener {
     public static volatile boolean isRunning = false;
     public static volatile boolean isDaemonConnected = false;
     public static volatile String activeGyroName = "未初始化";
-    public static volatile String activeHeadGyroName = "未连接";
     public static volatile String lastGestureLabel = "-";
-    public static volatile boolean isFlipPaused = false;
+    public static volatile boolean isAutoSleeping = true;
+    public static volatile String autoSleepReason = "IDLE";
     public static volatile boolean isWalkSleeping = false;
     public static volatile boolean isLraHardwareReady = false;
     public static volatile boolean isSfFovHookActive = false;
@@ -157,9 +156,6 @@ public class AuraService extends Service implements SensorEventListener {
     private Sensor puckAccel;
     private Sensor puckGameRot;
     private Sensor puckProximity;
-    private Sensor headGyro;
-    private Sensor headAccel;
-    private SensorManager.DynamicSensorCallback dynamicSensorCb;
     private AudioManager audioManager;
     private Vibrator vibrator;
     private OverlayManager overlayManager;
@@ -167,11 +163,12 @@ public class AuraService extends Service implements SensorEventListener {
     private final PanelState.StreamBuilder panelStream = new PanelState.StreamBuilder();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    // Gravity-compensated Air Mouse & Absolute 3DoF Laser Pointer state (Puck IMU)
+    // Gravity-locked Absolute 3DoF Laser Pointer & Activity-Gated Auto-Sleep state (Puck IMU)
     private final float[] gravity = new float[]{0f, 0f, 9.81f};
     private boolean hasGravity = false;
+    private volatile float latestNgz = 1.0f;
+    private volatile float latestGyroMag = 0f;
     private long lastGyroNs = 0;
-    private float accX = 0f, accY = 0f;
     private float accRollMdeg = 0f;
     private final AtomicInteger pendingDx = new AtomicInteger(0);
     private final AtomicInteger pendingDy = new AtomicInteger(0);
@@ -182,59 +179,26 @@ public class AuraService extends Service implements SensorEventListener {
     private boolean hasLastAbsAngle = false;
     private double lastAbsYawRad = 0.0, lastAbsPitchRad = 0.0;
     private float absAccX = 0f, absAccY = 0f;
+    private final AirMouseActivityGate activityGate = new AirMouseActivityGate();
 
-    // Walking / Dog-Walking Vertical Auto-Sleep & Pocket Proximity state
-    private volatile boolean cfgWalkSleep = true;
+    // Activity Auto-Sleep + Optional Walking Vertical Sleep & Touchpad State
+    private volatile boolean cfgAutoSleep = true;
+    private volatile boolean cfgWalkSleep = false;
     private volatile boolean cfgInputV2 = true;
     private volatile boolean cfgRightHanded = true;
     private volatile boolean cfgRollZoom = true;
     private volatile boolean cfgLaserMode = true;
     private volatile boolean proxNear = false;
+    private volatile boolean padTouchActive = false;
     private long walkSleepCondSinceMs = 0L;
     private long walkWakeCondSinceMs = 0L;
     private long lastPressUiNotifyMs = 0L;
-
-    // Single-handed wrist-flick / shake-to-recenter detector on 200Hz Puck gyro
-    private int lastShakeDir = 0;
-    private int shakeReversals = 0;
-    private long lastShakePeakMs = 0;
-    private long lastShakeTriggerMs = 0;
-    private volatile boolean isDraggingNow = false;
-
-    // AuraPointer-inspired Flip-to-Pause & 4-level Click Stabilization state
-    private final FlipGesture flipGesture = new FlipGesture();
-    private volatile boolean flipHolding = false;
-    private static final double[] HOLD_RADIUS = {
-            0.0, Math.toRadians(0.13), Math.toRadians(0.32), Math.toRadians(0.65)
-    };
-    private static final double[] SLOW_RESPONSE_SEC = {0.0, 0.018, 0.036, 0.055};
-    private double lagYaw = 0.0, lagPitch = 0.0;
-    private double heldYaw = 0.0, heldPitch = 0.0;
-    private boolean reanchorAfterTurn = false;
-    private long quietNanos = 0L;
-    private int prevStabilityLevel = -1;
-
-    // Glasses Head IMU state (for 1:1 eye-locked / edge-drag cursor compensation)
-    private final float[] headGravity = new float[]{0f, 9.81f, 0f};
-    private boolean hasHeadGravity = false;
-    private int headAccelLogCount = 0;
-    private int headGyroLogCount = 0;
-    private final float[] headGyroBias = new float[]{0f, 0f, 0f};
-    private boolean hasHeadBias = false;
-    private long lastHeadGyroNs = 0;
-    private float headAccX = 0f, headAccY = 0f;
-    private final AtomicInteger pendingHeadDx = new AtomicInteger(0);
-    private final AtomicInteger pendingHeadDy = new AtomicInteger(0);
 
     // Cached config for lock-free sensor thread access
     private volatile boolean cfgAirMouse = true;
     private volatile float cfgAirSens = 1.0f;
     private volatile boolean cfgInvX = false;
     private volatile boolean cfgInvY = false;
-    private volatile int cfgHeadFollow = 0; // 0=off (default), 1=1:1 eye-locked, 2=edge-drag
-    private volatile boolean cfgShakeRecenter = true;
-    private volatile boolean cfgFlipPause = true;
-    private volatile int cfgStability = 2; // 0=Off, 1=Light, 2=Balanced(default), 3=Strong
     private volatile boolean cfgHandDisabled = false;
     private volatile long lastMouseBounceMs = 0L;
 
@@ -296,17 +260,10 @@ public class AuraService extends Service implements SensorEventListener {
             Log.w(TAG, "registerContentObserver(input_pointer) failed", t);
         }
 
-        // One-time migration: turn off head-follow & persistent debug yellow box so
-        // TouchpadOverlayView auto-hides on lift and re-anchors to current 6DoF head pose!
-        if (!Prefs.getBool(this, "migrated_v2_no_headfollow", false)) {
-            Prefs.putBool(this, "migrated_v2_no_headfollow", true);
-            Prefs.putInt(this, Prefs.KEY_HEAD_FOLLOW, 0);
+        // One-time v3.3 migration: Absolute 3DoF Laser + Proximal Beam + Optical FOV Leash + Auto-Sleep ALL ON by default!
+        if (!Prefs.getBool(this, "migrated_v3_3_laser_default", false)) {
+            Prefs.putBool(this, "migrated_v3_3_laser_default", true);
             Prefs.putBool(this, Prefs.KEY_SHOW_BOUNDS, false);
-        }
-        if (!Prefs.getBool(this, "migrated_v3_input_v2", false)) {
-            Prefs.putBool(this, "migrated_v3_input_v2", true);
-            Prefs.putBool(this, Prefs.KEY_PUCK_BTN_RECENTER, false);
-            Prefs.putBool(this, Prefs.KEY_SHAKE_RECENTER, false);
             Prefs.putBool(this, Prefs.KEY_INPUT_V2, true);
             Prefs.putBool(this, Prefs.KEY_RIGHT_HANDED, true);
             Prefs.putBool(this, Prefs.KEY_HAPTICS_ENABLED, true);
@@ -314,20 +271,11 @@ public class AuraService extends Service implements SensorEventListener {
             Prefs.putBool(this, Prefs.KEY_FORCE_PRESS, true);
             Prefs.putInt(this, Prefs.KEY_FORCE_THRESH, 3200);
             Prefs.putBool(this, Prefs.KEY_ROLL_ZOOM, true);
-            Prefs.putBool(this, Prefs.KEY_WALK_SLEEP, false);
-            Prefs.putBool(this, Prefs.KEY_SF_FOV_CLAMP, false);
+            Prefs.putBool(this, Prefs.KEY_SF_FOV_CLAMP, true);
             Prefs.putInt(this, Prefs.KEY_SF_FOV_SCALE, 88);
-            Prefs.putBool(this, Prefs.KEY_LASER_MODE, false);
-            Prefs.putBool(this, Prefs.KEY_LASER_BEAM, false);
-            Prefs.putBool(this, Prefs.KEY_CLAP_TOGGLE, false);
-        }
-        // One-time safe-default migration: CPM XRMouseDevice bypasses SpaceFlinger MouseDevice::updateState,
-        // so 3DoF laser mode & clap_toggle must default OFF so hand cursor & gyro Air Mouse always work!
-        if (!Prefs.getBool(this, "migrated_v3_1_safe_defaults", false)) {
-            Prefs.putBool(this, "migrated_v3_1_safe_defaults", true);
-            Prefs.putBool(this, Prefs.KEY_LASER_MODE, false);
-            Prefs.putBool(this, Prefs.KEY_LASER_BEAM, false);
-            Prefs.putBool(this, Prefs.KEY_SF_FOV_CLAMP, false);
+            Prefs.putBool(this, Prefs.KEY_LASER_MODE, true);
+            Prefs.putBool(this, Prefs.KEY_LASER_BEAM, true);
+            Prefs.putBool(this, Prefs.KEY_AUTO_SLEEP, true);
             Prefs.putBool(this, Prefs.KEY_WALK_SLEEP, false);
             Prefs.putBool(this, Prefs.KEY_CLAP_TOGGLE, false);
         }
@@ -366,8 +314,6 @@ public class AuraService extends Service implements SensorEventListener {
             showCurrentTempleHud();
         } else if (ACTION_PREVIEW_TOUCHPAD.equals(action)) {
             overlayManager.previewTouchpad();
-        } else if (ACTION_RECENTER_CURSOR.equals(action)) {
-            enqueueCmd("RECENTER_CURSOR");
         } else if (ACTION_TEST_HAPTIC.equals(action)) {
             enqueueCmd("HAPTIC test");
         } else if (ACTION_SET_HAND.equals(action) && intent != null) {
@@ -431,9 +377,6 @@ public class AuraService extends Service implements SensorEventListener {
         try {
             if (sensorManager != null) {
                 sensorManager.unregisterListener(this);
-                if (dynamicSensorCb != null) {
-                    sensorManager.unregisterDynamicSensorCallback(dynamicSensorCb);
-                }
             }
         } catch (Throwable ignored) {}
         closeSocketQuietly();
@@ -529,72 +472,6 @@ public class AuraService extends Service implements SensorEventListener {
             sensorManager.registerListener(this, puckProximity, SensorManager.SENSOR_DELAY_NORMAL);
             Log.i(TAG, "Registered Puck proximity: " + puckProximity.getName() + " maxRange=" + puckProximity.getMaximumRange());
         }
-
-        attachHeadSensors();
-        if (sensorManager.isDynamicSensorDiscoverySupported()) {
-            dynamicSensorCb = new SensorManager.DynamicSensorCallback() {
-                @Override
-                public void onDynamicSensorConnected(Sensor sensor) {
-                    tryAttachHeadSensor(sensor);
-                }
-
-                @Override
-                public void onDynamicSensorDisconnected(Sensor sensor) {
-                    if (sensor == headGyro) {
-                        headGyro = null;
-                        activeHeadGyroName = "已断开";
-                        notifyUi();
-                    } else if (sensor == headAccel) {
-                        headAccel = null;
-                    }
-                }
-            };
-            sensorManager.registerDynamicSensorCallback(dynamicSensorCb, mainHandler);
-        }
-    }
-
-    private void attachHeadSensors() {
-        try {
-            List<Sensor> dyn = sensorManager.getDynamicSensorList(Sensor.TYPE_ALL);
-            for (Sensor s : dyn) {
-                tryAttachHeadSensor(s);
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "getDynamicSensorList failed", t);
-        }
-        // Fallback scan in standard uncalibrated lists
-        if (headGyro == null) {
-            for (Sensor s : sensorManager.getSensorList(Sensor.TYPE_GYROSCOPE_UNCALIBRATED)) {
-                tryAttachHeadSensor(s);
-            }
-        }
-        if (headAccel == null) {
-            for (Sensor s : sensorManager.getSensorList(Sensor.TYPE_ACCELEROMETER_UNCALIBRATED)) {
-                tryAttachHeadSensor(s);
-            }
-        }
-    }
-
-    private void tryAttachHeadSensor(Sensor s) {
-        if (s == null) return;
-        String name = s.getName().toLowerCase(Locale.US);
-        int type = s.getType();
-        if (headGyro == null && name.contains("main gyroscope")
-                && (type == Sensor.TYPE_GYROSCOPE_UNCALIBRATED || type == Sensor.TYPE_GYROSCOPE)) {
-            headGyro = s;
-            lastHeadGyroNs = 0;
-            headGyroLogCount = 0;
-            boolean ok = sensorManager.registerListener(this, headGyro, 5000);
-            activeHeadGyroName = ok ? (s.getName() + " ✓") : "注册失败";
-            Log.i(TAG, "Registered Glasses Head Gyro: " + s.getName() + " ok=" + ok);
-            notifyUi();
-        } else if (headAccel == null && name.contains("main accelerometer")
-                && (type == Sensor.TYPE_ACCELEROMETER_UNCALIBRATED || type == Sensor.TYPE_ACCELEROMETER)) {
-            headAccel = s;
-            headAccelLogCount = 0;
-            boolean ok = sensorManager.registerListener(this, headAccel, SensorManager.SENSOR_DELAY_GAME);
-            Log.i(TAG, "Registered Glasses Head Accel: " + s.getName() + " ok=" + ok);
-        }
     }
 
     private void reloadCachedPrefs() {
@@ -602,21 +479,20 @@ public class AuraService extends Service implements SensorEventListener {
         cfgAirSens = Prefs.getFloat(this, Prefs.KEY_AIR_SENS, 1.0f);
         cfgInvX = Prefs.getBool(this, Prefs.KEY_INVERT_X, false);
         cfgInvY = Prefs.getBool(this, Prefs.KEY_INVERT_Y, false);
-        cfgHeadFollow = Prefs.getInt(this, Prefs.KEY_HEAD_FOLLOW, 0);
-        cfgShakeRecenter = Prefs.getBool(this, Prefs.KEY_SHAKE_RECENTER, false);
-        cfgFlipPause = Prefs.getBool(this, Prefs.KEY_FLIP_PAUSE, true);
-        cfgStability = Math.max(0, Math.min(3, Prefs.getInt(this, Prefs.KEY_STABILITY, 2)));
         cfgHandDisabled = HandGestureHelper.isHandGesturesDisabled(this);
         cfgInputV2 = Prefs.getBool(this, Prefs.KEY_INPUT_V2, true);
         cfgRightHanded = Prefs.getBool(this, Prefs.KEY_RIGHT_HANDED, true);
         cfgRollZoom = Prefs.getBool(this, Prefs.KEY_ROLL_ZOOM, true);
+        cfgAutoSleep = Prefs.getBool(this, Prefs.KEY_AUTO_SLEEP, true);
         cfgWalkSleep = Prefs.getBool(this, Prefs.KEY_WALK_SLEEP, false);
-        cfgLaserMode = Prefs.getBool(this, Prefs.KEY_LASER_MODE, false);
+        cfgLaserMode = Prefs.getBool(this, Prefs.KEY_LASER_MODE, true);
         activeHzMode = Prefs.getString(this, Prefs.KEY_REFRESH_MODE, "auto");
-        if (!cfgFlipPause && isFlipPaused) {
-            isFlipPaused = false;
-            flipHolding = false;
-            flipGesture.reset();
+        if (!cfgAirMouse && activityGate.isActive()) {
+            activityGate.resetToSleeping(lastAbsYawRad, lastAbsPitchRad);
+            isAutoSleeping = true;
+            autoSleepReason = "OFF";
+            hasNewLaserPose.set(false);
+            enqueueCmd("L_SLEEP");
         }
         if (!cfgWalkSleep && isWalkSleeping) {
             isWalkSleeping = false;
@@ -641,18 +517,15 @@ public class AuraService extends Service implements SensorEventListener {
         enqueueCmd(String.format(Locale.US, "CFG scroll_sens %.2f", Prefs.getFloat(this, Prefs.KEY_SCROLL_SENS, 1.0f)));
         enqueueCmd("CFG invert_scroll " + (Prefs.getBool(this, Prefs.KEY_INVERT_SCROLL, false) ? 1 : 0));
         enqueueCmd("CFG scroll_inertia " + (Prefs.getBool(this, Prefs.KEY_SCROLL_INERTIA, true) ? 1 : 0));
-        enqueueCmd("CFG viewport_clamp " + (Prefs.getBool(this, Prefs.KEY_VIEWPORT_CLAMP, true) ? 1 : 0));
-        enqueueCmd("CFG head_follow " + Prefs.getInt(this, Prefs.KEY_HEAD_FOLLOW, 0));
-        enqueueCmd("CFG puck_btn_recenter " + (Prefs.getBool(this, Prefs.KEY_PUCK_BTN_RECENTER, false) ? 1 : 0));
         enqueueCmd("CFG haptics_enabled " + (Prefs.getBool(this, Prefs.KEY_HAPTICS_ENABLED, true) ? 1 : 0));
         enqueueCmd("CFG haptics_strength " + Prefs.getInt(this, Prefs.KEY_HAPTICS_STRENGTH, 75));
         enqueueCmd("CFG force_press " + (Prefs.getBool(this, Prefs.KEY_FORCE_PRESS, true) ? 1 : 0));
         enqueueCmd("CFG force_thresh " + Prefs.getInt(this, Prefs.KEY_FORCE_THRESH, 3200));
         enqueueCmd("CFG roll_zoom " + (Prefs.getBool(this, Prefs.KEY_ROLL_ZOOM, true) ? 1 : 0));
-        enqueueCmd("CFG sf_fov_clamp " + (Prefs.getBool(this, Prefs.KEY_SF_FOV_CLAMP, false) ? 1 : 0));
+        enqueueCmd("CFG sf_fov_clamp " + (Prefs.getBool(this, Prefs.KEY_SF_FOV_CLAMP, true) ? 1 : 0));
         enqueueCmd("CFG sf_fov_scale " + Prefs.getInt(this, Prefs.KEY_SF_FOV_SCALE, 88));
-        enqueueCmd("CFG laser_mode " + (Prefs.getBool(this, Prefs.KEY_LASER_MODE, false) ? 1 : 0));
-        enqueueCmd("CFG laser_beam " + (Prefs.getBool(this, Prefs.KEY_LASER_BEAM, false) ? 1 : 0));
+        enqueueCmd("CFG laser_mode " + (Prefs.getBool(this, Prefs.KEY_LASER_MODE, true) ? 1 : 0));
+        enqueueCmd("CFG laser_beam " + (Prefs.getBool(this, Prefs.KEY_LASER_BEAM, true) ? 1 : 0));
         enqueueCmd(String.format(Locale.US, "CFG laser_sens %.2f", Prefs.getFloat(this, Prefs.KEY_AIR_SENS, 1.0f)));
         enqueueCmd("CFG clap_toggle " + (Prefs.getBool(this, Prefs.KEY_CLAP_TOGGLE, false) ? 1 : 0));
         enqueueCmd("MULTI_AUDIO " + (Prefs.getBool(this, Prefs.KEY_MULTI_AUDIO, true) ? 1 : 0));
@@ -662,11 +535,6 @@ public class AuraService extends Service implements SensorEventListener {
         enqueueCmd("WM_HID " + (Prefs.getBool(this, Prefs.KEY_WM_HID_ENABLED, false) ? 1 : 0));
         enqueueCmd("WM_HID_MODE " + Prefs.getInt(this, Prefs.KEY_WM_HID_MODE, 0));
         enqueueCmd("WM_HID_QUERY");
-        int vpScale = Prefs.getInt(this, Prefs.KEY_VIEWPORT_SCALE, 100);
-        int vpW = Math.round(2640f * vpScale / 100f);
-        int vpH = Math.round(1620f * vpScale / 100f);
-        enqueueCmd("CFG viewport_w " + vpW);
-        enqueueCmd("CFG viewport_h " + vpH);
     }
 
     private void enqueueCmd(String line) {
@@ -678,140 +546,13 @@ public class AuraService extends Service implements SensorEventListener {
 
     @Override
     public void onSensorChanged(SensorEvent event) {
-        // 1. Glasses Head IMU (dynamic sensors) handled FIRST so they never mix with Puck IMU!
-        if (event.sensor == headAccel) {
-            float ax = event.values[0], ay = event.values[1], az = event.values[2];
-            if (!hasHeadGravity) {
-                headGravity[0] = ax;
-                headGravity[1] = ay;
-                headGravity[2] = az;
-                hasHeadGravity = true;
-            } else {
-                final float alpha = 0.85f;
-                headGravity[0] = alpha * headGravity[0] + (1f - alpha) * ax;
-                headGravity[1] = alpha * headGravity[1] + (1f - alpha) * ay;
-                headGravity[2] = alpha * headGravity[2] + (1f - alpha) * az;
-            }
-            if (headAccelLogCount < 12) {
-                headAccelLogCount++;
-                if (headAccelLogCount == 1 || headAccelLogCount == 10) {
-                    Log.i(TAG, String.format(Locale.US, "HeadIMU accel#%d=(%.3f, %.3f, %.3f)",
-                            headAccelLogCount, headGravity[0], headGravity[1], headGravity[2]));
-                }
-            }
-            return;
-        }
-
-        if (event.sensor == headGyro) {
-            long ts = event.timestamp;
-            if (lastHeadGyroNs == 0) {
-                lastHeadGyroNs = ts;
-                return;
-            }
-            float dt = (ts - lastHeadGyroNs) * 1e-9f;
-            lastHeadGyroNs = ts;
-            if (dt <= 0f || dt > 0.1f) return;
-
-            float rx = event.values[0], ry = event.values[1], rz = event.values[2];
-            float bx = (event.values.length >= 6) ? event.values[3] : 0f;
-            float by = (event.values.length >= 6) ? event.values[4] : 0f;
-            float bz = (event.values.length >= 6) ? event.values[5] : 0f;
-            float rawWx = rx - bx, rawWy = ry - by, rawWz = rz - bz;
-
-            if (headGyroLogCount < 12) {
-                headGyroLogCount++;
-                if (headGyroLogCount == 1 || headGyroLogCount == 10) {
-                    Log.i(TAG, String.format(Locale.US, "HeadIMU gyro#%d raw=(%.4f,%.4f,%.4f) bias=(%.4f,%.4f,%.4f)",
-                            headGyroLogCount, rx, ry, rz, bx, by, bz));
-                }
-            }
-
-            // Gentle dt-scaled stationary zero-bias tracker (tau ~ 2.5s) so uncalibrated gyro
-            // removes static ~0.01 rad/s offset without ever absorbing slow deliberate head turns
-            if (!hasHeadBias) {
-                if (Math.abs(rawWx) < 0.06f && Math.abs(rawWy) < 0.06f && Math.abs(rawWz) < 0.06f) {
-                    headGyroBias[0] = rawWx;
-                    headGyroBias[1] = rawWy;
-                    headGyroBias[2] = rawWz;
-                    hasHeadBias = true;
-                }
-            } else {
-                float dx0 = rawWx - headGyroBias[0];
-                float dy0 = rawWy - headGyroBias[1];
-                float dz0 = rawWz - headGyroBias[2];
-                if (dx0 * dx0 + dy0 * dy0 + dz0 * dz0 < 0.0009f) { // < 0.03 rad/s truly stationary
-                    float bAlpha = Math.min(0.05f, dt * 0.4f);
-                    headGyroBias[0] += bAlpha * dx0;
-                    headGyroBias[1] += bAlpha * dy0;
-                    headGyroBias[2] += bAlpha * dz0;
-                }
-            }
-
-            if (cfgHeadFollow == 0 || !isDaemonConnected) return;
-
-            float wx = rawWx - headGyroBias[0];
-            float wy = rawWy - headGyroBias[1];
-            float wz = rawWz - headGyroBias[2];
-
-            // Gravity-projected head yaw (100% independent of IMU PCB mount angle!)
-            float gx = headGravity[0], gy = headGravity[1], gz = headGravity[2];
-            float gNorm = (float) Math.sqrt(gx * gx + gy * gy + gz * gz);
-            float headYawRate, headPitchRate;
-            if (gNorm > 2.0f) {
-                float ux = gx / gNorm, uy = gy / gNorm, uz = gz / gNorm;
-                headYawRate = wx * ux + wy * uy + wz * uz;
-
-                // Standard Android HMD frame: +X right, +Y up, -Z forward.
-                // (Verified against live HeadIMU accel log on deploy.)
-                float fx = 0f, fy = 0f, fz = -1f;
-                if (Math.abs(uz) > 0.85f) {
-                    fx = 0f; fy = 1f; fz = 0f;
-                }
-                // right = normalize(forward x up)
-                float rvx = fy * uz - fz * uy;
-                float rvy = fz * ux - fx * uz;
-                float rvz = fx * uy - fy * ux;
-                float rNorm = (float) Math.sqrt(rvx * rvx + rvy * rvy + rvz * rvz);
-                if (rNorm > 0.05f) {
-                    headPitchRate = (wx * rvx + wy * rvy + wz * rvz) / rNorm;
-                } else {
-                    headPitchRate = wx;
-                }
-            } else {
-                headYawRate = wy;
-                headPitchRate = wx;
-            }
-
-            // Tiny deadzone to kill resting micro-jitter while keeping ultra-slow pans 1:1
-            float speed = (float) Math.sqrt(headYawRate * headYawRate + headPitchRate * headPitchRate);
-            if (speed < 0.008f) return;
-
-            // Turning head RIGHT => headYawRate < 0 => carry cursor RIGHT (+REL_X)
-            // Tilting head UP    => headPitchRate > 0 => carry cursor UP (-REL_Y)
-            float hdx = -headYawRate * dt * HEAD_COUNTS_PER_RAD;
-            float hdy = -headPitchRate * dt * HEAD_COUNTS_PER_RAD;
-
-            headAccX += hdx;
-            headAccY += hdy;
-            int ix = (int) headAccX;
-            int iy = (int) headAccY;
-            if (ix != 0 || iy != 0) {
-                headAccX -= ix;
-                headAccY -= iy;
-                pendingHeadDx.addAndGet(ix);
-                pendingHeadDy.addAndGet(iy);
-            }
-            return;
-        }
-
-        // 2. Puck onboard sensors (Proximity + GameRotationVector 3DoF Laser + IMU)
         if (event.sensor == puckProximity) {
             float maxR = Math.max(1.0f, puckProximity.getMaximumRange());
             proxNear = (event.values[0] < maxR * 0.5f);
             return;
         }
         if (event.sensor == puckGameRot) {
-            if (!cfgLaserMode || !cfgAirMouse || !isDaemonConnected || isWalkSleeping || isFlipPaused || flipHolding) {
+            if (!cfgAirMouse || !isDaemonConnected || isWalkSleeping) {
                 hasLastAbsAngle = false;
                 absAccX = absAccY = 0f;
                 return;
@@ -834,12 +575,37 @@ public class AuraService extends Service implements SensorEventListener {
 
             double yawRad = Math.atan2(vx, vy);
             double pitchRad = Math.asin(vz);
+            long nowMs = event.timestamp / 1_000_000L;
 
-            if (isSfFovHookActive) {
+            AirMouseActivityGate.Transition tr = activityGate.update(
+                    nowMs, latestGyroMag, latestNgz, yawRad, pitchRad, padTouchActive, cfgAutoSleep);
+            if (tr == AirMouseActivityGate.Transition.WOKE) {
+                isAutoSleeping = false;
+                autoSleepReason = "";
+                hasLastAbsAngle = false;
+                enqueueCmd("L_WAKE");
+                notifyUi();
+            } else if (tr == AirMouseActivityGate.Transition.SLEPT_FLAT
+                    || tr == AirMouseActivityGate.Transition.SLEPT_IDLE) {
+                isAutoSleeping = true;
+                autoSleepReason = activityGate.getSleepReason();
+                hasNewLaserPose.set(false);
+                hasLastAbsAngle = false;
+                absAccX = absAccY = 0f;
+                enqueueCmd("L_SLEEP");
+                notifyUi();
+            }
+
+            if (!activityGate.isActive()) {
+                return;
+            }
+
+            if (cfgLaserMode && isSfFovHookActive) {
                 latestLaserYawMrad.set((int) Math.round(yawRad * 1000.0));
                 latestLaserPitchMrad.set((int) Math.round(pitchRad * 1000.0));
                 hasNewLaserPose.set(true);
             } else {
+                // Non-SpaceFlinger fallback: gravity-locked GameRotationVector deltas
                 if (!hasLastAbsAngle) {
                     lastAbsYawRad = yawRad;
                     lastAbsPitchRad = pitchRad;
@@ -885,8 +651,11 @@ public class AuraService extends Service implements SensorEventListener {
             }
 
             float gn = (float) Math.sqrt(gravity[0] * gravity[0] + gravity[1] * gravity[1] + gravity[2] * gravity[2]);
+            if (gn > 2.0f) {
+                latestNgz = gravity[2] / gn;
+            }
 
-            // Walking / Dog-Walking Vertical Auto-Sleep (with hysteresis + pocket proximity assist)
+            // Optional Walking / Pocket Vertical Sleep Lock (locks touchpad + laser in pocket)
             if (cfgWalkSleep && cfgAirMouse && gn > 2.0f) {
                 float ngx = Math.abs(gravity[0] / gn);
                 float ngy = Math.abs(gravity[1] / gn);
@@ -905,8 +674,9 @@ public class AuraService extends Service implements SensorEventListener {
                             isWalkSleeping = true;
                             walkSleepCondSinceMs = 0L;
                             walkWakeCondSinceMs = 0L;
-                            lagYaw = lagPitch = heldYaw = heldPitch = 0.0;
-                            accX = accY = accRollMdeg = 0f;
+                            accRollMdeg = 0f;
+                            activityGate.resetToSleeping(lastAbsYawRad, lastAbsPitchRad);
+                            isAutoSleeping = true;
                             enqueueCmd("WALK_SLEEP 1");
                             overlayManager.updateInputV2Visual(cfgInputV2, cfgRightHanded, true);
                             mainHandler.post(() -> {
@@ -928,7 +698,7 @@ public class AuraService extends Service implements SensorEventListener {
                             enqueueCmd("WALK_SLEEP 0");
                             overlayManager.updateInputV2Visual(cfgInputV2, cfgRightHanded, false);
                             mainHandler.post(() -> {
-                                overlayManager.showTempleBanner("▶ 已唤醒并自动回中光标");
+                                overlayManager.showTempleBanner("▶ 已唤醒");
                                 notifyUi();
                             });
                         }
@@ -936,32 +706,6 @@ public class AuraService extends Service implements SensorEventListener {
                         walkWakeCondSinceMs = 0L;
                     }
                 }
-            }
-
-            if (cfgFlipPause && cfgAirMouse && !isWalkSleeping && gn > 2.0f) {
-                float faceUp = gravity[2] / gn;
-                FlipGesture.Result r = flipGesture.sample(event.timestamp, faceUp);
-                if (r == FlipGesture.Result.TOGGLE) {
-                    isFlipPaused = !isFlipPaused;
-                    flipHolding = false;
-                    lagYaw = lagPitch = heldYaw = heldPitch = 0.0;
-                    accX = accY = 0f;
-                    final boolean nowPaused = isFlipPaused;
-                    Log.i(TAG, "Flip-to-Pause toggled -> paused=" + nowPaused);
-                    mainHandler.post(() -> {
-                        playHapticTick();
-                        overlayManager.showTempleBanner(nowPaused
-                                ? "⏸ 空鼠已暂停（再次翻转恢复 · 触控板仍可用）"
-                                : "▶ 空鼠已恢复");
-                        lastGestureLabel = nowPaused ? "翻转暂停空鼠" : "翻转恢复空鼠";
-                        notifyUi();
-                    });
-                } else {
-                    flipHolding = (r == FlipGesture.Result.HOLD);
-                }
-            } else {
-                flipHolding = false;
-                flipGesture.reset();
             }
             return;
         }
@@ -974,20 +718,21 @@ public class AuraService extends Service implements SensorEventListener {
             }
             float dt = (ts - lastGyroNs) * 1e-9f;
             lastGyroNs = ts;
-            if (dt <= 0f || dt > 0.1f || !cfgAirMouse || !isDaemonConnected) return;
+            if (dt <= 0f || dt > 0.1f) return;
 
             float wx = event.values[0];
             float wy = event.values[1];
             float wz = event.values[2];
+            latestGyroMag = (float) Math.sqrt(wx * wx + wy * wy + wz * wz);
 
-            // Roll-invariant gravity-projected world yaw, pitch, AND orthogonal wrist roll!
+            if (!cfgAirMouse || !isDaemonConnected || isWalkSleeping || !cfgRollZoom) return;
+
+            // Gravity-projected wrist roll for Level 2 Force-Hold Ratcheting Digital Crown Zoom
             float gx = gravity[0], gy = gravity[1], gz = gravity[2];
             float gNorm = (float) Math.sqrt(gx * gx + gy * gy + gz * gz);
-            float yawRate, pitchRate, rollRate;
+            float rollRate;
             if (gNorm > 2.0f) {
                 float ux = gx / gNorm, uy = gy / gNorm, uz = gz / gNorm;
-                yawRate = wx * ux + wy * uy + wz * uz;
-
                 float fx = 0f, fy = 1f, fz = 0f;
                 if (Math.abs(uy) > 0.90f) {
                     fx = 0f; fy = 0f; fz = -1f;
@@ -998,139 +743,24 @@ public class AuraService extends Service implements SensorEventListener {
                 float rNorm = (float) Math.sqrt(rx * rx + ry * ry + rz * rz);
                 if (rNorm > 0.05f) {
                     float rux = rx / rNorm, ruy = ry / rNorm, ruz = rz / rNorm;
-                    pitchRate = wx * rux + wy * ruy + wz * ruz;
                     float hfx = uy * ruz - uz * ruy;
                     float hfy = uz * rux - ux * ruz;
                     float hfz = ux * ruy - uy * rux;
                     rollRate = wx * hfx + wy * hfy + wz * hfz;
                 } else {
-                    pitchRate = wx;
                     rollRate = wy;
                 }
             } else {
-                yawRate = wz;
-                pitchRate = wx;
                 rollRate = wy;
             }
 
-            if (cfgRollZoom && !isWalkSleeping && Math.abs(rollRate) > 0.03f) {
+            if (Math.abs(rollRate) > 0.03f) {
                 accRollMdeg += (float) (Math.toDegrees(rollRate * dt) * 1000.0);
                 int ri = (int) accRollMdeg;
                 if (ri != 0) {
                     accRollMdeg -= ri;
                     pendingRollMdeg.addAndGet(ri);
                 }
-            }
-
-            if (isWalkSleeping) {
-                lagYaw = lagPitch = heldYaw = heldPitch = 0.0;
-                accX = accY = 0f;
-                return;
-            }
-            if (cfgLaserMode && puckGameRot != null) {
-                return;
-            }
-
-            // Single-handed wrist-flick / shake-to-recenter detector (works even while clamped at edge!)
-            if (cfgShakeRecenter && !isDraggingNow && Math.abs(yawRate) >= 3.9f) {
-                long nowMs = ts / 1_000_000L;
-                int dir = (yawRate > 0f) ? 1 : -1;
-                if (dir != lastShakeDir) {
-                    if (lastShakeDir != 0 && (nowMs - lastShakePeakMs) <= 290) {
-                        shakeReversals++;
-                        if (shakeReversals >= 2 && (nowMs - lastShakeTriggerMs) >= 950) {
-                            lastShakeTriggerMs = nowMs;
-                            shakeReversals = 0;
-                            lastShakeDir = 0;
-                            Log.i(TAG, "Wrist shake detected -> RECENTER_SHAKE");
-                            enqueueCmd("RECENTER_SHAKE");
-                            return;
-                        }
-                    } else {
-                        shakeReversals = 0;
-                    }
-                    lastShakeDir = dir;
-                    lastShakePeakMs = nowMs;
-                } else {
-                    lastShakePeakMs = nowMs;
-                }
-            }
-
-            // Pause aiming immediately while Flip-to-Pause is active or mid-flip
-            if (isFlipPaused || flipHolding) {
-                lagYaw = lagPitch = heldYaw = heldPitch = 0.0;
-                accX = accY = 0f;
-                quietNanos = 0L;
-                reanchorAfterTurn = false;
-                return;
-            }
-
-            // 4-Level AuraPointer Click Stabilization (adaptive smoothing + radial target hold zone)
-            double yawDelta = -yawRate * dt;
-            double pitchDelta = -pitchRate * dt;
-            int stab = cfgStability;
-            if (stab != prevStabilityLevel) {
-                lagYaw = lagPitch = heldYaw = heldPitch = 0.0;
-                quietNanos = 0L;
-                reanchorAfterTurn = false;
-                prevStabilityLevel = stab;
-            }
-            if (stab > 0) {
-                lagYaw += yawDelta;
-                lagPitch += pitchDelta;
-                double turnSize = Math.min(1.0, Math.hypot(lagYaw, lagPitch) / Math.toRadians(2.0));
-                double response = SLOW_RESPONSE_SEC[stab] * (1.0 - turnSize) + 0.005 * turnSize;
-                double blend = -Math.expm1(-dt / response);
-                yawDelta = lagYaw * blend;
-                pitchDelta = lagPitch * blend;
-                lagYaw -= yawDelta;
-                lagPitch -= pitchDelta;
-
-                // Re-anchor radial hold zone once wrist rests for 100ms after a deliberate turn
-                double angularSpeed = Math.hypot(yawDelta, pitchDelta) / dt;
-                if (angularSpeed > Math.toRadians(5.0)) reanchorAfterTurn = true;
-                long dtNs = (long) (dt * 1e9f);
-                quietNanos = (angularSpeed < Math.toRadians(1.5) && reanchorAfterTurn) ? (quietNanos + dtNs) : 0L;
-                if (quietNanos >= 100_000_000L) {
-                    heldYaw = heldPitch = 0.0;
-                    accX = accY = 0f;
-                    reanchorAfterTurn = false;
-                    quietNanos = 0L;
-                }
-
-                heldYaw += yawDelta;
-                heldPitch += pitchDelta;
-                double dist = Math.hypot(heldYaw, heldPitch);
-                double radius = HOLD_RADIUS[stab];
-                if (dist <= radius) return;
-                double excess = (dist - radius) / dist;
-                yawDelta = heldYaw * excess;
-                pitchDelta = heldPitch * excess;
-                heldYaw -= yawDelta;
-                heldPitch -= pitchDelta;
-            } else {
-                // Level 0 (Off): original light micro-tremor deadzone
-                float speed0 = (float) Math.sqrt(yawRate * yawRate + pitchRate * pitchRate);
-                if (speed0 < 0.025f) return;
-            }
-
-            // Smooth dynamic acceleration: pinpoint slow aim + brisk cross-screen flicks
-            float effSpeed = (float) (Math.hypot(yawDelta, pitchDelta) / dt);
-            float accel = 1.0f + 0.32f * Math.min(effSpeed, 3.5f);
-            float gain = 1150f * cfgAirSens * accel;
-
-            float dx = (float) (yawDelta * gain) * (cfgInvX ? -1f : 1f);
-            float dy = (float) (pitchDelta * gain) * (cfgInvY ? -1f : 1f);
-
-            accX += dx;
-            accY += dy;
-            int ix = (int) accX;
-            int iy = (int) accY;
-            if (ix != 0 || iy != 0) {
-                accX -= ix;
-                accY -= iy;
-                pendingDx.addAndGet(ix);
-                pendingDy.addAndGet(iy);
             }
         }
     }
@@ -1159,11 +789,6 @@ public class AuraService extends Service implements SensorEventListener {
                         int droll = pendingRollMdeg.getAndSet(0);
                         if (droll != 0) {
                             sb.append("R ").append(droll).append('\n');
-                        }
-                        int hdx = pendingHeadDx.getAndSet(0);
-                        int hdy = pendingHeadDy.getAndSet(0);
-                        if (hdx != 0 || hdy != 0) {
-                            sb.append("H ").append(hdx).append(' ').append(hdy).append('\n');
                         }
                         String cmd;
                         while ((cmd = cmdQueue.poll()) != null) {
@@ -1194,7 +819,7 @@ public class AuraService extends Service implements SensorEventListener {
                     isDaemonConnected = true;
                     notifyUi();
                     pushAllConfigToDaemon();
-                    enqueueCmd("RECENTER_CURSOR");
+                    enqueueCmd("L_SLEEP");
                     enqueueCmd("PANEL_GET");
                     enqueueCmd("DIM_QUERY");
                     if (cfgHandDisabled) {
@@ -1244,10 +869,10 @@ public class AuraService extends Service implements SensorEventListener {
             try {
                 int state = Integer.parseInt(parts[1]);
                 boolean dragging = Integer.parseInt(parts[2]) != 0;
-                isDraggingNow = dragging;
                 int lpPct = Integer.parseInt(parts[3]);
                 boolean airOn = Integer.parseInt(parts[4]) != 0;
                 int count = Integer.parseInt(parts[5]);
+                padTouchActive = (count > 0 || dragging);
                 int maxP = 0;
                 List<TouchpadOverlayView.Finger> list = new ArrayList<>(count);
                 for (int i = 0; i < count && (6 + i) < parts.length; i++) {
@@ -1450,23 +1075,6 @@ public class AuraService extends Service implements SensorEventListener {
     // ---------------- XREAL 3-Mode Temple Button Controller ----------------
 
     private void handleTempleCommand(String cmd) {
-        if (cmd.startsWith("RECENTER_HAPTIC")) {
-            playHapticTick();
-            String[] parts = cmd.split(" ");
-            if (parts.length >= 2) {
-                try {
-                    int volRestore = Integer.parseInt(parts[1]);
-                    if (volRestore != 0) {
-                        int dir = volRestore > 0 ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
-                        int steps = Math.min(3, Math.abs(volRestore));
-                        for (int i = 0; i < steps; i++) {
-                            audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0);
-                        }
-                    }
-                } catch (Throwable ignored) {}
-            }
-            return;
-        }
         if ("RECENTER".equals(cmd)) {
             overlayManager.showTempleBanner("⌖ 已居中 Recenter");
             return;

@@ -1,5 +1,5 @@
 /*
- * AuraHacks SpaceFlinger Native Hooks v3.2 (ARM64 freestanding ELF64 extension)
+ * AuraHacks SpaceFlinger Native Hooks v3.3 (ARM64 freestanding ELF64 extension)
  *
  * Linked directly into appended 16 KB RX PT_LOAD @ VA 0x4d4a000 with 5 KB zero-init
  * RW .bss @ VA 0x4d48c00 (extending stock PT_LOAD[4] p_memsz) in
@@ -17,11 +17,11 @@
  *   debug.aurahacks.hand_muted   (str)   : "1" mutes hand tracking/glow/gnav (locks MOUSE, no HMD head cursor), "0" enables
  *   debug.aurahacks.clap_toggle  (str)   : "1" enables 26-joint 6DoF geometric double-clap (default "0" opt-in), "3" triple
  *   debug.aurahacks.wm_task      (int)   : WiredMirror taskId for USB HID forwarding (UDP 19838)
- *   debug.aurahacks.fov_clamp    (int)   : 1 = real optical FOV soft leash + zero-dead-air overshoot clamp (default 0)
+ *   debug.aurahacks.fov_clamp    (int)   : 1 = real optical FOV soft leash + 2D overshoot self-calibration (default 1)
  *   debug.aurahacks.fov_scale    (int)   : optical FOV clamp scale % (55..115, default 88 of XREAL Aura 58.4x34.7 deg FOV)
- *   debug.aurahacks.fov_recenter (int)   : monotonic counter; bumping teleports cursor to eye center on next frame
- *   debug.aurahacks.laser_mode   (int)   : 1 = true absolute 3DoF laser pointer (UDP 19839, edge bump UDP 19840)
- *   debug.aurahacks.laser_beam   (int)   : 1 = native binocular 3D Vulkan laser beam via imp::debug_draw::DrawSpace
+ *   debug.aurahacks.laser_mode   (int)   : 1 = unified absolute 3DoF laser pointer + auto-sleep + touch swipe (default 1)
+ *   debug.aurahacks.laser_beam   (int)   : 1 = proximal fading 3D Vulkan laser tail via imp::debug_draw::DrawSpace (default 1)
+ *   debug.aurahacks.laser_sens   (float) : Angular sensitivity multiplier 0.40..2.50 (default 1.0)
  */
 
 #include <stdint.h>
@@ -190,7 +190,7 @@ static OverrideEntry g_overrides[MAX_OVERRIDES];
 static PanelCacheEntry g_panels[MAX_TRACKED_PANELS];
 static uint32_t g_panel_evict_cursor;
 
-/* Hook 11 (Real Optical FOV Soft Leash & Absolute 3DoF Laser Pointer) + Hook 12 (3D Beam) .bss state */
+/* Hook 11 (Absolute 3DoF Laser + Real Optical FOV Soft Leash + Auto-Off) + Hook 12 (Proximal Fading Beam) .bss state */
 static void *g_cached_base_view;
 static uint8_t g_fov_cfg_loaded;
 static uint8_t g_fov_clamp_en;
@@ -199,16 +199,15 @@ static uint8_t g_laser_beam_en;
 static float g_fov_scale;
 static float g_laser_prop_sens;
 static uint64_t g_fov_cfg_poll_ms;
-static uint64_t g_fov_rec_poll_ms;
-static uint32_t g_fov_last_rec_seq;
 static uint8_t g_mouse_init;
 static uint8_t g_mouse_was_clamped;
+static uint8_t g_was_laser_live;
 static vec3f g_mouse_raw_prev;
-static vec3f g_mouse_clamped;
+static uint64_t g_ext_mouse_ms;
 static uint64_t g_last_bump_ms;
 static int32_t g_bump_sock_p1; /* 0 = uninit, -1 = disabled, >0 = fd + 1 */
 
-/* Absolute 3DoF Laser Pointer live UDP receiver (127.0.0.1:19839) & pose state */
+/* Absolute 3DoF Laser Pointer live UDP receiver (127.0.0.1:19839), pose & direct touch-swipe state */
 static int32_t g_laser_rx_sock_p1;
 static uint8_t g_laser_aligned;
 static float g_laser_raw_yaw;
@@ -216,12 +215,18 @@ static float g_laser_raw_pitch;
 static float g_laser_pkt_sens;
 static uint32_t g_laser_pkt_flags;
 static uint64_t g_laser_last_rx_ms;
+static float g_laser_swipe_dx;
+static float g_laser_swipe_dy;
 static float g_laser_yaw_off;
 static float g_laser_pitch_off;
 static vec3f g_last_beam_origin;
 static vec3f g_last_beam_dir;
 static uint32_t g_last_beam_flags;
 static uint64_t g_last_beam_ms;
+static uint8_t g_swipe_active;
+static float g_swipe_anchor_x;
+static float g_swipe_anchor_y;
+static uint8_t g_swipe_args[0x68];
 
 /* External PLT & local .text symbols resolved via ld.lld --defsym */
 extern int plt_property_get(const char *key, char *val);
@@ -1572,36 +1577,86 @@ void aurahacks_wm_input_ongoing(void) {
 /*
  * HOOK 10: InputDispatcher::dispatchWithoutOngoingGesture @ 0x48c1930 (replaces `blr x8` -> addPointer)
  * Caller stack: [sp+0x10] = NodeHandle of hit panel; x0=proxy, w1=device_type, x2=PointerArgs*, x8=fn.
+ *
+ * Also drives v3.3 Direct Touchscreen Finger-Swipe: while the user slides a finger on the Puck
+ * touchpad over any native Android window (non-WiredMirror), converts the hover into a genuine
+ * 90 Hz SOURCE_TOUCHSCREEN / TOOL_TYPE_FINGER drag (device_type=1, ACTION_DOWN -> ACTION_MOVE ->
+ * ACTION_UP) anchored at the laser point so every app gets 1:1 finger tracking, rubber-band
+ * overscroll, and native Android VelocityTracker/OverScroller kinetic fling inertia!
  */
+static void aurahacks_wm_hover_impl(void *proxy, uint32_t dev_type, const uint8_t *args,
+                                    void *add_ptr_fn, const NodeHandle *nh)
+    __attribute__((used, noinline));
+
 __attribute__((section(".text.entry_wm_hover"), naked, used))
 void aurahacks_wm_input_hover(void) {
     __asm__ volatile(
         "bti c\n"
-        "add x9, sp, #0x10\n"
-        "stp x29, x30, [sp, #-0x40]!\n"
-        "stp x0, x1, [sp, #0x10]\n"
-        "stp x2, x8, [sp, #0x20]\n"
-        "str x9, [sp, #0x30]\n"
-        "blr x8\n"
-        "ldr x0, [sp, #0x30]\n"
-        "ldr w1, [sp, #0x18]\n"
-        "ldr x2, [sp, #0x20]\n"
-        "mov w3, #0\n"
-        "bl aurahacks_forward_wm_input\n"
-        "ldp x29, x30, [sp], #0x40\n"
-        "ret\n"
+        "add x4, sp, #0x10\n"
+        "mov x3, x8\n"
+        "b aurahacks_wm_hover_impl\n"
     );
 }
 
+static void aurahacks_wm_hover_impl(void *proxy, uint32_t dev_type, const uint8_t *args,
+                                    void *add_ptr_fn, const NodeHandle *nh) {
+    typedef void (*AddPtrFn)(void *, uint32_t, const void *);
+    AddPtrFn add_ptr = (AddPtrFn)add_ptr_fn;
+
+    if (dev_type == 4u && args && nh) {
+        uint64_t now_ms = now_monotonic_ms();
+        sync_wm_task_prop(now_ms);
+        int is_wm = (g_wm_task_id > 0 && resolve_task_id(nh) == g_wm_task_id);
+        int swipe_now = !is_wm && g_laser_en && ((g_laser_pkt_flags & 33u) == 33u) &&
+                        (now_ms != 0 && (now_ms - g_laser_last_rx_ms) < 250ULL);
+
+        if (swipe_now) {
+            if (!g_swipe_active) {
+                for (int i = 0; i < 0x68; ++i) g_swipe_args[i] = args[i];
+                g_swipe_anchor_x = *(const float *)(args + 0x10);
+                g_swipe_anchor_y = *(const float *)(args + 0x14);
+                g_swipe_active = 1;
+            }
+            /* Keep tracing/event ID fresh while streaming 90 Hz touch-move coordinates */
+            *(uint64_t *)(g_swipe_args + 0x28) = *(const uint64_t *)(args + 0x28);
+            g_swipe_args[0x04] = 1u; /* is_clicking = 1 (ACTION_DOWN -> ACTION_MOVE) */
+            *(uint32_t *)(g_swipe_args + 0x08) = 0u; /* buttons = 0 (real finger touch) */
+            *(float *)(g_swipe_args + 0x10) = g_swipe_anchor_x + g_laser_swipe_dx;
+            *(float *)(g_swipe_args + 0x14) = g_swipe_anchor_y + g_laser_swipe_dy;
+            g_swipe_args[0x18] = 1u; /* is_inside = 1 */
+            *(float *)(g_swipe_args + 0x20) = 0.0f;
+            *(float *)(g_swipe_args + 0x24) = 0.0f;
+            g_swipe_args[0x64] = 0u; /* is_outside = 0 */
+            add_ptr(proxy, 1u /* HAND -> SOURCE_TOUCHSCREEN + TOOL_TYPE_FINGER */, g_swipe_args);
+            return;
+        } else if (g_swipe_active) {
+            /* Finger just lifted: dispatch crisp ACTION_UP at final finger position for native fling! */
+            *(uint64_t *)(g_swipe_args + 0x28) = *(const uint64_t *)(args + 0x28);
+            g_swipe_args[0x04] = 0u; /* is_clicking = 0 -> ACTION_UP */
+            *(uint32_t *)(g_swipe_args + 0x08) = 0u;
+            *(float *)(g_swipe_args + 0x10) = g_swipe_anchor_x + g_laser_swipe_dx;
+            *(float *)(g_swipe_args + 0x14) = g_swipe_anchor_y + g_laser_swipe_dy;
+            g_swipe_args[0x18] = 1u;
+            g_swipe_args[0x64] = 0u;
+            g_swipe_active = 0;
+            add_ptr(proxy, 1u, g_swipe_args);
+            return;
+        }
+    }
+
+    add_ptr(proxy, dev_type, args);
+    aurahacks_forward_wm_input(nh, dev_type, args, 0u);
+}
+
 /* ============================================================================
- * HOOK 11: MouseDevice::updateState @ 0x49037e8
- * Replaces `bl PointerDeviceState::updatePointer(bool, android::Line const&, int, long)@plt`.
+ * HOOK 11: AxrifInputManager::updateSourceStates @ 0x48af644
+ * Replaces `bl Axrif_UpdateMouseSourceState@plt`.
  *
- * Implements:
- *  - Path A: True Absolute 3DoF Laser Pointer (hand-anchored origin + 6-axis gravity-locked
- *    quaternion received over localhost UDP 19839, parallax-exact recenter @ 1.5m, optional
- *    real optical FOV soft leash with yaw overshoot self-calibration).
- *  - Path B: Relative Air Mouse with Real Optical FOV Soft Leash (zero-dead-air overshoot clamp).
+ * Implements v3.3 Unified Absolute 3DoF Laser Pointer:
+ *  - Ergonomic waist/hand origin (-0.52m below eyes, +0.26m fwd, +/-0.18m lateral),
+ *    6-axis gravity-locked orientation over localhost UDP 19839, real optical FOV soft leash
+ *    with 2D yaw + pitch overshoot self-calibration (overshoot == calibration), and
+ *    activity-gated auto-off that releases mouse->is_valid back to Hand Tracking!
  *  - On rising edge of optical FOV clamp, fires 4-byte UDP "BUMP" to 127.0.0.1:19840 (0x804D)
  *    so aura_inputd triggers a crisp 8ms PM8550B HV-LRA bump without colliding with WiredMirror
  *    USB HID (UDP 19838).
@@ -1733,7 +1788,9 @@ typedef struct {
     float yaw_rad;
     float pitch_rad;
     float sens;
-    uint32_t flags;      /* bit0=active, bit1=right_hand, bit2=show_beam, bit3=dragging, bit4=force_held */
+    uint32_t flags;      /* bit0=active, bit1=right_hand, bit2=show_beam, bit3=dragging, bit4=force_held, bit5=touch_swipe */
+    float swipe_dx;      /* direct touchscreen finger swipe X offset (px) */
+    float swipe_dy;      /* direct touchscreen finger swipe Y offset (px) */
 } LaserPosePkt;
 
 static float wrap_pi(float a) {
@@ -1768,12 +1825,18 @@ static void poll_laser_udp(uint64_t now_ms) {
     LaserPosePkt pkt;
     for (int iter = 0; iter < 16; ++iter) {
         long r = sys_recvfrom_nb(g_laser_rx_sock_p1 - 1, &pkt, sizeof(pkt), 0x40 /* MSG_DONTWAIT */);
-        if (r != (long)sizeof(pkt)) break;
+        if (r != (long)sizeof(pkt) && r != 20L) break;
         if (pkt.magic != 0x4C415352u) continue;
         g_laser_raw_yaw = pkt.yaw_rad;
         g_laser_raw_pitch = pkt.pitch_rad;
         g_laser_pkt_sens = (pkt.sens >= 0.40f && pkt.sens <= 2.50f) ? pkt.sens : 1.0f;
-        g_laser_pkt_flags = pkt.flags;
+        g_laser_pkt_flags = (r == (long)sizeof(pkt)) ? pkt.flags : (pkt.flags & ~32u);
+        if (r == (long)sizeof(pkt)) {
+            if ((pkt.flags & 32u) || pkt.swipe_dx != 0.0f || pkt.swipe_dy != 0.0f) {
+                g_laser_swipe_dx = pkt.swipe_dx;
+                g_laser_swipe_dy = pkt.swipe_dy;
+            }
+        }
         g_laser_last_rx_ms = now_ms;
     }
 }
@@ -1809,10 +1872,10 @@ static void send_fov_edge_bump_udp(uint64_t now_ms) {
 static void refresh_fov_props(uint64_t now_ms) {
     if (!g_fov_cfg_loaded || now_ms == 0 || (now_ms - g_fov_cfg_poll_ms) >= 200ULL) {
         g_fov_cfg_poll_ms = now_ms;
-        uint32_t en = read_prop_uint("debug.aurahacks.fov_clamp", 0u);
+        uint32_t en = read_prop_uint("debug.aurahacks.fov_clamp", 1u);
         uint32_t sc = read_prop_uint("debug.aurahacks.fov_scale", 88u);
-        uint32_t lm = read_prop_uint("debug.aurahacks.laser_mode", 0u);
-        uint32_t lb = read_prop_uint("debug.aurahacks.laser_beam", 0u);
+        uint32_t lm = read_prop_uint("debug.aurahacks.laser_mode", 1u);
+        uint32_t lb = read_prop_uint("debug.aurahacks.laser_beam", 1u);
         float ls = read_prop_float("debug.aurahacks.laser_sens", 1.0f);
         if (sc < 55u) sc = 55u;
         if (sc > 115u) sc = 115u;
@@ -1824,10 +1887,9 @@ static void refresh_fov_props(uint64_t now_ms) {
         g_laser_beam_en = (lb != 0u) ? 1u : 0u;
         g_laser_prop_sens = ls;
         if (!g_fov_cfg_loaded) {
-            g_fov_last_rec_seq = read_prop_uint("debug.aurahacks.fov_recenter", 0u);
             g_fov_cfg_loaded = 1u;
             plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
-                          "fov_laser v3.2 (AXRIF) ready: clamp=%u scale=%.2f laser=%u beam=%u",
+                          "fov_laser v3.3 (AXRIF waist+prox+autosleep) ready: clamp=%u scale=%.2f laser=%u beam=%u",
                           (unsigned)g_fov_clamp_en, (double)g_fov_scale,
                           (unsigned)g_laser_en, (unsigned)g_laser_beam_en);
         }
@@ -1838,6 +1900,13 @@ static void refresh_fov_props(uint64_t now_ms) {
  * HOOK 11: AxrifInputManager::updateSourceStates() @ 0x48af644
  * Replaces `bl Axrif_UpdateMouseSourceState@plt` (runs at 90Hz under CPM XRMouseDevice!).
  * Always binds 127.0.0.1:19839 on first frame so aura_inputd & HIL detect live laser support.
+ *
+ * v3.3 Unified Absolute 3DoF Laser Pointer:
+ *  - Ergonomic waist/hand origin (-0.52m below eyes, +0.26m fwd, +/-0.18m lateral)
+ *  - Real optical FOV soft leash with 2D yaw+pitch overshoot self-calibration (overshoot == calibration!)
+ *  - Activity-gated Auto-Off: when Puck is flat on desk or stationary (active==0), clears mouse->is_valid
+ *    so Hand Tracking (RAYCAST_HANDS) immediately takes over with zero cursor stealing, while still
+ *    allowing external BT/USB mice and Puck touchpad clicks/scrolls to pass through!
  */
 __attribute__((section(".text.entry_mouse"), used))
 void aurahacks_mouse_update_pointer(void *axrif_ctx, AxrifMouseSourceState *mouse) {
@@ -1846,233 +1915,190 @@ void aurahacks_mouse_update_pointer(void *axrif_ctx, AxrifMouseSourceState *mous
     /* Always ensure UDP 19839 is bound & drained so aura_inputd sees live AXRIF laser readiness */
     poll_laser_udp(now_ms);
 
-    if (!mouse || !mouse->is_valid) {
+    if (!mouse) {
         g_mouse_init = 0;
         g_mouse_was_clamped = 0;
+        g_was_laser_live = 0;
         g_laser_aligned = 0;
         g_last_beam_flags = 0;
         plt_axrif_update_mouse(axrif_ctx, mouse);
         return;
     }
 
-    int laser_live = g_laser_en && ((g_laser_pkt_flags & 1u) != 0u) &&
-                     (now_ms != 0 && (now_ms - g_laser_last_rx_ms) < 500ULL);
+    const vec3f fwd_local = {0.0f, 0.0f, -1.0f};
+    vec3f raw_dir = vec3_norm(quat_rotate(quat_norm(mouse->orientation), fwd_local));
 
-    if (!g_fov_clamp_en && !laser_live) {
-        g_mouse_init = 0;
-        g_mouse_was_clamped = 0;
+    int laser_live = g_laser_en && ((g_laser_pkt_flags & 1u) != 0u) &&
+                     (now_ms != 0 && (now_ms - g_laser_last_rx_ms) < 400ULL);
+
+    if (!laser_live) {
         g_laser_aligned = 0;
         g_last_beam_flags = 0;
+        g_mouse_was_clamped = 0;
+
+        if (g_laser_en) {
+            int ext_act = (mouse->btn_primary || mouse->btn_secondary ||
+                           mouse->btn_tertiary || mouse->has_scroll);
+            if (!g_was_laser_live && g_mouse_init && mouse->is_valid) {
+                float dot_raw = vec3_dot(raw_dir, g_mouse_raw_prev);
+                if (dot_raw < 0.99998f) {
+                    ext_act = 1;
+                }
+            }
+            if (ext_act) {
+                g_ext_mouse_ms = now_ms ? now_ms : 1ULL;
+            }
+            g_was_laser_live = 0;
+            g_mouse_raw_prev = raw_dir;
+            g_mouse_init = mouse->is_valid ? 1u : 0u;
+
+            /* Release AXRIF MouseModule when Puck is sleeping/flat so Hand Tracking is never stolen! */
+            if (!g_clap.hand_muted &&
+                (g_ext_mouse_ms == 0ULL || (now_ms - g_ext_mouse_ms) > 1200ULL)) {
+                mouse->is_valid = 0;
+            }
+        } else {
+            g_was_laser_live = 0;
+            g_mouse_raw_prev = raw_dir;
+            g_mouse_init = mouse->is_valid ? 1u : 0u;
+        }
         plt_axrif_update_mouse(axrif_ctx, mouse);
         return;
     }
 
     Quat4 cam_q;
     if (!get_eye_world_rot(&cam_q)) {
+        g_was_laser_live = 0;
         plt_axrif_update_mouse(axrif_ctx, mouse);
         return;
     }
 
-    /* Poll fast recenter trigger (~1 frame latency via lockless shared-mem property read) */
-    int want_recenter = 0;
-    if (now_ms == 0 || (now_ms - g_fov_rec_poll_ms) >= 16ULL) {
-        g_fov_rec_poll_ms = now_ms;
-        uint32_t seq = read_prop_uint("debug.aurahacks.fov_recenter", g_fov_last_rec_seq);
-        if (seq != g_fov_last_rec_seq) {
-            g_fov_last_rec_seq = seq;
-            want_recenter = 1;
-        }
-    }
-
-    const vec3f fwd_local = {0.0f, 0.0f, -1.0f};
     vec3f eye_pos = mouse->position;
-    vec3f raw_dir = vec3_norm(quat_rotate(quat_norm(mouse->orientation), fwd_local));
-
-    /* PATH A: True Absolute 3DoF Laser Pointer (hand-anchored origin + 6-axis gravity-locked quaternion!) */
-    if (laser_live) {
-        vec3f cam_fwd = vec3_norm(quat_rotate(cam_q, fwd_local));
-        /* Horizontal camera basis for ergonomic virtual hand/puck anchor below-right (or below-left) of eyes */
-        float fh_l2 = cam_fwd.x * cam_fwd.x + cam_fwd.z * cam_fwd.z;
-        vec3f fwd_h = {0.0f, 0.0f, -1.0f};
-        if (fh_l2 > 1e-4f) {
-            float inv = 1.0f / sqrtf_inline(fh_l2);
-            fwd_h.x = cam_fwd.x * inv;
-            fwd_h.z = cam_fwd.z * inv;
-        }
-        vec3f right_h = {-fwd_h.z, 0.0f, fwd_h.x};
-        float hsign = (g_laser_pkt_flags & 2u) ? 1.0f : -1.0f;
-
-        vec3f puck_origin;
-        puck_origin.x = eye_pos.x + right_h.x * (0.15f * hsign) + fwd_h.x * 0.20f;
-        puck_origin.y = eye_pos.y - 0.22f;
-        puck_origin.z = eye_pos.z + right_h.z * (0.15f * hsign) + fwd_h.z * 0.20f;
-
-        float sens = (g_laser_pkt_sens >= 0.40f) ? g_laser_pkt_sens : g_laser_prop_sens;
-
-        if (!g_laser_aligned || want_recenter) {
-            /* Parallax-exact alignment: aim laser from puck_origin directly through eye center @ 1.5m! */
-            vec3f target_c;
-            target_c.x = eye_pos.x + cam_fwd.x * 1.50f - puck_origin.x;
-            target_c.y = eye_pos.y + cam_fwd.y * 1.50f - puck_origin.y;
-            target_c.z = eye_pos.z + cam_fwd.z * 1.50f - puck_origin.z;
-            vec3f dc = vec3_norm(target_c);
-            float cy = plt_atan2f(dc.x, -dc.z);
-            float cp_in = dc.y;
-            if (cp_in > 0.999f) cp_in = 0.999f;
-            if (cp_in < -0.999f) cp_in = -0.999f;
-            float cp = plt_asinf(cp_in);
-            g_laser_yaw_off = wrap_pi(cy - g_laser_raw_yaw * sens);
-            float poff = cp - g_laser_raw_pitch * sens;
-            if (poff > 0.65f) poff = 0.65f;
-            if (poff < -0.65f) poff = -0.65f;
-            g_laser_pitch_off = poff;
-            g_laser_aligned = 1;
-            g_mouse_was_clamped = 0;
-        }
-
-        float wy = wrap_pi(g_laser_raw_yaw * sens + g_laser_yaw_off);
-        float wp = g_laser_raw_pitch * sens + g_laser_pitch_off;
-        if (wp > 1.35f) wp = 1.35f;
-        if (wp < -1.35f) wp = -1.35f;
-
-        float cwp = plt_cosf(wp);
-        vec3f d_laser;
-        d_laser.x = cwp * plt_sinf(wy);
-        d_laser.y = plt_sinf(wp);
-        d_laser.z = -cwp * plt_cosf(wy);
-        d_laser = vec3_norm(d_laser);
-
-        /* Optional optical FOV soft-leash on laser tip (@ 1.5m) with overshoot yaw self-calibration */
-        if (g_fov_clamp_en) {
-            vec3f tip_rel;
-            tip_rel.x = (puck_origin.x + d_laser.x * 1.50f) - eye_pos.x;
-            tip_rel.y = (puck_origin.y + d_laser.y * 1.50f) - eye_pos.y;
-            tip_rel.z = (puck_origin.z + d_laser.z * 1.50f) - eye_pos.z;
-            vec3f d_eye = quat_rotate(quat_conj(cam_q), tip_rel);
-            float lim_x = OPTICAL_TAN_X * g_fov_scale;
-            float lim_y = OPTICAL_TAN_Y * g_fov_scale;
-            int clamped = 0;
-            float tx, ty;
-            if (d_eye.z < -0.05f) {
-                float inv_nz = 1.0f / (-d_eye.z);
-                tx = d_eye.x * inv_nz;
-                ty = d_eye.y * inv_nz;
-                if (tx < -lim_x) { tx = -lim_x; clamped = 1; }
-                else if (tx > lim_x) { tx = lim_x; clamped = 1; }
-                if (ty < -lim_y) { ty = -lim_y; clamped = 1; }
-                else if (ty > lim_y) { ty = lim_y; clamped = 1; }
-            } else {
-                tx = (d_eye.x >= 0.0f) ? lim_x : -lim_x;
-                ty = d_eye.y * 20.0f;
-                if (ty < -lim_y) ty = -lim_y;
-                else if (ty > lim_y) ty = lim_y;
-                clamped = 1;
-            }
-            if (clamped) {
-                vec3f eye_dir_c = vec3_norm((vec3f){tx, ty, -1.0f});
-                vec3f w_eye_c = vec3_norm(quat_rotate(cam_q, eye_dir_c));
-                vec3f clamped_tip;
-                clamped_tip.x = eye_pos.x + w_eye_c.x * 1.50f - puck_origin.x;
-                clamped_tip.y = eye_pos.y + w_eye_c.y * 1.50f - puck_origin.y;
-                clamped_tip.z = eye_pos.z + w_eye_c.z * 1.50f - puck_origin.z;
-                d_laser = vec3_norm(clamped_tip);
-                /* Absorb horizontal yaw overshoot so reversing wrist detaches immediately (zero dead air!) */
-                float new_wy = plt_atan2f(d_laser.x, -d_laser.z);
-                g_laser_yaw_off = wrap_pi(new_wy - g_laser_raw_yaw * sens);
-                if (!g_mouse_was_clamped) {
-                    send_fov_edge_bump_udp(now_ms);
-                }
-            }
-            g_mouse_was_clamped = (uint8_t)clamped;
-        } else {
-            g_mouse_was_clamped = 0;
-        }
-
-        g_mouse_clamped = d_laser;
-        g_mouse_raw_prev = raw_dir;
-        g_mouse_init = 1;
-        g_last_beam_origin = puck_origin;
-        g_last_beam_dir = d_laser;
-        g_last_beam_flags = g_laser_pkt_flags;
-        g_last_beam_ms = now_ms;
-
-        mouse->position = puck_origin;
-        mouse->orientation = quat_shortest_arc(fwd_local, d_laser);
-        plt_axrif_update_mouse(axrif_ctx, mouse);
-        return;
+    vec3f cam_fwd = vec3_norm(quat_rotate(cam_q, fwd_local));
+    /* Horizontal camera basis for ergonomic waist/hand anchor (-0.52m below eyes, +0.26m fwd, +/-0.18m side) */
+    float fh_l2 = cam_fwd.x * cam_fwd.x + cam_fwd.z * cam_fwd.z;
+    vec3f fwd_h = {0.0f, 0.0f, -1.0f};
+    if (fh_l2 > 1e-4f) {
+        float inv = 1.0f / sqrtf_inline(fh_l2);
+        fwd_h.x = cam_fwd.x * inv;
+        fwd_h.z = cam_fwd.z * inv;
     }
+    vec3f right_h = {-fwd_h.z, 0.0f, fwd_h.x};
+    float hsign = (g_laser_pkt_flags & 2u) ? 1.0f : -1.0f;
 
-    /* PATH B: Relative Air Mouse with Real Optical FOV Soft Leash */
-    g_laser_aligned = 0;
-    g_last_beam_flags = 0;
-    vec3f d_raw = raw_dir;
-    vec3f d_cand;
+    vec3f puck_origin;
+    puck_origin.x = eye_pos.x + right_h.x * (0.18f * hsign) + fwd_h.x * 0.26f;
+    puck_origin.y = eye_pos.y - 0.52f;
+    puck_origin.z = eye_pos.z + right_h.z * (0.18f * hsign) + fwd_h.z * 0.26f;
 
-    if (want_recenter) {
-        d_cand = vec3_norm(quat_rotate(cam_q, fwd_local));
-        g_mouse_init = 1;
+    float sens = (g_laser_pkt_sens >= 0.40f) ? g_laser_pkt_sens : g_laser_prop_sens;
+
+    if (!g_laser_aligned) {
+        /* Fresh wake alignment: parallax-exact ray from waist anchor through eye center @ 1.5m */
+        vec3f target_c;
+        target_c.x = eye_pos.x + cam_fwd.x * 1.50f - puck_origin.x;
+        target_c.y = eye_pos.y + cam_fwd.y * 1.50f - puck_origin.y;
+        target_c.z = eye_pos.z + cam_fwd.z * 1.50f - puck_origin.z;
+        vec3f dc = vec3_norm(target_c);
+        float cy = plt_atan2f(dc.x, -dc.z);
+        float cp_in = dc.y;
+        if (cp_in > 0.999f) cp_in = 0.999f;
+        if (cp_in < -0.999f) cp_in = -0.999f;
+        float cp = plt_asinf(cp_in);
+        g_laser_yaw_off = wrap_pi(cy - g_laser_raw_yaw * sens);
+        float poff = cp - g_laser_raw_pitch * sens;
+        if (poff > 1.05f) poff = 1.05f;
+        if (poff < -1.05f) poff = -1.05f;
+        g_laser_pitch_off = poff;
+        g_laser_aligned = 1;
         g_mouse_was_clamped = 0;
-    } else if (!g_mouse_init) {
-        d_cand = d_raw;
-        g_mouse_init = 1;
-    } else {
-        float dot_raw = g_mouse_raw_prev.x * d_raw.x +
-                        g_mouse_raw_prev.y * d_raw.y +
-                        g_mouse_raw_prev.z * d_raw.z;
-        if (dot_raw < 0.94f) {
-            /* Large native jump (>20 deg, e.g. system recenter): sync cleanly */
-            d_cand = d_raw;
+    }
+
+    float wy = wrap_pi(g_laser_raw_yaw * sens + g_laser_yaw_off);
+    float wp = g_laser_raw_pitch * sens + g_laser_pitch_off;
+    if (wp > 1.35f) wp = 1.35f;
+    if (wp < -1.35f) wp = -1.35f;
+
+    float cwp = plt_cosf(wp);
+    vec3f d_laser;
+    d_laser.x = cwp * plt_sinf(wy);
+    d_laser.y = plt_sinf(wp);
+    d_laser.z = -cwp * plt_cosf(wy);
+    d_laser = vec3_norm(d_laser);
+
+    /* Real optical FOV soft leash with 2D yaw + pitch overshoot self-calibration (overshoot == calibration!) */
+    if (g_fov_clamp_en) {
+        vec3f tip_rel;
+        tip_rel.x = (puck_origin.x + d_laser.x * 1.50f) - eye_pos.x;
+        tip_rel.y = (puck_origin.y + d_laser.y * 1.50f) - eye_pos.y;
+        tip_rel.z = (puck_origin.z + d_laser.z * 1.50f) - eye_pos.z;
+        vec3f d_eye = quat_rotate(quat_conj(cam_q), tip_rel);
+        float lim_x = OPTICAL_TAN_X * g_fov_scale;
+        float lim_y = OPTICAL_TAN_Y * g_fov_scale;
+        int clamped = 0;
+        float tx, ty;
+        if (d_eye.z < -0.05f) {
+            float inv_nz = 1.0f / (-d_eye.z);
+            tx = d_eye.x * inv_nz;
+            ty = d_eye.y * inv_nz;
+            if (tx < -lim_x) { tx = -lim_x; clamped = 1; }
+            else if (tx > lim_x) { tx = lim_x; clamped = 1; }
+            if (ty < -lim_y) { ty = -lim_y; clamped = 1; }
+            else if (ty > lim_y) { ty = lim_y; clamped = 1; }
         } else {
-            Quat4 q_delta = quat_shortest_arc(g_mouse_raw_prev, d_raw);
-            d_cand = vec3_norm(quat_rotate(q_delta, g_mouse_clamped));
+            tx = (d_eye.x >= 0.0f) ? lim_x : -lim_x;
+            ty = d_eye.y * 20.0f;
+            if (ty < -lim_y) ty = -lim_y;
+            else if (ty > lim_y) ty = lim_y;
+            clamped = 1;
         }
-    }
-    g_mouse_raw_prev = d_raw;
-
-    /* Project world candidate ray into current eye frustum (exact flat optical planes!) */
-    vec3f d_eye = quat_rotate(quat_conj(cam_q), d_cand);
-    float lim_x = OPTICAL_TAN_X * g_fov_scale;
-    float lim_y = OPTICAL_TAN_Y * g_fov_scale;
-
-    int clamped = 0;
-    float tx, ty;
-    if (d_eye.z < -0.05f) {
-        float inv_nz = 1.0f / (-d_eye.z);
-        tx = d_eye.x * inv_nz;
-        ty = d_eye.y * inv_nz;
-        if (tx < -lim_x) { tx = -lim_x; clamped = 1; }
-        else if (tx > lim_x) { tx = lim_x; clamped = 1; }
-        if (ty < -lim_y) { ty = -lim_y; clamped = 1; }
-        else if (ty > lim_y) { ty = lim_y; clamped = 1; }
-    } else {
-        tx = (d_eye.x >= 0.0f) ? lim_x : -lim_x;
-        ty = d_eye.y * 20.0f;
-        if (ty < -lim_y) ty = -lim_y;
-        else if (ty > lim_y) ty = lim_y;
-        clamped = 1;
-    }
-
-    if (clamped) {
-        vec3f d_eye_c = {tx, ty, -1.0f};
-        d_eye_c = vec3_norm(d_eye_c);
-        g_mouse_clamped = vec3_norm(quat_rotate(cam_q, d_eye_c));
-        if (!g_mouse_was_clamped) {
-            send_fov_edge_bump_udp(now_ms);
+        if (clamped) {
+            vec3f eye_dir_c = vec3_norm((vec3f){tx, ty, -1.0f});
+            vec3f w_eye_c = vec3_norm(quat_rotate(cam_q, eye_dir_c));
+            vec3f clamped_tip;
+            clamped_tip.x = eye_pos.x + w_eye_c.x * 1.50f - puck_origin.x;
+            clamped_tip.y = eye_pos.y + w_eye_c.y * 1.50f - puck_origin.y;
+            clamped_tip.z = eye_pos.z + w_eye_c.z * 1.50f - puck_origin.z;
+            d_laser = vec3_norm(clamped_tip);
+            /* Absorb BOTH yaw AND pitch overshoot so reversing wrist detaches immediately in all 4 directions! */
+            float new_wy = plt_atan2f(d_laser.x, -d_laser.z);
+            float new_p_in = d_laser.y;
+            if (new_p_in > 0.999f) new_p_in = 0.999f;
+            if (new_p_in < -0.999f) new_p_in = -0.999f;
+            float new_wp = plt_asinf(new_p_in);
+            g_laser_yaw_off = wrap_pi(new_wy - g_laser_raw_yaw * sens);
+            float new_poff = new_wp - g_laser_raw_pitch * sens;
+            if (new_poff > 1.05f) new_poff = 1.05f;
+            if (new_poff < -1.05f) new_poff = -1.05f;
+            g_laser_pitch_off = new_poff;
+            if (!g_mouse_was_clamped) {
+                send_fov_edge_bump_udp(now_ms);
+            }
         }
+        g_mouse_was_clamped = (uint8_t)clamped;
     } else {
-        g_mouse_clamped = d_cand;
+        g_mouse_was_clamped = 0;
     }
-    g_mouse_was_clamped = (uint8_t)clamped;
 
-    mouse->orientation = quat_shortest_arc(fwd_local, g_mouse_clamped);
+    g_mouse_raw_prev = raw_dir;
+    g_mouse_init = 1;
+    g_was_laser_live = 1;
+    g_last_beam_origin = puck_origin;
+    g_last_beam_dir = d_laser;
+    g_last_beam_flags = g_laser_pkt_flags;
+    g_last_beam_ms = now_ms;
+
+    mouse->is_valid = 1;
+    mouse->position = puck_origin;
+    mouse->orientation = quat_shortest_arc(fwd_local, d_laser);
     plt_axrif_update_mouse(axrif_ctx, mouse);
 }
 
 /* ============================================================================
  * HOOK 12: MousePlatform::Update @ 0x49ce358
  * Replaces `bl MousePlatform::UpdatePositionAndScale(RaycastState const&)@plt`.
- * Draws a real binocular 3D Vulkan laser beam from the virtual Puck/Hand origin directly to the
- * exact 3D panel hit point using SpaceFlinger's native imp::debug_draw::DrawSpace::Line!
+ * Draws a hand-tracking-style proximal fading 3D Vulkan laser tail rising from waist/hand
+ * height and fading away >= 35 cm BEFORE reaching the screen so window text is never occluded!
  * ============================================================================ */
 __attribute__((section(".text.entry_laser"), used))
 void aurahacks_mouse_render_laser(void *mouse_platform, const uint8_t *raycast_state) {
@@ -2087,56 +2113,85 @@ void aurahacks_mouse_render_laser(void *mouse_platform, const uint8_t *raycast_s
 
     vec3f origin = g_last_beam_origin;
     vec3f dir = g_last_beam_dir;
-    vec3f end_pt;
-    uint8_t has_hit = raycast_state[0x64];
-    if (has_hit) {
-        end_pt.x = *(const float *)(raycast_state + 0x40);
-        end_pt.y = *(const float *)(raycast_state + 0x44);
-        end_pt.z = *(const float *)(raycast_state + 0x48);
+    float hit_dist;
+    if (raycast_state[0x64]) {
+        vec3f hit_pt = {
+            *(const float *)(raycast_state + 0x40),
+            *(const float *)(raycast_state + 0x44),
+            *(const float *)(raycast_state + 0x48)
+        };
+        hit_dist = vec3_dist(origin, hit_pt);
     } else {
-        float dist = (raycast_state[0x6c] != 0) ? *(const float *)(raycast_state + 0x68) : 1.50f;
-        if (dist < 0.25f) dist = 1.50f;
-        end_pt.x = origin.x + dir.x * dist;
-        end_pt.y = origin.y + dir.y * dist;
-        end_pt.z = origin.z + dir.z * dist;
+        hit_dist = (raycast_state[0x6c] != 0) ? *(const float *)(raycast_state + 0x68) : 1.50f;
+        if (hit_dist < 0.45f) hit_dist = 1.50f;
     }
 
-    /* Begin beam 6cm ahead of virtual hand anchor for crisp ergonomic perspective */
-    vec3f start_pt;
-    start_pt.x = origin.x + dir.x * 0.06f;
-    start_pt.y = origin.y + dir.y * 0.06f;
-    start_pt.z = origin.z + dir.z * 0.06f;
+    /* Proximal tail ONLY: terminate well before panel (<=72% of ray, >=35cm screen gap, <=1.18m max) */
+    const float start_t = 0.08f;
+    float end_t = hit_dist * 0.72f;
+    float gap_t = hit_dist - 0.35f;
+    if (gap_t < end_t) end_t = gap_t;
+    if (end_t > 1.18f) end_t = 1.18f;
+    if (end_t <= start_t + 0.06f) {
+        return;
+    }
 
-    /* Perpendicular offset basis (0.9mm) for a bright 3-strand volumetric glowing laser beam */
+    /* Perpendicular offset basis (0.8mm) for proximal soft volumetric glow that tapers toward screen */
     vec3f up = {0.0f, 1.0f, 0.0f};
     vec3f side;
     side.x = dir.y * up.z - dir.z * up.y;
     side.y = dir.z * up.x - dir.x * up.z;
     side.z = dir.x * up.y - dir.y * up.x;
     side = vec3_norm(side);
-    const float rad = 0.0009f;
+    const float rad = 0.0008f;
 
-    uint8_t core_col[4] = {240, 252, 255, 245};
-    uint8_t glow_col[4] = {72, 224, 255, 220};
+    uint8_t base_r = 72, base_g = 224, base_b = 255;
     if (g_last_beam_flags & 8u) {
         /* Dragging: vibrant violet-magenta */
-        glow_col[0] = 224; glow_col[1] = 100; glow_col[2] = 255; glow_col[3] = 235;
+        base_r = 224; base_g = 100; base_b = 255;
     } else if (g_last_beam_flags & 16u) {
         /* Level 2 Force-Hold / Roll Zoom: warm amber-gold */
-        glow_col[0] = 255; glow_col[1] = 196; glow_col[2] = 64; glow_col[3] = 235;
+        base_r = 255; base_g = 196; base_b = 64;
     }
+
+    /* 4 sequential fading segments (hand-ray style: bright near hand -> smoothly fades before screen) */
+    static const uint8_t seg_scale[4] = {245, 175, 105, 45};
+    float step = (end_t - start_t) * 0.25f;
 
     uint64_t ds_buf[16];
     for (int i = 0; i < 16; ++i) ds_buf[i] = 0;
     plt_drawspace_ctor(ds_buf, 0ULL, 1u, 0u);
-    plt_drawspace_line(ds_buf, &start_pt, &end_pt, core_col);
 
-    vec3f s1 = {start_pt.x + side.x * rad, start_pt.y + side.y * rad, start_pt.z + side.z * rad};
-    vec3f e1 = {end_pt.x + side.x * rad, end_pt.y + side.y * rad, end_pt.z + side.z * rad};
-    vec3f s2 = {start_pt.x - side.x * rad, start_pt.y - side.y * rad, start_pt.z - side.z * rad};
-    vec3f e2 = {end_pt.x - side.x * rad, end_pt.y - side.y * rad, end_pt.z - side.z * rad};
-    plt_drawspace_line(ds_buf, &s1, &e1, glow_col);
-    plt_drawspace_line(ds_buf, &s2, &e2, glow_col);
+    for (int k = 0; k < 4; ++k) {
+        float t0 = start_t + step * (float)k;
+        float t1 = t0 + step;
+        vec3f p0 = {origin.x + dir.x * t0, origin.y + dir.y * t0, origin.z + dir.z * t0};
+        vec3f p1 = {origin.x + dir.x * t1, origin.y + dir.y * t1, origin.z + dir.z * t1};
+        uint32_t sc = seg_scale[k];
+        uint8_t core_c[4] = {
+            (uint8_t)((240u * sc) >> 8),
+            (uint8_t)((252u * sc) >> 8),
+            (uint8_t)((255u * sc) >> 8),
+            (uint8_t)sc
+        };
+        plt_drawspace_line(ds_buf, &p0, &p1, core_c);
+        if (k < 2) {
+            uint8_t glow_c[4] = {
+                (uint8_t)(((uint32_t)base_r * sc) >> 8),
+                (uint8_t)(((uint32_t)base_g * sc) >> 8),
+                (uint8_t)(((uint32_t)base_b * sc) >> 8),
+                (uint8_t)((sc * 210u) >> 8)
+            };
+            float r = (k == 0) ? rad : (rad * 0.65f);
+            vec3f s1 = {p0.x + side.x * r, p0.y + side.y * r, p0.z + side.z * r};
+            vec3f e1 = {p1.x + side.x * r, p1.y + side.y * r, p1.z + side.z * r};
+            vec3f s2 = {p0.x - side.x * r, p0.y - side.y * r, p0.z - side.z * r};
+            vec3f e2 = {p1.x - side.x * r, p1.y - side.y * r, p1.z - side.z * r};
+            plt_drawspace_line(ds_buf, &s1, &e1, glow_c);
+            plt_drawspace_line(ds_buf, &s2, &e2, glow_c);
+        }
+    }
+
     plt_drawspace_dtor(ds_buf);
 }
 

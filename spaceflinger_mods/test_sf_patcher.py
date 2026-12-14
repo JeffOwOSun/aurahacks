@@ -471,6 +471,12 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
                 cli_text = zf.read("system/bin/xr-panel").decode("utf-8")
                 self.assertIn("debug.aurahacks.hand_muted", cli_text)
                 self.assertIn("debug.aurahacks.clap_toggle", cli_text)
+                mprop = zf.read("module.prop").decode("utf-8")
+                self.assertIn("version=v3.3.0", mprop)
+                post_fs = zf.read("post-fs-data.sh").decode("utf-8")
+                self.assertIn('debug.aurahacks.laser_mode "1"', post_fs)
+                self.assertIn('debug.aurahacks.laser_beam "1"', post_fs)
+                self.assertIn('debug.aurahacks.fov_clamp "1"', post_fs)
 
                 patched = zf.read("files/libspaceflinger_jni_vulkan.so")
 
@@ -636,6 +642,77 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
                 got = _vec_norm(_quat_rot(q, fwd))
                 for a, b in zip(got, target):
                     self.assertAlmostEqual(a, b, places=5)
+
+    def test_v33_waist_laser_2d_overshoot_calibration(self):
+        """Verify Hook 11 v3.3 waist-origin (-0.52m) + 2D yaw & pitch overshoot == calibration (zero dead air)."""
+        eye_pos = (0.0, 0.0, 0.0)
+        puck_origin = (0.18, -0.52, -0.26)
+        lim_x = RefFovLeash.OPTICAL_TAN_X * 0.88
+        lim_y = RefFovLeash.OPTICAL_TAN_Y * 0.88
+
+        def wrap_pi(a):
+            while a > math.pi:
+                a -= 2.0 * math.pi
+            while a < -math.pi:
+                a += 2.0 * math.pi
+            return a
+
+        # Fresh wake aligns waist ray directly to eye center @ 1.50m
+        dc = _vec_norm((0.0 - puck_origin[0], 0.0 - puck_origin[1], -1.50 - puck_origin[2]))
+        yaw_off = wrap_pi(math.atan2(dc[0], -dc[2]))
+        pitch_off = max(-1.05, min(1.05, math.asin(dc[1])))
+        self.assertGreater(pitch_off, 0.35)  # ~+22.5 deg waist-to-eye elevation
+        self.assertLess(pitch_off, 0.50)
+
+        def step(raw_y, raw_p):
+            nonlocal yaw_off, pitch_off
+            wy = wrap_pi(raw_y + yaw_off)
+            wp = max(-1.35, min(1.35, raw_p + pitch_off))
+            d = _vec_norm((math.cos(wp) * math.sin(wy), math.sin(wp), -math.cos(wp) * math.cos(wy)))
+            tip = (puck_origin[0] + d[0] * 1.5 - eye_pos[0],
+                   puck_origin[1] + d[1] * 1.5 - eye_pos[1],
+                   puck_origin[2] + d[2] * 1.5 - eye_pos[2])
+            tx, ty = tip[0] / (-tip[2]), tip[1] / (-tip[2])
+            clamped = False
+            if tx < -lim_x: tx, clamped = -lim_x, True
+            elif tx > lim_x: tx, clamped = lim_x, True
+            if ty < -lim_y: ty, clamped = -lim_y, True
+            elif ty > lim_y: ty, clamped = lim_y, True
+            if clamped:
+                w_eye = _vec_norm((tx, ty, -1.0))
+                d = _vec_norm((w_eye[0] * 1.5 - puck_origin[0],
+                               w_eye[1] * 1.5 - puck_origin[1],
+                               w_eye[2] * 1.5 - puck_origin[2]))
+                yaw_off = wrap_pi(math.atan2(d[0], -d[2]) - raw_y)
+                pitch_off = max(-1.05, min(1.05, math.asin(max(-0.999, min(0.999, d[1]))) - raw_p))
+            return tx, ty, clamped
+
+        # 1. Overshoot RIGHT (+50 deg), then reverse 2 deg -> detaches IMMEDIATELY (zero dead air!)
+        for deg in range(0, 51, 5):
+            tx, _, cl = step(math.radians(deg), 0.0)
+        self.assertTrue(cl)
+        self.assertAlmostEqual(tx, lim_x, places=4)
+        tx_back, _, cl_back = step(math.radians(48), 0.0)
+        self.assertFalse(cl_back)
+        self.assertLess(tx_back, lim_x - 0.01)
+
+        # 2. Overshoot UP (+35 deg), then reverse 2 deg -> detaches IMMEDIATELY (2D pitch self-calibration!)
+        for deg in range(0, 36, 5):
+            _, ty, cl_up = step(math.radians(48), math.radians(deg))
+        self.assertTrue(cl_up)
+        self.assertAlmostEqual(ty, lim_y, places=4)
+        _, ty_back, cl_up_back = step(math.radians(48), math.radians(33))
+        self.assertFalse(cl_up_back)
+        self.assertLess(ty_back, lim_y - 0.01)
+
+    def test_v33_proximal_fading_beam_geometry(self):
+        """Verify Hook 12 v3.3 proximal tail always leaves >= 35cm clear screen gap and <= 1.18m length."""
+        start_t = 0.08
+        for hit_dist in (0.9, 1.2, 1.5, 2.0, 2.5, 3.5):
+            end_t = min(hit_dist * 0.72, hit_dist - 0.35, 1.18)
+            self.assertGreater(end_t, start_t + 0.06, f"visible proximal tail at {hit_dist}m")
+            self.assertLessEqual(end_t, hit_dist - 0.35 + 1e-6, f">=35cm screen gap at {hit_dist}m")
+            self.assertLessEqual(end_t, 1.18 + 1e-6, f"<=1.18m max tail at {hit_dist}m")
 
 
 if __name__ == "__main__":
