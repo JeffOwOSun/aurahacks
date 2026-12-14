@@ -15,13 +15,14 @@ body:
       label: Component
       description: Which part of AuraHacks is affected?
       options:
-        - AuraHacks App & Spatial HUD (app/)
-        - Native Input Daemon / Touchpad / Air Mouse (daemon/aura_inputd.c)
-        - DP-In Ultrawide & 1080p@90Hz (dpin_ultrawide/)
-        - KernelSU Root & 60/72/90Hz Build (kernel_build/)
-        - Hardware Bypass Charging / Boot Auto-Start (99_aurahacks.sh)
-        - AuraDesk macOS Virtual Monitor (mac_ultrawide/)
-        - Documentation / Build Scripts
+        - Input — Air Mouse, Touchpad & Spatial HUD (app/ & daemon/)
+        - Input — Hand-Gesture Kill-Switch & Temple 3-Mode HUD (app/ & daemon/)
+        - Wired Display — DP-In 4K60 / Ultrawide / 90Hz & aura-display (dpin_ultrawide/)
+        - Wired Display — SpaceFlinger Curved Panels & 4K Supersampling (spaceflinger_mods/)
+        - Wired Display — WiredMirror Native USB HID Desktop Control (daemon/ & spaceflinger_mods/)
+        - QoL & Misc — Bypass Charging, Multi-Video Audio, 60/72/90Hz (99_aurahacks.sh)
+        - Prerequisite — KernelSU Root & Bootloader Unlock (kernel_build/)
+        - Documentation / Releases / Build Scripts
     validations:
       required: true
 

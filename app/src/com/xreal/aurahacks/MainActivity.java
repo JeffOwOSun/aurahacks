@@ -3,6 +3,7 @@ package com.xreal.aurahacks;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
@@ -19,41 +20,73 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 
 /**
- * Split-pane spatial control center for AuraHacks on Android XR Puck:
- * Left navigation sidebar (7 dedicated pages) + right focused content pane.
+ * Android Settings-style two-pane spatial control center for AuraHacks on XREAL Aura Puck.
+ *
+ * Organized into Overview + 3 functional modules + 1 horizontal prerequisite module:
+ *  - Overview: Live status, quick actions & core toggles
+ *  - Module 1 (Input & Controls): 3DoF Laser/Air Mouse, Input v2 Pad & HV-LRA Haptics,
+ *    Hand-Gesture Kill-Switch & Double-Clap, XREAL 3-Mode Temple HUD
+ *  - Module 2 (Wired Display & Spatial): SpaceFlinger v3.1 Curved 4K Panels & Native Handles,
+ *    WiredMirror Native USB HID + Optical Auto-Lock, Native DP-In 4K60 / Ultrawide / 90Hz
+ *  - Module 3 (Quality of Life & Misc): PMIC Bypass Charging, 60/72/90Hz Refresh, Multi-Video Audio
+ *  - Horizontal Prerequisite: KernelSU Root Unlock, Permissions & Boot Auto-Start Guide
  */
 public class MainActivity extends Activity {
 
-    private static final String[] PAGE_NAV_LABELS = {
-            "◉  总览",
-            "⚡ 空鼠与激光",
-            "✦  触控与震动",
-            "◐  曲面与锐度",
-            "✋ 手势与镜框",
-            "🔋 电源与显示",
-            "🖥 虚拟多屏"
-    };
+    private static final String STATE_PAGE = "selected_page";
 
-    private static final String[] PAGE_TITLES = {
-            "总览与快捷控制",
-            "空鼠与 3DoF 绝对激光指针",
-            "Input v2 触控与 LRA 线性马达",
-            "空间曲面屏与 4K 超采样",
-            "手势防误触与镜框按键 HUD",
-            "电源旁路、刷新率与多路音频",
-            "公司 Mac 虚拟多屏与系统权限"
-    };
+    private static final String PAGE_OVERVIEW = "overview";
+    private static final String PAGE_AIR_LASER = "air_laser";
+    private static final String PAGE_TOUCH_HAPTICS = "touch_haptics";
+    private static final String PAGE_GESTURES = "gestures";
+    private static final String PAGE_TEMPLE = "temple";
+    private static final String PAGE_CURVED = "curved_panel";
+    private static final String PAGE_WIRED_HID = "wired_hid";
+    private static final String PAGE_DPIN = "dpin_4k";
+    private static final String PAGE_BYPASS = "bypass";
+    private static final String PAGE_HZ = "refresh_hz";
+    private static final String PAGE_MULTI_VIDEO = "multi_video";
+    private static final String PAGE_ROOT_GUIDE = "root_guide";
+
+    private static final int COLOR_BG = Color.rgb(9, 13, 20);
+    private static final int COLOR_SIDEBAR = Color.rgb(13, 19, 31);
+    private static final int COLOR_CARD = Color.rgb(19, 27, 40);
+    private static final int COLOR_BORDER = Color.rgb(34, 49, 72);
+    private static final int COLOR_ACCENT = Color.rgb(56, 189, 248);
+    private static final int COLOR_MUTED = Color.rgb(148, 168, 194);
+    private static final int COLOR_GREEN = Color.rgb(52, 211, 153);
+    private static final int COLOR_AMBER = Color.rgb(251, 191, 36);
+    private static final int COLOR_PURPLE = Color.rgb(167, 139, 250);
+
+    private static final class NavEntry {
+        final LinearLayout row;
+        final TextView titleTv;
+        final TextView subTv;
+
+        NavEntry(LinearLayout row, TextView titleTv, TextView subTv) {
+            this.row = row;
+            this.titleTv = titleTv;
+            this.subTv = subTv;
+        }
+    }
+
+    private final Map<String, NavEntry> navEntries = new LinkedHashMap<>();
+    private final Map<String, ScrollView> detailPages = new LinkedHashMap<>();
+    private String selectedPage = PAGE_OVERVIEW;
 
     private TextView sidebarBadgeText;
-    private TextView pageHeaderTitle;
     private TextView statusText;
     private TextView battTelemetryText;
     private TextView panelSummaryText;
     private TextView pressureTelemetryText;
     private TextView wmHidTelemetryText;
+    private TextView hzStatusText;
+    private TextView rootDiagText;
 
     private Switch overviewAirSwitch;
     private Switch overviewHandSwitch;
@@ -65,11 +98,6 @@ public class MainActivity extends Activity {
     private Button stabilityBtn;
     private Button wmHidModeBtn;
 
-    private final TextView[] navItems = new TextView[PAGE_NAV_LABELS.length];
-    private final LinearLayout[] pages = new LinearLayout[PAGE_NAV_LABELS.length];
-    private ScrollView rightScroll;
-    private int activePage = 0;
-
     private boolean suppressSwitchEvents = false;
     private float dp;
 
@@ -80,113 +108,108 @@ public class MainActivity extends Activity {
 
         runOneTimeMigrations();
 
-        // Split-pane root layout: Left Sidebar + 1dp Divider + Right Detail ScrollView
+        if (savedInstanceState != null) {
+            String saved = savedInstanceState.getString(STATE_PAGE);
+            if (saved != null && !saved.isEmpty()) {
+                selectedPage = saved;
+            }
+        }
+
+        // Android Settings two-pane root: Left Grouped Navigation Rail + 1dp Divider + Right Detail Pane
         LinearLayout splitRoot = new LinearLayout(this);
         splitRoot.setOrientation(LinearLayout.HORIZONTAL);
-        splitRoot.setBackgroundColor(Color.rgb(10, 14, 21));
+        splitRoot.setBackgroundColor(COLOR_BG);
 
-        // ---------------- LEFT NAVIGATION SIDEBAR ----------------
+        // ---------------- LEFT NAVIGATION RAIL ----------------
         ScrollView navScroll = new ScrollView(this);
-        navScroll.setBackgroundColor(Color.rgb(15, 22, 35));
+        navScroll.setBackgroundColor(COLOR_SIDEBAR);
         navScroll.setVerticalScrollBarEnabled(false);
+        navScroll.setFillViewport(true);
 
-        LinearLayout navCol = new LinearLayout(this);
-        navCol.setOrientation(LinearLayout.VERTICAL);
-        navCol.setPadding(dp(12), dp(18), dp(12), dp(18));
-        navScroll.addView(navCol);
+        LinearLayout navList = new LinearLayout(this);
+        navList.setOrientation(LinearLayout.VERTICAL);
+        navList.setPadding(dp(10), dp(16), dp(10), dp(20));
+        navScroll.addView(navList);
 
         TextView brand = new TextView(this);
         brand.setText("AuraHacks");
         brand.setTextColor(Color.WHITE);
         brand.setTextSize(19f);
-        brand.getPaint().setFakeBoldText(true);
-        brand.setPadding(dp(8), 0, dp(8), dp(2));
-        navCol.addView(brand);
+        brand.setTypeface(null, Typeface.BOLD);
+        brand.setPadding(dp(10), 0, dp(8), dp(2));
+        navList.addView(brand);
 
         sidebarBadgeText = new TextView(this);
         sidebarBadgeText.setText("连接中…");
         sidebarBadgeText.setTextColor(Color.rgb(129, 212, 250));
         sidebarBadgeText.setTextSize(11.5f);
-        sidebarBadgeText.setPadding(dp(8), 0, dp(8), dp(14));
-        navCol.addView(sidebarBadgeText);
-
-        for (int i = 0; i < PAGE_NAV_LABELS.length; i++) {
-            final int idx = i;
-            TextView item = new TextView(this);
-            item.setText(PAGE_NAV_LABELS[i]);
-            item.setTextSize(13.8f);
-            item.setGravity(Gravity.CENTER_VERTICAL);
-            item.setPadding(dp(12), dp(11), dp(10), dp(11));
-            item.setOnClickListener(v -> selectPage(idx));
-            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            nlp.bottomMargin = dp(6);
-            navCol.addView(item, nlp);
-            navItems[i] = item;
-        }
+        sidebarBadgeText.setPadding(dp(10), 0, dp(8), dp(10));
+        navList.addView(sidebarBadgeText);
 
         splitRoot.addView(navScroll, new LinearLayout.LayoutParams(
-                dp(196), ViewGroup.LayoutParams.MATCH_PARENT));
+                dp(236), ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Vertical hairline divider
-        View divider = new View(this);
-        divider.setBackgroundColor(Color.rgb(34, 50, 72));
-        splitRoot.addView(divider, new LinearLayout.LayoutParams(
-                dp(1), ViewGroup.LayoutParams.MATCH_PARENT));
+        splitRoot.addView(makeVerticalDivider());
 
-        // ---------------- RIGHT CONTENT PANE ----------------
-        LinearLayout rightWrap = new LinearLayout(this);
-        rightWrap.setOrientation(LinearLayout.VERTICAL);
-        rightWrap.setBackgroundColor(Color.rgb(10, 14, 21));
-
-        pageHeaderTitle = new TextView(this);
-        pageHeaderTitle.setTextColor(Color.WHITE);
-        pageHeaderTitle.setTextSize(19f);
-        pageHeaderTitle.getPaint().setFakeBoldText(true);
-        pageHeaderTitle.setPadding(dp(20), dp(16), dp(20), dp(10));
-        rightWrap.addView(pageHeaderTitle);
-
-        View topDiv = new View(this);
-        topDiv.setBackgroundColor(Color.rgb(28, 42, 62));
-        rightWrap.addView(topDiv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
-
-        rightScroll = new ScrollView(this);
-        FrameLayout pageHost = new FrameLayout(this);
-        pageHost.setPadding(dp(18), dp(14), dp(18), dp(24));
-        rightScroll.addView(pageHost);
-        rightWrap.addView(rightScroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        splitRoot.addView(rightWrap, new LinearLayout.LayoutParams(
+        // ---------------- RIGHT DETAIL CONTAINER ----------------
+        FrameLayout detailContainer = new FrameLayout(this);
+        detailContainer.setBackgroundColor(COLOR_BG);
+        splitRoot.addView(detailContainer, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
-        for (int i = 0; i < pages.length; i++) {
-            LinearLayout p = new LinearLayout(this);
-            p.setOrientation(LinearLayout.VERTICAL);
-            p.setVisibility(View.GONE);
-            pageHost.addView(p, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            pages[i] = p;
-        }
+        // Overview
+        registerPage(navList, detailContainer, PAGE_OVERVIEW,
+                "◉  总览与快捷控制", "实时状态 · 常用开关", buildOverviewPage());
 
-        // Build all 7 focused pages
-        buildOverviewPage(pages[0]);
-        buildAirLaserPage(pages[1]);
-        buildTouchHapticsPage(pages[2]);
-        buildCurvePage(pages[3]);
-        buildHandTemplePage(pages[4]);
-        buildPowerDisplayPage(pages[5]);
-        buildDeskSystemPage(pages[6]);
+        // Module 1: Input & Controls
+        addNavGroupHeader(navList, "模块一 · 输入与交互");
+        registerPage(navList, detailContainer, PAGE_AIR_LASER,
+                "⚡ 空鼠与 3DoF 激光", "免 Root · Root 3D 光束", buildAirLaserPage());
+        registerPage(navList, detailContainer, PAGE_TOUCH_HAPTICS,
+                "✦  触控与 LRA 震动", "免 Root / Root LRA", buildTouchHapticsPage());
+        registerPage(navList, detailContainer, PAGE_GESTURES,
+                "✋ 手势防误触", "免 Root / Root 拍手静音", buildGesturesPage());
+        registerPage(navList, detailContainer, PAGE_TEMPLE,
+                "◎  镜框三选一按键", "免 Root · 5 档电致变", buildTemplePage());
+
+        // Module 2: Wired Display & Spatial Enhancement
+        addNavGroupHeader(navList, "模块二 · 有线大屏增强");
+        registerPage(navList, detailContainer, PAGE_CURVED,
+                "◐  空间曲面与 4K 超采样", "Root · SpaceFlinger v3.1", buildCurvePage());
+        registerPage(navList, detailContainer, PAGE_WIRED_HID,
+                "🖱 有线投屏直控电脑", "Root · USB HID 自动锁屏", buildWiredHidPage());
+        registerPage(navList, detailContainer, PAGE_DPIN,
+                "🖥 原生 4K60 / 超宽屏 / 90Hz", "Root · DP-In Preset C", buildDpInPage());
+
+        // Module 3: Quality of Life & Misc
+        addNavGroupHeader(navList, "模块三 · 系统杂项与优化");
+        registerPage(navList, detailContainer, PAGE_BYPASS,
+                "🔋 真硬件旁路充电", "Root · PMIC 温控直供", buildBypassPage());
+        registerPage(navList, detailContainer, PAGE_HZ,
+                "⚡ 全局刷新率", "Root · 60 / 72 / 90 Hz", buildRefreshHzPage());
+        registerPage(navList, detailContainer, PAGE_MULTI_VIDEO,
+                "♫  多视频同时播放", "免 Root / Root 满血混音", buildMultiVideoPage());
+
+        // Horizontal Prerequisite Module (Standalone)
+        View sep = makeHorizontalDivider();
+        LinearLayout.LayoutParams sepLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        sepLp.topMargin = dp(10);
+        sepLp.bottomMargin = dp(4);
+        navList.addView(sep, sepLp);
+
+        addNavGroupHeader(navList, "横向基础 · 解锁与状态");
+        registerPage(navList, detailContainer, PAGE_ROOT_GUIDE,
+                "🔑 Root 解锁与运行状态", "KernelSU / 权限 / 自启", buildRootGuidePage());
 
         setContentView(splitRoot);
-        selectPage(0);
+        selectPage(selectedPage);
 
         // Start core service immediately
         Intent svc = new Intent(this, AuraService.class);
         svc.setAction(AuraService.ACTION_START);
         startForegroundService(svc);
-        handleDebugPreview(getIntent());
+        handleIncomingIntent(getIntent());
     }
 
     private void runOneTimeMigrations() {
@@ -214,40 +237,47 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void selectPage(int idx) {
-        if (idx < 0 || idx >= pages.length) return;
-        activePage = idx;
-        pageHeaderTitle.setText(PAGE_TITLES[idx]);
-        for (int i = 0; i < pages.length; i++) {
-            boolean sel = (i == idx);
-            pages[i].setVisibility(sel ? View.VISIBLE : View.GONE);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dp(10));
-            if (sel) {
-                bg.setColor(Color.rgb(14, 77, 114));
-                bg.setStroke(dp(1), Color.rgb(56, 189, 248));
-                navItems[i].setTextColor(Color.WHITE);
-                navItems[i].getPaint().setFakeBoldText(true);
-            } else {
-                bg.setColor(Color.TRANSPARENT);
-                navItems[i].setTextColor(Color.rgb(176, 196, 218));
-                navItems[i].getPaint().setFakeBoldText(false);
-            }
-            navItems[i].setBackground(bg);
-        }
-        rightScroll.post(() -> rightScroll.scrollTo(0, 0));
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putString(STATE_PAGE, selectedPage);
     }
 
-    // ---------------- PAGE 0: OVERVIEW ----------------
-    private void buildOverviewPage(LinearLayout parent) {
-        LinearLayout cardStat = makeCard(parent, "系统实时状态");
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingIntent(intent);
+    }
+
+    private void handleIncomingIntent(Intent intent) {
+        if (intent == null) return;
+        String targetPage = intent.getStringExtra("page");
+        if (targetPage != null && detailPages.containsKey(targetPage)) {
+            selectPage(targetPage);
+        }
+        if (intent.getBooleanExtra("preview_overlays", false)) {
+            sendServiceAction(AuraService.ACTION_PREVIEW_HUD);
+            sendServiceAction(AuraService.ACTION_PREVIEW_TOUCHPAD);
+        }
+    }
+
+    // ---------------- OVERVIEW PAGE ----------------
+
+    private LinearLayout buildOverviewPage() {
+        LinearLayout page = makePageRoot(
+                "总览与快捷控制",
+                "3 大模块 + 横向 Root", COLOR_ACCENT,
+                "实时查看守护进程、LRA 线性马达、光学 FOV 软边界与空间浮窗状态，一键触发高频操作。");
+
+        LinearLayout cardStat = makeCard(page, "系统实时状态");
         statusText = new TextView(this);
         statusText.setTextColor(Color.rgb(129, 212, 250));
         statusText.setTextSize(13f);
         statusText.setLineSpacing(dp(3), 1f);
         cardStat.addView(statusText);
 
-        LinearLayout quickCard = makeCard(parent, "常用快捷操作");
+        LinearLayout quickCard = makeCard(page, "常用快捷操作");
         LinearLayout row1 = new LinearLayout(this);
         row1.setOrientation(LinearLayout.HORIZONTAL);
         Button btnLra = makeButton("✦ 测试 LRA 马达", Color.rgb(69, 39, 160));
@@ -261,10 +291,10 @@ public class MainActivity extends Activity {
         addRowButton(row1, btnCurve, true);
         quickCard.addView(row1);
 
-        LinearLayout toggleCard = makeCard(parent, "核心开关速览");
+        LinearLayout toggleCard = makeCard(page, "核心开关速览");
         overviewAirSwitch = addSwitch(toggleCard,
                 "启用 Puck 空鼠 / 3DoF 激光指针",
-                "可在左侧「空鼠与激光」切换绝对激光模式与 3D 光束",
+                "可在左侧「模块一 → 空鼠与 3DoF 激光」切换绝对激光模式与 3D 光束",
                 Prefs.getBool(this, Prefs.KEY_AIR_MOUSE, true),
                 (v, checked) -> {
                     if (suppressSwitchEvents) return;
@@ -284,17 +314,26 @@ public class MainActivity extends Activity {
                 });
         overviewHandSwitch = addSwitch(toggleCard,
                 "关闭手势识别（锁定 MOUSE 模式 + 保活）",
-                "彻底防手势误触，且不会切到头控光标",
+                "彻底防手势误触，且不会切到头控光标；Root 端还可 3D 空间双手拍手静音",
                 HandGestureHelper.isHandGesturesDisabled(this),
                 (v, checked) -> {
                     if (suppressSwitchEvents) return;
                     applyHandToggle(checked);
                 });
+
+        addRootJumpRow(toggleCard, "查看权限诊断与 KernelSU Root 解锁指南 →");
+        return page;
     }
 
-    // ---------------- PAGE 1: AIR MOUSE & 3DoF LASER POINTER ----------------
-    private void buildAirLaserPage(LinearLayout parent) {
-        LinearLayout cardLaser = makeCard(parent, "3DoF 绝对激光指针（基于 200Hz 重力锁定姿态）");
+    // ---------------- MODULE 1: INPUT & CONTROLS ----------------
+
+    private LinearLayout buildAirLaserPage() {
+        LinearLayout page = makePageRoot(
+                "空鼠与 3DoF 绝对激光指针",
+                "免 Root · Root 3D 光束", COLOR_AMBER,
+                "基于 Puck 200Hz 重力锁定姿态的 1:1 绝对激光指向；Root + SpaceFlinger v3.1 解锁 3D 空间光束与真实光学 FOV 软边界。");
+
+        LinearLayout cardLaser = makeCard(page, "3DoF 绝对激光指针（200Hz 重力锁定姿态）");
         airMouseSwitch = addSwitch(cardLaser,
                 "启用 Puck 空鼠 / 激光指针",
                 "Input v2 架构：手腕管光标，整块触控板全权管 2D 滚动、点击与重压",
@@ -315,7 +354,7 @@ public class MainActivity extends Activity {
                     refreshStatus();
                 });
         addSwitch(cardLaser,
-                "显示 3D 空间激光束（SpaceFlinger v3.0 Vulkan 渲染）",
+                "显示 3D 空间激光束（SpaceFlinger v3.1 Vulkan 渲染 · Root）",
                 "从虚拟握持手位向命中窗口投射实体 3D 激光束（悬停青色 / 拖动紫红 / 重压琥珀）",
                 Prefs.getBool(this, Prefs.KEY_LASER_BEAM, true),
                 (v, checked) -> {
@@ -330,9 +369,9 @@ public class MainActivity extends Activity {
                     syncService();
                 });
 
-        LinearLayout cardFov = makeCard(parent, "真实光学视野软边界 & 遛狗自动休眠");
+        LinearLayout cardFov = makeCard(page, "真实光学视野软边界 & 遛狗自动休眠");
         addSwitch(cardFov,
-                "SpaceFlinger 真实光学 FOV 软边界（零死区过冲自校准）",
+                "SpaceFlinger 真实光学 FOV 软边界（零死区过冲自校准 · Root）",
                 "视野内 100% 世界锁定抗头动抖动；甩过视野边缘即刻丢弃过冲并微震，反向回拉瞬间即等价回中",
                 Prefs.getBool(this, Prefs.KEY_SF_FOV_CLAMP, true),
                 (v, checked) -> {
@@ -361,7 +400,7 @@ public class MainActivity extends Activity {
         recBtn.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_RECENTER_CURSOR));
         addFullButton(cardFov, recBtn);
 
-        LinearLayout cardAdv = makeCard(parent, "高级调校与可选辅助");
+        LinearLayout cardAdv = makeCard(page, "高级调校与兼容选项");
         stabilityBtn = makeButton(stabilityLabel(Prefs.getInt(this, Prefs.KEY_STABILITY, 2)), Color.rgb(38, 70, 95));
         stabilityBtn.setOnClickListener(v -> {
             int next = (Prefs.getInt(this, Prefs.KEY_STABILITY, 2) + 1) % 4;
@@ -409,7 +448,7 @@ public class MainActivity extends Activity {
         addFullButton(cardAdv, headFollowBtn);
 
         addSwitch(cardAdv,
-                "备用软件视野限位（SpaceFlinger v3.0 未生效时自动接管）",
+                "备用软件视野限位（SpaceFlinger 未生效时自动接管）",
                 "在未刷入 Hook 5 时提供内置软件边界与边缘微震",
                 Prefs.getBool(this, Prefs.KEY_VIEWPORT_CLAMP, true),
                 (v, c) -> { Prefs.putBool(this, Prefs.KEY_VIEWPORT_CLAMP, c); syncService(); });
@@ -422,11 +461,17 @@ public class MainActivity extends Activity {
                 "平时建议保持关闭",
                 Prefs.getBool(this, Prefs.KEY_SHOW_BOUNDS, false),
                 (v, c) -> { Prefs.putBool(this, Prefs.KEY_SHOW_BOUNDS, c); syncService(); });
+
+        return page;
     }
 
-    // ---------------- PAGE 2: TOUCHPAD INPUT v2 & HV-LRA HAPTICS ----------------
-    private void buildTouchHapticsPage(LinearLayout parent) {
-        LinearLayout cardLra = makeCard(parent, "PM8550B 233Hz HV-LRA 线性马达触觉反馈");
+    private LinearLayout buildTouchHapticsPage() {
+        LinearLayout page = makePageRoot(
+                "Input v2 触控与 LRA 线性马达",
+                "免 Root / Root LRA", COLOR_AMBER,
+                "整板无分区 2D 惯性滚动、IQS9150 Z 轴压力重压层 + 旋腕缩放表冠、边缘掌心防误触，以及 Root 硬件 233Hz HV-LRA 线性马达反馈。");
+
+        LinearLayout cardLra = makeCard(page, "PM8550B 233Hz HV-LRA 线性马达触觉反馈");
         addSwitch(cardLra,
                 "启用原生内核 LRA 线性马达震动",
                 "直通 /dev/input/event* 硬件原语（绕过 Android XR 系统 TOUCH 屏蔽）：点击咔嗒 / 滚动棘轮 / 重压按压 / 撞墙微震 / 回中双震",
@@ -440,7 +485,7 @@ public class MainActivity extends Activity {
         testHapBtn.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_TEST_HAPTIC));
         addFullButton(cardLra, testHapBtn);
 
-        LinearLayout cardForce = makeCard(parent, "Z 轴压力重压层 & 旋腕缩放表冠（IQS9150 实时校准）");
+        LinearLayout cardForce = makeCard(page, "Z 轴压力重压层 & 旋腕缩放表冠（IQS9150 实时校准）");
         addSwitch(cardForce,
                 "启用 Z 轴压力重压层（单次重压右键 / 双次重压回中）",
                 "达到压力阈值触发假按键震感并冻结光标防漂移，松手即右键；连重压两次 1 帧回中",
@@ -473,19 +518,16 @@ public class MainActivity extends Activity {
                 String::valueOf,
                 val -> { Prefs.putInt(this, Prefs.KEY_FORCE_THRESH, val); syncService(); refreshStatus(); });
 
-        LinearLayout cardPad = makeCard(parent, "Input v2 无分区触控板 & 浮窗");
-        TextView cheat = new TextView(this);
-        cheat.setText("• 轻触层：全板单指滑动 = 2D 惯性滚动（带飞轮微震） · 轻点 = 左键 · 点一下再按住 = 拖动\n"
-                + "• 重压层：单次重压松手 = 右键 · 重压+旋腕 = 缩放表冠 · 快速双次重压 = 回中\n"
-                + "• 掌心防误触：右手模式右侧大鱼际死区更宽、左侧全展开");
-        cheat.setTextColor(Color.rgb(185, 220, 245));
-        cheat.setTextSize(12.2f);
-        cheat.setPadding(0, 0, 0, dp(8));
-        cardPad.addView(cheat);
+        LinearLayout cardPad = makeCard(page, "Input v2 无分区触控板 & 掌心防误触");
+        addInfoText(cardPad,
+                "• 轻触层：全板单指滑动 = 2D 惯性滚动（带飞轮微震） · 轻点 = 左键 · 点一下再按住 = 拖动\n"
+                        + "• 重压层：单次重压松手 = 右键 · 重压+旋腕 = 缩放表冠 · 快速双次重压 = 回中\n"
+                        + "• 掌心防误触：右手模式右侧大鱼际死区更宽、左侧全展开",
+                12.2f, Color.rgb(185, 220, 245));
 
         addSwitch(cardPad,
                 "接管触摸板并启用自定义手势",
-                "关闭后立即释放 EVIOCGRAB 恢复原生触控板",
+                "关闭后立即释放 EVIOCGRAB 恢复原生触控板，绝不会锁死设备",
                 Prefs.getBool(this, Prefs.KEY_CUSTOM_PAD, true),
                 (v, c) -> { Prefs.putBool(this, Prefs.KEY_CUSTOM_PAD, c); syncService(); });
         addSwitch(cardPad,
@@ -521,7 +563,7 @@ public class MainActivity extends Activity {
                 val -> val + " ms",
                 val -> { Prefs.putInt(this, Prefs.KEY_LONG_PRESS_MS, val); syncService(); });
 
-        LinearLayout cardVis = makeCard(parent, "触控板实时手指叠加层");
+        LinearLayout cardVis = makeCard(page, "触控板实时手指 & 压力环叠加层");
         addSwitch(cardVis, "显示触摸板实时手指 & 压力环浮窗", "",
                 Prefs.getBool(this, Prefs.KEY_SHOW_OVERLAY, true),
                 (v, c) -> { Prefs.putBool(this, Prefs.KEY_SHOW_OVERLAY, c); syncService(); });
@@ -542,51 +584,50 @@ public class MainActivity extends Activity {
         Button previewPadBtn = makeButton("预览触摸板实时浮窗", Color.rgb(30, 102, 155));
         previewPadBtn.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_PREVIEW_TOUCHPAD));
         addFullButton(cardVis, previewPadBtn);
+
+        return page;
     }
 
-    // ---------------- PAGE 3: CURVED PANELS & 4K SUPERSAMPLING ----------------
-    private void buildCurvePage(LinearLayout parent) {
-        LinearLayout secCurve = makeCard(parent, "SpaceFlinger 自适应空间曲面屏 & 4K 超采样");
-        panelSummaryText = new TextView(this);
-        panelSummaryText.setTextColor(Color.rgb(176, 212, 248));
-        panelSummaryText.setTextSize(13f);
-        panelSummaryText.setPadding(0, 0, 0, dp(10));
-        secCurve.addView(panelSummaryText);
+    private LinearLayout buildGesturesPage() {
+        LinearLayout page = makePageRoot(
+                "手势防误触开关",
+                "免 Root 可用 · Root 满血版", COLOR_AMBER,
+                "彻底解决收衣服、吃饭、看片时的原生手势误触，同时保留空鼠/触控板，绝不退化成头控光标。");
 
-        TextView desc = new TextView(this);
-        desc.setText("• 支持 0%–150% 视距自适应柱面弯曲（100% 时曲率中心正好落在双眼位置 R == D）\n"
-                + "• 精确同步 PanelRenderer 曲面网格与 PanelCollider 射线碰撞，边缘点击零偏移\n"
-                + "• 支持按窗口独立覆盖（自动 / 强制平面 / 自定义曲率）与 1.0×–3.0× 4K 超采样热更新\n"
-                + "• 已集成至系统控制中心快捷磁贴「曲面与锐度」，随时呼出半透明浮层调节");
-        desc.setTextColor(Color.rgb(165, 188, 210));
-        desc.setTextSize(12.3f);
-        desc.setPadding(0, 0, 0, dp(12));
-        secCurve.addView(desc);
-
-        Button openCurveBtn = makeButton("打开曲面与锐度浮层面板（含单窗口覆盖）", Color.rgb(2, 132, 199));
-        openCurveBtn.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_SHOW_CURVE_PANEL));
-        addFullButton(secCurve, openCurveBtn);
-    }
-
-    // ---------------- PAGE 4: HAND GESTURES & TEMPLE HUD ----------------
-    private void buildHandTemplePage(LinearLayout parent) {
-        LinearLayout secHand = makeCard(parent, "手势防误触开关（锁定空鼠/触控，不变头控光标）");
+        LinearLayout secHand = makeCard(page, "Mouse-Lock 持续保活开关（免 Root 即用）");
         handDisableSwitch = addSwitch(secHand,
                 "关闭手势识别（锁定 MOUSE 空鼠模式 + 持续保活）",
-                "持续防闲置保活锁定 MOUSE 模式，彻底拦截系统 5~8 秒后自动切回手势，收衣服/看片零误触",
+                "持续防闲置保活锁定 MOUSE 模式，彻底拦截系统 5~8 秒后自动切回手势；也可使用控制中心「手势开关」磁贴一键切换",
                 HandGestureHelper.isHandGesturesDisabled(this),
                 (v, checked) -> {
                     if (suppressSwitchEvents) return;
                     applyHandToggle(checked);
                 });
 
-        LinearLayout secTemple = makeCard(parent, "镜框按键 · XREAL 原生三选一菜单");
+        LinearLayout fullCard = makeCard(page, "Root + SpaceFlinger v3.1 满血版：3D 双手拍手静音 + 浮窗提示");
+        addInfoText(fullCard,
+                "• 在已安装 KernelSU Root 与 SpaceFlinger v3.1 的设备上：\n"
+                        + "• 双手在 3D 空间内清脆拍手两下（Strict 3D Double-Clap v2.3），即可随时静音/恢复手势射线、捏合、3D 绿光网格与翻掌 Home/Back 图标，并在视野中弹出空间 HUD Toast 提示。\n"
+                        + "• 命令行控制：adb shell 'su -c \"xr-panel hand off\"' / 'xr-panel clap on'。",
+                12.3f, Color.rgb(185, 220, 245));
+        addRootJumpRow(fullCard, "查看 KernelSU Root 与 SpaceFlinger 配置指南 →");
+
+        return page;
+    }
+
+    private LinearLayout buildTemplePage() {
+        LinearLayout page = makePageRoot(
+                "镜框三选一按键 HUD",
+                "免 Root 可用", COLOR_GREEN,
+                "还原 XREAL 眼镜最顺手的物理按键逻辑：小键轮换 亮度 / 电致变 / 音量，+/- 双向调节并与 SystemUI 实时同步。");
+
+        LinearLayout secTemple = makeCard(page, "镜框物理按键接管");
         addSwitch(secTemple,
-                "接管镜框按键（小键切 亮度/电致变/音量，+/- 调节）",
-                "短按小键轮换菜单，+/- 直接调节选中项；长按小键仍保留原生 Recenter，Home 键不受影响",
+                "接管镜框按键（小键切 亮度/电致变/音量，+/- 双向调节）",
+                "短按小键轮换菜单，+/- 直接双向调节选中项（电致变与 Android XR Quick Settings 1:1 实时同步）；长按小键保留原生 Recenter，Home 键不受影响",
                 Prefs.getBool(this, Prefs.KEY_TEMPLE_HUD, true),
                 (v, c) -> { Prefs.putBool(this, Prefs.KEY_TEMPLE_HUD, c); syncService(); });
-        addSlider(secTemple, "电致变循环档位数（支持 5 档无循环双向精细调光）", 2, 5,
+        addSlider(secTemple, "电致变循环档位数（支持 5 档无循环双向精细调光：10%–90%）", 2, 5,
                 Prefs.getInt(this, Prefs.KEY_DIMMING_LEVELS, 5),
                 val -> val + " 档",
                 val -> Prefs.putInt(this, Prefs.KEY_DIMMING_LEVELS, val));
@@ -594,63 +635,54 @@ public class MainActivity extends Activity {
         Button previewHudBtn = makeButton("预览镜框三选一菜单 HUD", Color.rgb(2, 119, 189));
         previewHudBtn.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_PREVIEW_HUD));
         addFullButton(secTemple, previewHudBtn);
+
+        return page;
     }
 
-    // ---------------- PAGE 5: POWER, REFRESH RATE & MULTI-AUDIO ----------------
-    private void buildPowerDisplayPage(LinearLayout parent) {
-        LinearLayout secRoot = makeCard(parent, "真硬件旁路充电（Qualcomm PMIC 直供电）");
-        battTelemetryText = new TextView(this);
-        battTelemetryText.setText(AuraService.batteryTelemetry);
-        battTelemetryText.setTextColor(Color.rgb(165, 214, 167));
-        battTelemetryText.setTextSize(12.8f);
-        battTelemetryText.setPadding(0, 0, 0, dp(8));
-        secRoot.addView(battTelemetryText);
+    // ---------------- MODULE 2: WIRED DISPLAY & SPATIAL ENHANCEMENT ----------------
 
-        addSwitch(secRoot,
-                "真硬件旁路充电（禁止快充发热）",
-                "电量达到上限后硬件切断电池充电，由外部 USB-C 直接给系统供电；低于下限时限流 0.5A 慢充，重启自动保持",
-                Prefs.getBool(this, Prefs.KEY_BYPASS_CHARGING, true),
-                (v, c) -> { Prefs.putBool(this, Prefs.KEY_BYPASS_CHARGING, c); syncService(); });
-        addSlider(secRoot, "旁路供电保护上限（达到即停止充电池）", 50, 95,
-                Prefs.getInt(this, Prefs.KEY_BYPASS_LIMIT, 80),
-                val -> val + "%",
-                val -> { Prefs.putInt(this, Prefs.KEY_BYPASS_LIMIT, val); syncService(); });
+    private LinearLayout buildCurvePage() {
+        LinearLayout page = makePageRoot(
+                "空间曲面屏与 4K 超采样",
+                "需要 KernelSU Root", COLOR_ACCENT,
+                "SpaceFlinger v3.1 零变砖绑定挂载模块（13 ARM64 Hooks）：面板锚定自适应曲面、原生曲面缩放手柄与 4K 离屏超采样。");
 
-        LinearLayout secHz = makeCard(parent, "眼镜刷新率模式（KernelSU 60/72/90Hz 解锁）");
-        LinearLayout hzRow = new LinearLayout(this);
-        hzRow.setOrientation(LinearLayout.HORIZONTAL);
-        String[] hzModes = {"auto", "60", "72", "90"};
-        String[] hzTitles = {"Auto", "60 Hz", "72 Hz", "90 Hz"};
-        int[] hzColors = {Color.rgb(0, 121, 107), Color.rgb(55, 71, 79), Color.rgb(55, 71, 79), Color.rgb(21, 101, 192)};
-        for (int idx = 0; idx < hzModes.length; idx++) {
-            final String mode = hzModes[idx];
-            Button hb = makeButton(hzTitles[idx], hzColors[idx]);
-            hb.setOnClickListener(v -> {
-                Intent i = new Intent(this, AuraService.class);
-                i.setAction(AuraService.ACTION_SET_HZ);
-                i.putExtra(AuraService.EXTRA_HZ_MODE, mode);
-                startForegroundService(i);
-            });
-            addRowButton(hzRow, hb, idx > 0);
-        }
-        secHz.addView(hzRow);
+        LinearLayout secCurve = makeCard(page, "当前实时状态与快捷入口");
+        panelSummaryText = new TextView(this);
+        panelSummaryText.setTextColor(Color.rgb(176, 212, 248));
+        panelSummaryText.setTextSize(13f);
+        panelSummaryText.setPadding(0, 0, 0, dp(10));
+        secCurve.addView(panelSummaryText);
 
-        LinearLayout secMedia = makeCard(parent, "多视频同时播放（系统级多路音频焦点）");
-        addSwitch(secMedia,
-                "允许多个视频窗口同时播放 & 混合发声",
-                "开启系统原生 Multi Audio Focus（已热生效并持久化重启保留），左右多开 Chrome / YouTube XR 互不暂停",
-                Prefs.getBool(this, Prefs.KEY_MULTI_AUDIO, true),
-                (v, c) -> { Prefs.putBool(this, Prefs.KEY_MULTI_AUDIO, c); syncService(); });
+        Button openCurveBtn = makeButton("打开曲面与锐度浮层面板（含单窗口覆盖）", Color.rgb(2, 132, 199));
+        openCurveBtn.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_SHOW_CURVE_PANEL));
+        addFullButton(secCurve, openCurveBtn);
+
+        LinearLayout infoCard = makeCard(page, "SpaceFlinger v3.1 核心特性与安装命令");
+        addInfoText(infoCard,
+                "• 0%–150% 面板锚定自适应柱面弯曲：100% 时曲率中心精准落在双眼位置 (R≈D)，6DoF 头部前后平移零 Vulkan 网格重建卡顿。\n"
+                        + "• 原生曲面缩放手柄 & CurvedQuadCollider（Hook 13）：驱动系统原生 HighlightVisual 曲率接口，四角缩放边框随窗口无缝弯曲，零遮挡、边缘点击零偏移。\n"
+                        + "• 2×–4K 离屏超采样（最高 4096×4096）：让 3440×1440、4K 桌面和代码小字贴近观看依然清晰锐利。\n"
+                        + "• 已集成至系统控制中心快捷磁贴「曲面与锐度」，支持单窗口覆盖（自动 / 强制平面 / 自定义曲率）热更新。\n"
+                        + "• 部署方式（需 Root）：cd spaceflinger_mods && python3 build_spaceflinger_mods.py --pull --install && adb reboot",
+                12.3f, Color.rgb(185, 220, 245));
+        addRootJumpRow(infoCard, "如何获取 KernelSU Root？前往解锁指南 →");
+
+        return page;
     }
 
-    // ---------------- PAGE 6: VIRTUAL MULTI-MONITOR & SYSTEM ----------------
-    private void buildDeskSystemPage(LinearLayout parent) {
-        LinearLayout secWmHid = makeCard(parent, "有线投屏直控电脑（WiredMirror USB HID · 免装软件）");
+    private LinearLayout buildWiredHidPage() {
+        LinearLayout page = makePageRoot(
+                "有线投屏直控电脑 (WiredMirror USB HID)",
+                "需要 KernelSU Root", COLOR_ACCENT,
+                "复用 DP-In 同一根 USB-C 线挂出原生 USB HID 鼠标/指点设备，Mac / Windows / 公司电脑零软件即插即用，纯 Puck 自动光学锁屏。");
+
+        LinearLayout secWmHid = makeCard(page, "USB HID 控制开关、模式与自动锁屏");
         wmHidTelemetryText = new TextView(this);
         wmHidTelemetryText.setText(AuraService.wmHidTelemetry);
         wmHidTelemetryText.setTextColor(Color.rgb(165, 214, 167));
-        wmHidTelemetryText.setTextSize(12.3f);
-        wmHidTelemetryText.setPadding(0, 0, 0, dp(6));
+        wmHidTelemetryText.setTextSize(12.5f);
+        wmHidTelemetryText.setPadding(0, 0, 0, dp(8));
         secWmHid.addView(wmHidTelemetryText);
 
         addSwitch(secWmHid,
@@ -673,9 +705,7 @@ public class MainActivity extends Activity {
         });
         Button wmCalBtn = makeButton("自动锁定当前屏", Color.rgb(21, 101, 192));
         wmCalBtn.setOnClickListener(v -> {
-            Intent ci = new Intent(this, AuraService.class);
-            ci.setAction(AuraService.ACTION_CAL_WM_HID);
-            startForegroundService(ci);
+            sendServiceAction(AuraService.ACTION_CAL_WM_HID);
             Toast.makeText(this, "正在自动锁定当前投屏屏幕（约 1 秒）…", Toast.LENGTH_SHORT).show();
         });
         wmBtnRow.addView(wmHidModeBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.5f));
@@ -687,34 +717,162 @@ public class MainActivity extends Activity {
         wmlp.topMargin = dp(8);
         secWmHid.addView(wmBtnRow, wmlp);
 
-        LinearLayout secDesk = makeCard(parent, "公司 Mac 虚拟超宽屏 / 多屏（AuraDesk · 零第三方软件）");
-        TextView deskHint = new TextView(this);
-        deskHint.setText("在 Mac 端运行自己编译的 AuraDesk.swift（无需安装任何第三方软件/驱动，纯 USB adb forward 硬件 H.264 60fps）：\n"
-                + "• 超宽屏 (3440×1440 / 3840×1080)：点开「主屏 :19850」后拖动窗口调宽\n"
-                + "• 双屏 / 三屏：再点「副屏 2 / 副屏 3」，各自作为独立空间窗口摆在左右两侧！");
-        deskHint.setTextColor(Color.rgb(185, 220, 245));
-        deskHint.setTextSize(12.2f);
-        deskHint.setPadding(0, 0, 0, dp(10));
-        secDesk.addView(deskHint);
+        LinearLayout tipCard = makeCard(page, "零软件自动光学锁屏 & 安全说明");
+        addInfoText(tipCard,
+                "• 纯 Puck 端光学锁屏：开启后 aura_inputd 自动执行约 0.8 秒的 3 帧抗视频干扰光学光标扫描，直接把 0..1 绝对坐标锁定在当前投屏显示的显示器区域——即使公司电脑是多屏扩展也无需安装任何软件。\n"
+                        + "• 若调整了电脑显示器排列顺序，随时点击上方「自动锁定当前屏」即可重新校准，或切换为「相对鼠标」模式。\n"
+                        + "• 默认关闭以确保不打断常规 ADB 调试，内置 160ms 防卡键看门狗。",
+                12.3f, Color.rgb(185, 220, 245));
+        addRootJumpRow(tipCard, "需要 KernelSU Root + SpaceFlinger v3.1 · 查看前置指南 →");
 
-        LinearLayout deskRow = new LinearLayout(this);
-        deskRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button m1 = makeButton("主屏/超宽 :19850", Color.rgb(0, 131, 143));
-        m1.setOnClickListener(v -> launchVirtualMonitor(19850, "主屏 / 超宽屏"));
-        Button m2 = makeButton("副屏 2 :19851", Color.rgb(40, 53, 147));
-        m2.setOnClickListener(v -> launchVirtualMonitor(19851, "虚拟副屏 2"));
-        Button m3 = makeButton("副屏 3 :19852", Color.rgb(74, 20, 140));
-        m3.setOnClickListener(v -> launchVirtualMonitor(19852, "虚拟副屏 3"));
-        addRowButton(deskRow, m1, false);
-        addRowButton(deskRow, m2, true);
-        addRowButton(deskRow, m3, true);
-        secDesk.addView(deskRow);
+        return page;
+    }
 
-        LinearLayout secSys = makeCard(parent, "系统权限与开发者选项");
-        Button permBtn = makeButton("检查浮窗 / 写入设置权限", Color.rgb(55, 71, 79));
+    private LinearLayout buildDpInPage() {
+        LinearLayout page = makePageRoot(
+                "原生有线 4K60 / 超宽屏 / 90Hz 输入",
+                "需要 KernelSU Root", COLOR_ACCENT,
+                "LT7911UXC 4-Lane HBR2 固件补丁 + Qualcomm CamX 6 模式解锁（Preset C v2.0.1），电脑端零软件直连 WiredMirrorGen3。");
+
+        LinearLayout modeCard = makeCard(page, "Preset C v2.0.1 原生支持的 6 组分辨率 / 刷新率");
+        addInfoText(modeCard,
+                "• 2560 × 1600 @ 60 Hz  (16:10 · 完美匹配 XREAL Aura 原生比例，推荐默认)\n"
+                        + "• 1920 × 1200 @ 90 / 60 Hz  (16:10 高刷流畅输入)\n"
+                        + "• 3440 × 1440 @ 90 / 60 Hz  (21:9 高刷带鱼超宽屏，配合曲面面板极佳)\n"
+                        + "• 3840 × 2160 @ 60 / 30 Hz  (真 4K + macOS 1920×1080 2× Retina HiDPI)\n"
+                        + "• 3840 × 1080 @ 60 Hz  (32:9 超宽双屏工作台)\n"
+                        + "• 1920 × 1080 @ 90 / 60 Hz  (16:9 高刷兼容模式)",
+                12.5f, Color.rgb(200, 232, 255));
+
+        LinearLayout guideCard = makeCard(page, "零变砖部署流程 & 线材要求");
+        addInfoText(guideCard,
+                "1. 在电脑端从本机提取原厂文件并安装 CamX 6-Mode 模块（零私有二进制分发）：\n"
+                        + "   cd dpin_ultrawide && python3 build_dpin_ultrawide.py --pull --preset C --install && adb reboot\n"
+                        + "2. 配对无线 ADB，拔掉 Puck↔电脑 USB-C 线（保持眼镜连接），刷入 LT7911UXC 固件：\n"
+                        + "   adb -s <wireless-serial> shell 'su -c \"dpin-edid flash-uw\"'\n"
+                        + "3. 任何时候一行命令恢复 100% 原厂：dpin-edid restore-stock（硬件 I2C-SPI 桥接恢复，绝不擦除 HDCP 密钥）。\n"
+                        + "4. 线材要求：自带原装线仅支持 USB 2.0 充电；请使用支持 DP Alt Mode（USB 3.2 Gen2 / USB4 / TB4）+ 5A 充电的细软编织线。\n"
+                        + "5. Mac 端可选快捷分辨率切换工具：./tools/aura-display 16:10 | 21:9-90 | 4k-hidpi | 32:9",
+                12.2f, Color.rgb(185, 220, 245));
+        addRootJumpRow(guideCard, "先完成 KernelSU Root 解锁 · 查看前置指南 →");
+
+        return page;
+    }
+
+    // ---------------- MODULE 3: QUALITY OF LIFE & MISC ----------------
+
+    private LinearLayout buildBypassPage() {
+        LinearLayout page = makePageRoot(
+                "真硬件旁路充电 (PMIC Bypass)",
+                "需要 KernelSU Root", COLOR_ACCENT,
+                "通过 Qualcomm PMIC 硬件级充电门控（charge_control_en）在插电观影或有线办公时直接由外部供电，消除快充发热与电池老化。");
+
+        LinearLayout secRoot = makeCard(page, "实时电源遥测与门控开关");
+        battTelemetryText = new TextView(this);
+        battTelemetryText.setText(AuraService.batteryTelemetry);
+        battTelemetryText.setTextColor(Color.rgb(165, 214, 167));
+        battTelemetryText.setTextSize(12.8f);
+        battTelemetryText.setPadding(0, 0, 0, dp(8));
+        secRoot.addView(battTelemetryText);
+
+        addSwitch(secRoot,
+                "真硬件旁路充电（Qualcomm PMIC 直供电 · 禁止快充发热）",
+                "电量达到上限后硬件切断电池充电，由外部 USB-C 直接给系统供电；低于下限时限流 0.5A 温控慢充，重启经由 99_aurahacks.sh 自动保持",
+                Prefs.getBool(this, Prefs.KEY_BYPASS_CHARGING, true),
+                (v, c) -> { Prefs.putBool(this, Prefs.KEY_BYPASS_CHARGING, c); syncService(); });
+        addSlider(secRoot, "旁路供电保护上限（达到即停止充电池）", 50, 95,
+                Prefs.getInt(this, Prefs.KEY_BYPASS_LIMIT, 80),
+                val -> val + "%",
+                val -> { Prefs.putInt(this, Prefs.KEY_BYPASS_LIMIT, val); syncService(); });
+        addRootJumpRow(secRoot, "未 Root？前往查看 KernelSU 解锁指南 →");
+
+        return page;
+    }
+
+    private LinearLayout buildRefreshHzPage() {
+        LinearLayout page = makePageRoot(
+                "全局刷新率解锁 (60 / 72 / 90 Hz)",
+                "需要 KernelSU Root", COLOR_ACCENT,
+                "解除原厂 72 Hz 限制，一键在 Auto / 60 Hz / 72 Hz / 90 Hz 间切换，消除 OLED 低频闪烁。");
+
+        LinearLayout secHz = makeCard(page, "眼镜刷新率模式切换（xr-hz）");
+        hzStatusText = new TextView(this);
+        hzStatusText.setText("当前刷新率模式：读取中…");
+        hzStatusText.setTextColor(Color.rgb(144, 202, 249));
+        hzStatusText.setTextSize(13f);
+        hzStatusText.setPadding(0, 0, 0, dp(10));
+        secHz.addView(hzStatusText);
+
+        LinearLayout hzRow = new LinearLayout(this);
+        hzRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] hzModes = {"auto", "60", "72", "90"};
+        String[] hzTitles = {"Auto", "60 Hz", "72 Hz", "90 Hz"};
+        int[] hzColors = {Color.rgb(0, 121, 107), Color.rgb(55, 71, 79), Color.rgb(55, 71, 79), Color.rgb(21, 101, 192)};
+        for (int idx = 0; idx < hzModes.length; idx++) {
+            final String mode = hzModes[idx];
+            Button hb = makeButton(hzTitles[idx], hzColors[idx]);
+            hb.setOnClickListener(v -> {
+                Intent i = new Intent(this, AuraService.class);
+                i.setAction(AuraService.ACTION_SET_HZ);
+                i.putExtra(AuraService.EXTRA_HZ_MODE, mode);
+                startForegroundService(i);
+            });
+            addRowButton(hzRow, hb, idx > 0);
+        }
+        secHz.addView(hzRow);
+
+        addInfoText(secHz,
+                "\n依赖 KernelSU 的 60_90_unlock 模块；安装 99_aurahacks.sh 开机自启后，每次重启自动将全局刷新率锁定为 90 Hz。",
+                12f, COLOR_MUTED);
+        addRootJumpRow(secHz, "前往 Root 解锁与 60_90_unlock 安装说明 →");
+
+        return page;
+    }
+
+    private LinearLayout buildMultiVideoPage() {
+        LinearLayout page = makePageRoot(
+                "多视频同时播放与混音",
+                "免 Root 可用 · Root 满血版", COLOR_AMBER,
+                "解除原厂一次只能播放一个视频的限制，让多个悬浮视频窗口和有线投屏同时流畅播放并混合发声。");
+
+        LinearLayout secMedia = makeCard(page, "三层并发播放总开关");
+        addSwitch(secMedia,
+                "允许多个视频窗口同时播放 & 混合发声",
+                "同时开启系统 Multi Audio Focus、Qualcomm 多路音频 Offload 与 Chrome AudioFocusEnforcement 解除，重启自动保持",
+                Prefs.getBool(this, Prefs.KEY_MULTI_AUDIO, true),
+                (v, c) -> { Prefs.putBool(this, Prefs.KEY_MULTI_AUDIO, c); syncService(); });
+
+        LinearLayout detailCard = makeCard(page, "免 Root 与 Root 满血版能力差异");
+        addInfoText(detailCard,
+                "• Layer 1（免 Root 可用）：开启 Android 系统 Multi Audio Focus（settings put system multi_audio_focus_enabled 1），让独立 App 间不再互相抢占暂停音频焦点。\n"
+                        + "• Layer 2（Root 解锁）：启用 Qualcomm 多路硬件音频 Offload（vendor.audio.offload.multiple.enabled=true），解除多路视频硬解争抢。\n"
+                        + "• Layer 3（Root 解锁）：解除 Chrome 内部 AudioFocusEnforcement 限制，实测支持 2 个以上 Chrome 窗口 + YouTube XR + 有线投屏同时播放并混音。",
+                12.3f, Color.rgb(185, 220, 245));
+        addRootJumpRow(detailCard, "解锁满血三层混音 · 查看 Root 指南 →");
+
+        return page;
+    }
+
+    // ---------------- HORIZONTAL PREREQUISITE: ROOT & SYSTEM DIAGNOSTICS ----------------
+
+    private LinearLayout buildRootGuidePage() {
+        LinearLayout page = makePageRoot(
+                "Root 解锁、权限与运行状态",
+                "横向基础模块 · 按需解锁", COLOR_PURPLE,
+                "Root (KernelSU) 是跨功能块的底层能力：免 Root 即可畅享完整输入增强，解锁 Root 后三个功能模块自动开放全部硬件能力。");
+
+        LinearLayout diagCard = makeCard(page, "实时运行环境诊断与权限管理");
+        rootDiagText = new TextView(this);
+        rootDiagText.setTextColor(Color.rgb(190, 225, 255));
+        rootDiagText.setTextSize(12.5f);
+        rootDiagText.setLineSpacing(dp(3), 1.0f);
+        rootDiagText.setPadding(0, 0, 0, dp(10));
+        diagCard.addView(rootDiagText);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button permBtn = makeButton("检查并授予浮窗 / 设置权限", Color.rgb(2, 119, 189));
         permBtn.setOnClickListener(v -> checkPermissions());
-        addFullButton(secSys, permBtn);
-
         Button devBtn = makeButton("打开开发者选项", Color.rgb(74, 52, 108));
         devBtn.setOnClickListener(v -> {
             try {
@@ -723,20 +881,95 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "请先在关于设备中开启开发者选项", Toast.LENGTH_SHORT).show();
             }
         });
-        addFullButton(secSys, devBtn);
+        addRowButton(btnRow, permBtn, false);
+        addRowButton(btnRow, devBtn, true);
+        diagCard.addView(btnRow);
+
+        LinearLayout matrixCard = makeCard(page, "免 Root vs KernelSU Root 能力对照");
+        addInfoText(matrixCard,
+                "• 免 Root 即可使用（下载 GitHub Release 的 aurahacks-userspace 压缩包运行 ./install_prebuilt.sh）：\n"
+                        + "  Input v2 3DoF 绝对空鼠 + Flip-to-Pause + 遛狗休眠、无分区 2D 滚轮触控板 + Z 轴重压层 + 旋腕缩放表冠 + 边缘掌心死区 + 空间浮窗、镜框 5 档双向电致变 HUD、Mouse-Lock 手势防误触、系统层多音频焦点。\n\n"
+                        + "• 解锁 Bootloader + 刷入 KernelSU v3.3.1 后额外解锁：\n"
+                        + "  开机永久自启（/data/adb/service.d/99_aurahacks.sh）、PM8550B 233Hz 硬件 LRA 线性马达震动、DP-In 原生 4K60 / 3440×1440@90 / 2560×1600、SpaceFlinger v3.1 曲面屏 + 曲面缩放手柄 + 3D 激光光束 + 4K 超采样 + 3D 拍手静音、WiredMirror USB HID 自动光学锁屏控电脑、真硬件 PMIC 旁路充电、全局 60/72/90Hz 解锁、Chrome 多窗混音满血版。",
+                12.3f, Color.rgb(190, 222, 248));
+
+        LinearLayout stepsCard = makeCard(page, "如何解锁 Root（零私有二进制 · 100% 可复现）");
+        addInfoText(stepsCard,
+                "1. 在电脑端通过 Docker 一键构建带双偏移 AVB0 签名的内核镜像：\n"
+                        + "   cd kernel_build && ./build_ksu_boot.sh\n"
+                        + "2. 开启开发者选项中的 OEM 解锁 → fastboot flashing unlock（会清除数据，白灯常闪后盲操恢复出厂：音量减 → 电源 → 音量减 → 电源）。\n"
+                        + "3. 重启进 bootloader → fastboot --set-active=b && fastboot flash boot_b boot-ksu-avb.img && fastboot reboot。\n"
+                        + "4. 安装 KernelSU Manager 并授权 Shell，再运行一次 install_prebuilt.sh（或 build_and_install.sh），自动部署永久 Root 开机自启。\n"
+                        + "5. 紧急恢复：随时运行 ./stop_daemon.sh 释放所有输入接管；完整图文指南见 https://jeffowosun.github.io/aurahacks/#root-guide",
+                12f, Color.rgb(185, 220, 245));
+
+        return page;
     }
 
-    @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        setIntent(intent);
-        handleDebugPreview(intent);
+    // ---------------- NAVIGATION & LIVE STATUS ----------------
+
+    private void registerPage(LinearLayout navList, FrameLayout detailContainer,
+                              String id, String title, String subtitle, LinearLayout pageContent) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(dp(12), dp(8), dp(10), dp(8));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.bottomMargin = dp(4);
+
+        TextView titleTv = new TextView(this);
+        titleTv.setText(title);
+        titleTv.setTextSize(13.3f);
+        titleTv.setTextColor(Color.rgb(220, 232, 248));
+        row.addView(titleTv);
+
+        TextView subTv = new TextView(this);
+        subTv.setText(subtitle);
+        subTv.setTextSize(10.3f);
+        subTv.setTextColor(COLOR_MUTED);
+        subTv.setPadding(0, dp(1), 0, 0);
+        row.addView(subTv);
+
+        row.setOnClickListener(v -> selectPage(id));
+        navList.addView(row, rlp);
+        navEntries.put(id, new NavEntry(row, titleTv, subTv));
+
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        sv.addView(pageContent);
+        sv.setVisibility(View.GONE);
+        detailContainer.addView(sv, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        detailPages.put(id, sv);
     }
 
-    private void handleDebugPreview(Intent intent) {
-        if (intent != null && intent.getBooleanExtra("preview_overlays", false)) {
-            sendServiceAction(AuraService.ACTION_PREVIEW_HUD);
-            sendServiceAction(AuraService.ACTION_PREVIEW_TOUCHPAD);
+    private void selectPage(String pageId) {
+        if (!detailPages.containsKey(pageId)) {
+            pageId = PAGE_OVERVIEW;
+        }
+        selectedPage = pageId;
+        for (Map.Entry<String, ScrollView> entry : detailPages.entrySet()) {
+            boolean active = entry.getKey().equals(pageId);
+            entry.getValue().setVisibility(active ? View.VISIBLE : View.GONE);
+        }
+        for (Map.Entry<String, NavEntry> entry : navEntries.entrySet()) {
+            boolean active = entry.getKey().equals(pageId);
+            NavEntry ne = entry.getValue();
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(10));
+            if (active) {
+                bg.setColor(Color.rgb(14, 77, 114));
+                bg.setStroke(dp(1), COLOR_ACCENT);
+                ne.titleTv.setTextColor(Color.WHITE);
+                ne.titleTv.setTypeface(null, Typeface.BOLD);
+                ne.subTv.setTextColor(Color.rgb(168, 224, 255));
+            } else {
+                bg.setColor(Color.TRANSPARENT);
+                ne.titleTv.setTextColor(Color.rgb(198, 214, 234));
+                ne.titleTv.setTypeface(null, Typeface.NORMAL);
+                ne.subTv.setTextColor(COLOR_MUTED);
+            }
+            ne.row.setBackground(bg);
         }
     }
 
@@ -772,6 +1005,7 @@ public class MainActivity extends Activity {
     private void refreshStatus() {
         boolean headFollowOk = OverlayManager.isUsingHeadFollowLayer();
         boolean overlayOk = Settings.canDrawOverlays(this);
+        boolean writeOk = Settings.System.canWrite(this);
         boolean daemonOk = AuraService.isDaemonConnected;
         boolean handOff = HandGestureHelper.isHandGesturesDisabled(this);
         boolean airOn = Prefs.getBool(this, Prefs.KEY_AIR_MOUSE, true);
@@ -786,8 +1020,9 @@ public class MainActivity extends Activity {
         syncSwitchQuiet(overviewWalkSwitch, walkOn);
 
         if (sidebarBadgeText != null) {
-            String badge = (daemonOk ? "● Root 已连" : "○ 未连接")
-                    + (AuraService.isLraHardwareReady ? " · LRA✓" : "");
+            String badge = (daemonOk ? "● daemon 已连" : "○ 未连接")
+                    + (AuraService.isLraHardwareReady ? " · LRA✓" : "")
+                    + " · " + AuraService.activeHzMode;
             sidebarBadgeText.setText(badge);
             sidebarBadgeText.setTextColor(daemonOk ? Color.rgb(129, 212, 250) : Color.rgb(255, 183, 77));
         }
@@ -805,7 +1040,7 @@ public class MainActivity extends Activity {
             airLabel = "相对空鼠 · 防抖" + stabilityShort(Prefs.getInt(this, Prefs.KEY_STABILITY, 2));
         }
 
-        String txt = (daemonOk ? "● aura_inputd (Root) 已连接" : "○ 等待 aura_inputd 守护进程")
+        String txt = (daemonOk ? "● aura_inputd 已连接" : "○ 等待 aura_inputd 守护进程")
                 + "   |   LRA马达: " + (AuraService.isLraHardwareReady ? "233Hz 就绪 ✓" : "未就绪")
                 + "   |   刷新率: " + AuraService.activeHzMode
                 + "\n指向模式: " + airLabel
@@ -829,6 +1064,9 @@ public class MainActivity extends Activity {
         if (wmHidTelemetryText != null) {
             wmHidTelemetryText.setText(AuraService.wmHidTelemetry);
         }
+        if (hzStatusText != null) {
+            hzStatusText.setText("当前激活模式：" + AuraService.activeHzMode + "（点击下方按钮立即切换）");
+        }
         if (panelSummaryText != null) {
             PanelState ps = AuraService.latestPanelState;
             panelSummaryText.setText(String.format(Locale.US,
@@ -838,22 +1076,23 @@ public class MainActivity extends Activity {
                     ps.supersample,
                     ps.savedRules.size()));
         }
+        if (rootDiagText != null) {
+            rootDiagText.setText(
+                    "• 守护进程 aura_inputd：" + (daemonOk ? "已连接（127.0.0.1:19837）✓" : "未连接 — 请运行 ./install_prebuilt.sh 启动")
+                            + "\n• PM8550B LRA 线性马达：" + (AuraService.isLraHardwareReady ? "233Hz 硬件原语就绪 ✓" : "待 Root 权限或未就绪")
+                            + "\n• SpaceFlinger 光学 FOV / 3D 光束：" + (AuraService.isSfFovHookActive ? "v3.1 已激活 ✓" : "未检测到模块（软件兼容模式）")
+                            + "\n• 浮窗权限 (SYSTEM_ALERT_WINDOW)：" + (overlayOk ? "已授予 ✓" : "未授予 ✗")
+                            + "\n• 头动随行无障碍 HUD 层：" + (headFollowOk ? "已激活 (0.68m 随行) ✓" : "待启用（运行安装脚本可自动开启）")
+                            + "\n• 系统设置权限 (WRITE_SETTINGS)：" + (writeOk ? "已授予 ✓" : "未授予 ✗")
+                            + "\n• 硬件旁路遥测：" + AuraService.batteryTelemetry
+                            + "\n• 当前刷新率模式：" + AuraService.activeHzMode);
+        }
     }
 
     private void sendServiceAction(String action) {
         Intent i = new Intent(this, AuraService.class);
         i.setAction(action);
         startForegroundService(i);
-    }
-
-    private void launchVirtualMonitor(int port, String label) {
-        Intent i = new Intent(this, VirtualMonitorActivity.class);
-        i.putExtra(VirtualMonitorActivity.EXTRA_PORT, port);
-        i.putExtra(VirtualMonitorActivity.EXTRA_LABEL, label);
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT
-                | Intent.FLAG_ACTIVITY_MULTIPLE_TASK
-                | Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
-        startActivity(i);
     }
 
     private String wmHidModeLabel(int mode) {
@@ -906,19 +1145,87 @@ public class MainActivity extends Activity {
         refreshStatus();
     }
 
-    // ---------------- UI Helpers ----------------
+    // ---------------- UI HELPERS ----------------
 
     private int dp(int v) {
         return Math.round(v * dp);
+    }
+
+    private View makeHorizontalDivider() {
+        View v = new View(this);
+        v.setBackgroundColor(COLOR_BORDER);
+        v.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        return v;
+    }
+
+    private View makeVerticalDivider() {
+        View v = new View(this);
+        v.setBackgroundColor(COLOR_BORDER);
+        v.setLayoutParams(new LinearLayout.LayoutParams(dp(1), ViewGroup.LayoutParams.MATCH_PARENT));
+        return v;
+    }
+
+    private void addNavGroupHeader(LinearLayout parent, String label) {
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextColor(Color.rgb(122, 146, 178));
+        tv.setTextSize(10.8f);
+        tv.setTypeface(null, Typeface.BOLD);
+        tv.setPadding(dp(10), dp(10), dp(8), dp(4));
+        parent.addView(tv);
+    }
+
+    private LinearLayout makePageRoot(String titleStr, String badgeText, int badgeColor, String descStr) {
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(20), dp(16), dp(20), dp(26));
+
+        LinearLayout hdrRow = new LinearLayout(this);
+        hdrRow.setOrientation(LinearLayout.HORIZONTAL);
+        hdrRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView title = new TextView(this);
+        title.setText(titleStr);
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(19.5f);
+        title.setTypeface(null, Typeface.BOLD);
+        hdrRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView badge = new TextView(this);
+        badge.setText(badgeText);
+        badge.setTextColor(badgeColor);
+        badge.setTextSize(11.5f);
+        badge.setTypeface(null, Typeface.BOLD);
+        badge.setPadding(dp(10), dp(4), dp(10), dp(4));
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(Color.argb(34, Color.red(badgeColor), Color.green(badgeColor), Color.blue(badgeColor)));
+        pill.setStroke(dp(1), Color.argb(110, Color.red(badgeColor), Color.green(badgeColor), Color.blue(badgeColor)));
+        pill.setCornerRadius(dp(99));
+        badge.setBackground(pill);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.leftMargin = dp(10);
+        hdrRow.addView(badge, blp);
+
+        page.addView(hdrRow);
+
+        TextView desc = new TextView(this);
+        desc.setText(descStr);
+        desc.setTextColor(COLOR_MUTED);
+        desc.setTextSize(12.3f);
+        desc.setPadding(0, dp(6), 0, dp(14));
+        page.addView(desc);
+
+        return page;
     }
 
     private LinearLayout makeCard(LinearLayout parent, String titleStr) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.rgb(20, 27, 38));
+        bg.setColor(COLOR_CARD);
         bg.setCornerRadius(dp(14));
-        bg.setStroke(dp(1), Color.rgb(42, 60, 82));
+        bg.setStroke(dp(1), COLOR_BORDER);
         card.setBackground(bg);
         int pad = dp(14);
         card.setPadding(pad, pad, pad, pad);
@@ -930,12 +1237,29 @@ public class MainActivity extends Activity {
 
         TextView tv = new TextView(this);
         tv.setText(titleStr);
-        tv.setTextColor(Color.rgb(79, 195, 247));
+        tv.setTextColor(COLOR_ACCENT);
         tv.setTextSize(14.5f);
-        tv.getPaint().setFakeBoldText(true);
+        tv.setTypeface(null, Typeface.BOLD);
         tv.setPadding(0, 0, 0, dp(8));
         card.addView(tv);
         return card;
+    }
+
+    private void addInfoText(LinearLayout parent, String text, float sizeSp, int color) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(color);
+        tv.setTextSize(sizeSp);
+        tv.setLineSpacing(dp(3), 1.0f);
+        tv.setPadding(0, dp(2), 0, dp(6));
+        parent.addView(tv);
+    }
+
+    private void addRootJumpRow(LinearLayout parent, String label) {
+        Button b = makeButton(label, Color.rgb(42, 34, 74));
+        b.setTextSize(12.5f);
+        b.setOnClickListener(v -> selectPage(PAGE_ROOT_GUIDE));
+        addFullButton(parent, b);
     }
 
     private Switch addSwitch(LinearLayout parent, String label, String sub, boolean init,

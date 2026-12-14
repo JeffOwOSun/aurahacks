@@ -70,7 +70,7 @@ tools/ci-train cleanup my-mod-name
 ## Risk Tiers Enforced by `tests/hil/run_hil.py`
 | Tier | Triggered Paths | Hardware Behavior |
 | :--- | :--- | :--- |
-| **Tier 0 (`offline`)** | `docs/`, `*.md`, `.github/`, `tools/`, `tests/`, `mac_ultrawide/` | Read-only Puck baseline health check (gracefully skips if Puck asleep) |
+| **Tier 0 (`offline`)** | `docs/`, `*.md`, `.github/`, `tools/`, `tests/` | Read-only Puck baseline health check (gracefully skips if Puck asleep) |
 | **Tier 1 (`userspace`)** | `app/`, `daemon/`, `99_aurahacks.sh`, `build_and_install.sh` | Snapshots existing `aura_inputd` & APK -> deploys -> runs invariants & probes -> **auto-rolls back on failure** |
 | **Tier 2 (`system`)** | `spaceflinger_mods/` | Runs SpaceFlinger ELF64 patcher unit tests + wear guard (`state ON` blocks disruptive restart unless `hil:disruptive`) |
 | **Tier 3 (`firmware-gated`)** | `dpin_ultrawide/`, `kernel_build/` | **Never auto-flashes hardware firmware**; enforces full offline EDID/CamX unit tests and flags manual flash |

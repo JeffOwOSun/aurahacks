@@ -10,64 +10,142 @@ permissions:
   contents: write
 
 jobs:
-  build-android:
+  build-userspace-bundle:
+    name: Build AuraHacks Userspace Bundle (APK + ARM64 Daemon + Installer)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
+
+      - name: Run Java Unit Tests (PanelStateTest)
+        run: |
+          mkdir -p /tmp/panel_test_classes
+          javac --release 11 -d /tmp/panel_test_classes \
+            app/src/com/xreal/aurahacks/PanelState.java \
+            app/test/PanelStateTest.java
+          java -cp /tmp/panel_test_classes PanelStateTest
+
       - name: Install Android SDK & NDK
         run: |
           SDK_BIN="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDK_BIN" --licenses >/dev/null || true
           "$SDK_BIN" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+
       - name: Build AuraHacks APK & ARM64 aura_inputd
         run: ./build_and_install.sh --build-only
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-android
-          path: |
-            build/AuraHacks.apk
-            build/aura_inputd
 
-  build-macos:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build AuraDesk (macOS ARM64)
+      - name: Package Ready-to-Run Userspace Bundle
         run: |
-          cd mac_ultrawide
-          ./build_and_run.sh --build-only
+          TAG="${GITHUB_REF_NAME:-dev}"
+          BUNDLE_DIR="dist/aurahacks-userspace-${TAG}"
+          mkdir -p "$BUNDLE_DIR"
+          cp build/AuraHacks.apk "$BUNDLE_DIR/"
+          cp build/aura_inputd "$BUNDLE_DIR/"
+          cp install_prebuilt.sh "$BUNDLE_DIR/"
+          cp stop_daemon.sh "$BUNDLE_DIR/"
+          cp 99_aurahacks.sh "$BUNDLE_DIR/"
+          chmod +x "$BUNDLE_DIR/aura_inputd" "$BUNDLE_DIR/install_prebuilt.sh" "$BUNDLE_DIR/stop_daemon.sh" "$BUNDLE_DIR/99_aurahacks.sh"
+
+          cat > "$BUNDLE_DIR/README_INSTALL.txt" <<'EOF'
+          AuraHacks Userspace Bundle (No Android SDK / NDK Required)
+          ==========================================================
+
+          What's inside:
+            - AuraHacks.apk        : Android XR Settings-style Control Center + Spatial HUD
+            - aura_inputd          : Native ARM64 C input / USB HID / PMIC / 5-level dimming daemon
+            - install_prebuilt.sh  : 1-command installer (auto-detects Non-Root vs KernelSU Root)
+            - 99_aurahacks.sh      : KernelSU permanent boot auto-start script (auto-installed if rooted)
+            - stop_daemon.sh       : Instant safety escape (releases all input hooks)
+
+          Install (only `adb` is required on your Mac/Linux PC):
+            1. Enable USB Debugging on your XREAL Aura Puck (axrpuck) and connect via USB or Wireless ADB.
+            2. Run:
+                 ./install_prebuilt.sh
+            3. Need to restore stock input immediately at any time?
+                 ./stop_daemon.sh
+
+          Note on Root-Only Hardware Modules (Zero Proprietary Blobs):
+            KernelSU Root (kernel_build/), DP-In 4K60/Ultrawide (dpin_ultrawide/), and SpaceFlinger v3.1
+            Curved Panels (spaceflinger_mods/) patch vendor binaries extracted locally from your own Puck
+            and are NOT redistributed as prebuilt binaries. See the full guide:
+              https://jeffowosun.github.io/aurahacks/
+          EOF
+
+          (cd dist && zip -r "aurahacks-userspace-${TAG}.zip" "aurahacks-userspace-${TAG}")
+          (cd dist && sha256sum "aurahacks-userspace-${TAG}.zip" > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
       - uses: actions/upload-artifact@v4
         with:
-          name: release-macos
-          path: mac_ultrawide/AuraDesk
+          name: release-userspace-bundle
+          path: |
+            dist/aurahacks-userspace-*.zip
+            dist/SHA256SUMS.txt
 
   publish-release:
-    needs: [build-android, build-macos]
+    name: Publish GitHub Release
+    needs: [build-userspace-bundle]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
+          name: release-userspace-bundle
           path: dist
-          merge-multiple: true
-      - name: Generate SHA256SUMS.txt
-        run: |
-          cd dist
-          sha256sum AuraHacks.apk aura_inputd AuraDesk > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-      - name: Publish GitHub Release
+
+      - name: Publish GitHub Release with Modular Guide
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" \
-            dist/AuraHacks.apk \
-            dist/aura_inputd \
-            dist/AuraDesk \
+          TAG="${GITHUB_REF_NAME}"
+          ZIP_FILE="dist/aurahacks-userspace-${TAG}.zip"
+          cat > release_notes.md <<EOF
+          ## AuraHacks ${TAG} — Distribution Bundle & Setup Guide
+
+          > **Why a bundle instead of a standalone APK?**
+          > \`AuraHacks.apk\` requires the matching native ARM64 \`aura_inputd\` daemon, Android XR accessibility/overlay grants, and Quick Settings tiles to control the Puck touchpad, Air Mouse, and temple buttons. This release packages everything together with a zero-SDK 1-command installer (\`install_prebuilt.sh\`).
+
+          ### 1. Download & Install Userspace Bundle (No Root Required · Auto-Upgrades if Rooted)
+
+          Works on **stock XREAL Aura Puck** (requires only \`adb\` on your Mac/Linux computer — no Android SDK or NDK needed):
+
+          \`\`\`bash
+          unzip aurahacks-userspace-${TAG}.zip
+          cd aurahacks-userspace-${TAG}
+          ./install_prebuilt.sh
+          \`\`\`
+
+          - **Without Root**: Immediately unlocks **Module 1 (Input)** — Input v2 3DoF Absolute Laser Pointer, Flip-to-Pause, Walk-Sleep, Z-Axis Force Press + Roll-Zoom Crown, Edge Palm-Rejection Touchpad + spatial HUD, Hand-Gesture Mouse-Lock, 5-level bidirectional electrochromic Temple HUD, plus System Multi Audio Focus.
+          - **With KernelSU Root**: Automatically installs permanent boot auto-start (\`/data/adb/service.d/99_aurahacks.sh\`) and enables **PM8550B 233Hz HV-LRA Linear Haptics**, **Hardware PMIC Bypass Charging**, **60/72/90 Hz switcher**, **WiredMirror USB HID control with zero-software optical auto-lock**, and **3-layer Multi-Video Audio**.
+          - **Instant Safety Escape**: Run \`./stop_daemon.sh\` anytime to release all input hooks.
+
+          ---
+
+          ### 2. Optional Root & Hardware Modules (Built Locally — Zero Proprietary Blobs)
+
+          To stay 100% open-source with zero redistributed vendor binaries, hardware patchers extract and patch files locally from your own Puck:
+
+          | Module | What It Unlocks | Guide |
+          |---|---|---|
+          | **Horizontal Prerequisite: Root & Bootloader** | KernelSU v3.3.1 + \`60_90_unlock\` + permanent boot auto-start (\`kernel_build/\`) | [Root Unlock Guide](https://jeffowosun.github.io/aurahacks/#root-guide) |
+          | **Wired Display: DP-In 4K60 / Ultrawide / 90 Hz** | Native 4-lane HBR2 \`2560×1600@60\`, \`3440×1440@90\`, \`4K60 + HiDPI\`, \`3840×1080@60\` (\`dpin_ultrawide/\`) | [DP-In 4K60 Guide](https://jeffowosun.github.io/aurahacks/#wired-dpin) |
+          | **Wired Display: SpaceFlinger v3.1 & USB HID** | Adaptive \`0–150%\` curved panels + native curved resize handles, 3D laser beam, \`2×–4K\` supersampling, strict 3D double-clap mute, WiredMirror USB HID (\`spaceflinger_mods/\`) | [SpaceFlinger Guide](https://jeffowosun.github.io/aurahacks/#wired-spaceflinger) |
+
+          ---
+
+          ### Checksums
+          \`\`\`
+          $(cat dist/SHA256SUMS.txt)
+          \`\`\`
+          EOF
+
+          gh release create "${TAG}" \
+            "${ZIP_FILE}" \
             dist/SHA256SUMS.txt \
-            --title "AuraHacks ${GITHUB_REF_NAME}" \
+            --title "AuraHacks ${TAG}" \
+            --notes-file release_notes.md \
             --generate-notes

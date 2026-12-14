@@ -1,6 +1,5 @@
 # Build artifacts & compiled binaries
 build/
-mac_ultrawide/AuraDesk
 *.apk
 *.img
 *.img.gz
