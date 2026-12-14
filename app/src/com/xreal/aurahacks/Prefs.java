@@ -49,6 +49,9 @@ public final class Prefs {
     public static final String KEY_CURVE_MIN_ASPECT = "sf_curve_min_aspect";
     public static final String KEY_PANEL_SUPERSAMPLE = "sf_panel_supersample";
 
+    public static final String KEY_WM_HID_ENABLED = "wm_hid_enabled";
+    public static final String KEY_WM_HID_MODE = "wm_hid_mode"; // 0=absolute, 1=relative
+
     private static SharedPreferences sp(Context c) {
         return c.getSharedPreferences(NAME, Context.MODE_PRIVATE);
     }

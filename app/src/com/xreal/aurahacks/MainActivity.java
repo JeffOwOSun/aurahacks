@@ -27,11 +27,13 @@ public class MainActivity extends Activity {
 
     private TextView statusText;
     private TextView battTelemetryText;
+    private TextView wmHidTelemetryText;
     private TextView panelSummaryText;
     private Switch handDisableSwitch;
     private Switch airMouseSwitch;
     private Button headFollowBtn;
     private Button stabilityBtn;
+    private Button wmHidModeBtn;
     private boolean suppressSwitchEvents = false;
     private float dp;
 
@@ -316,14 +318,10 @@ public class MainActivity extends Activity {
         // Section 4: Temple Buttons XREAL 3-Mode HUD
         LinearLayout secTemple = makeCard(root, "4. 镜框按键 · XREAL 原生三选一菜单");
         addSwitch(secTemple,
-                "接管镜框按键（小键切 亮度/电致变/音量，+/- 调节）",
-                "短按小键轮换菜单，+/- 直接调节选中项；长按小键仍保留原生 Recenter，Home 键不受影响",
+                "接管镜框按键（小键切 亮度/电致变/音量，+/- 双向调节）",
+                "短按小键轮换菜单，+/- 直接双向调节选中项（电致变原生 5 档 10%~90% 与 Quick Settings 实时同步）；长按小键仍保留原生 Recenter，Home 键不受影响",
                 Prefs.getBool(this, Prefs.KEY_TEMPLE_HUD, true),
                 (v, checked) -> { Prefs.putBool(this, Prefs.KEY_TEMPLE_HUD, checked); syncService(); });
-        addSlider(secTemple, "电致变循环档位数（用于减档反向步进）", 2, 4,
-                Prefs.getInt(this, Prefs.KEY_DIMMING_LEVELS, 3),
-                val -> val + " 档",
-                val -> Prefs.putInt(this, Prefs.KEY_DIMMING_LEVELS, val));
 
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -357,16 +355,46 @@ public class MainActivity extends Activity {
         dlp.topMargin = dp(8);
         secTemple.addView(devBtn, dlp);
 
-        // Section 5: Multi-Video Simultaneous Playback (System Multi Audio Focus)
-        LinearLayout secMedia = makeCard(root, "5. 多视频同时播放（系统级多路音频焦点）");
+        // Section 5: Multi-Video Simultaneous Playback (3-Layer System + Chrome Fix)
+        LinearLayout secMedia = makeCard(root, "5. 多视频同时播放（系统多路焦点 + 多路硬解 + Chrome 多窗混音）");
         addSwitch(secMedia,
                 "允许多个视频窗口同时播放 & 混合发声",
-                "开启系统原生 Multi Audio Focus（已热生效并持久化重启保留），左右多开 Chrome / YouTube XR 互不暂停",
+                "同时开启系统 Multi Audio Focus、多路音频 Offload 与 Chrome AudioFocusEnforcement 解除（支持多开 Chrome 窗口 + YouTube XR + 有线投屏同时播视频混音，重启自动保持）",
                 Prefs.getBool(this, Prefs.KEY_MULTI_AUDIO, true),
                 (v, checked) -> {
                     Prefs.putBool(this, Prefs.KEY_MULTI_AUDIO, checked);
                     syncService();
                 });
+
+        // Section 5B: WiredMirror Desktop Control via USB HID (Zero Host Software!)
+        LinearLayout secWmHid = makeCard(root, "5B. 有线投屏隔空点击 / 鼠标直控电脑（原生 USB HID · 零软件安装）");
+        wmHidTelemetryText = new TextView(this);
+        wmHidTelemetryText.setText(AuraService.wmHidTelemetry);
+        wmHidTelemetryText.setTextColor(Color.rgb(128, 222, 234));
+        wmHidTelemetryText.setTextSize(12.5f);
+        wmHidTelemetryText.setPadding(0, 0, 0, dp(6));
+        secWmHid.addView(wmHidTelemetryText);
+
+        addSwitch(secWmHid,
+                "开启 WiredMirror 隔空捏合 & Puck 鼠标直控电脑",
+                "复用 DP-In 同一根 USB-C 线挂出原生 USB HID 鼠标/指点设备（Mac/Windows/公司电脑零软件即插即用；Apple Silicon 首次弹窗点「允许」即可）。支持隔空捏合点击/拖动、Puck 左右键与滚轮，移出投屏窗口自动恢复眼镜本地控制",
+                Prefs.getBool(this, Prefs.KEY_WM_HID_ENABLED, false),
+                (v, checked) -> {
+                    Prefs.putBool(this, Prefs.KEY_WM_HID_ENABLED, checked);
+                    syncService();
+                });
+
+        wmHidModeBtn = makeButton(wmHidModeLabel(Prefs.getInt(this, Prefs.KEY_WM_HID_MODE, 0)), Color.rgb(0, 105, 92));
+        wmHidModeBtn.setOnClickListener(v -> {
+            int next = (Prefs.getInt(this, Prefs.KEY_WM_HID_MODE, 0) + 1) % 2;
+            Prefs.putInt(this, Prefs.KEY_WM_HID_MODE, next);
+            wmHidModeBtn.setText(wmHidModeLabel(next));
+            syncService();
+        });
+        LinearLayout.LayoutParams wmlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wmlp.topMargin = dp(6);
+        secWmHid.addView(wmHidModeBtn, wmlp);
 
         // Section 6: Root Hardware Controls (Bypass Charging + 60/72/90Hz)
         LinearLayout secRoot = makeCard(root, "6. Root 硬件增强（真旁路充电 + 60/72/90Hz 刷新率）");
@@ -516,6 +544,9 @@ public class MainActivity extends Activity {
         if (battTelemetryText != null) {
             battTelemetryText.setText(AuraService.batteryTelemetry);
         }
+        if (wmHidTelemetryText != null) {
+            wmHidTelemetryText.setText(AuraService.wmHidTelemetry);
+        }
         if (panelSummaryText != null) {
             PanelState ps = AuraService.latestPanelState;
             panelSummaryText.setText(String.format(Locale.US,
@@ -535,6 +566,12 @@ public class MainActivity extends Activity {
                 | Intent.FLAG_ACTIVITY_MULTIPLE_TASK
                 | Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
         startActivity(i);
+    }
+
+    private String wmHidModeLabel(int mode) {
+        return (mode == 0)
+                ? "定位模式：绝对定位（隔空指哪点哪 · 单屏/镜像零校准 · 点此切换）"
+                : "定位模式：相对鼠标（多屏扩展免校准 · 像触摸板一样推光标 · 点此切换）";
     }
 
     private String stabilityShort(int lvl) {

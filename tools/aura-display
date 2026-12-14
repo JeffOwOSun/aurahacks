@@ -18,6 +18,7 @@ Usage:
   aura-display 4k-hidpi       # 1920x1080 HiDPI (3840x2160 backing) @ 60Hz
   aura-display 1080p-90       # 1920x1080 @ 90Hz
   aura-display <WxH>[@Hz] [--hidpi]
+  aura-display sync-hid [serial]  # Sync multi-monitor bounds to Puck USB HID mapper
 """
 
 import ctypes
@@ -128,6 +129,50 @@ def main():
                 continue
             seen.add(key)
             print(f"  mode#{num:2d}  ui={w:4d}x{h:<4d}  px={pw:4d}x{ph:<4d}  @{hz:2d}Hz  {'HiDPI' if hidpi else 'LoDPI'}")
+        return
+
+    if cmd == "sync-hid":
+        import subprocess
+        class CGPoint(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+        class CGSize(ctypes.Structure):
+            _fields_ = [("w", ctypes.c_double), ("h", ctypes.c_double)]
+        class CGRect(ctypes.Structure):
+            _fields_ = [("origin", CGPoint), ("size", CGSize)]
+        cg.CGDisplayBounds.argtypes = [ctypes.c_uint32]
+        cg.CGDisplayBounds.restype = CGRect
+        cg.CGGetActiveDisplayList.argtypes = [ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32)]
+        ids = (ctypes.c_uint32 * 16)()
+        cnt = ctypes.c_uint32()
+        cg.CGGetActiveDisplayList(16, ids, ctypes.byref(cnt))
+        rects = {ids[i]: cg.CGDisplayBounds(ids[i]) for i in range(cnt.value)}
+        if did not in rects:
+            raise SystemExit(f"Display {did} not in active display list")
+        min_x = min(r.origin.x for r in rects.values())
+        min_y = min(r.origin.y for r in rects.values())
+        max_x = max(r.origin.x + r.size.w for r in rects.values())
+        max_y = max(r.origin.y + r.size.h for r in rects.values())
+        tr = rects[did]
+        x0 = (tr.origin.x - min_x) / max(1.0, max_x - min_x)
+        y0 = (tr.origin.y - min_y) / max(1.0, max_y - min_y)
+        x1 = (tr.origin.x + tr.size.w - min_x) / max(1.0, max_x - min_x)
+        y1 = (tr.origin.y + tr.size.h - min_y) / max(1.0, max_y - min_y)
+        serial = sys.argv[2] if len(sys.argv) >= 3 else None
+        if not serial:
+            devs = subprocess.check_output(["adb", "devices", "-l"], text=True)
+            for line in devs.splitlines():
+                if "axrpuck" in line or "Android_XR_Puck" in line:
+                    serial = line.split()[0]
+                    break
+        if not serial:
+            raise SystemExit("Puck not found in 'adb devices -l'. Pass serial as arg2.")
+        conf_line = f"rect={x0:.5f} {y0:.5f} {x1:.5f} {y1:.5f}"
+        sh = (
+            f"mkdir -p /data/adb/aurahacks && "
+            f"(printf 'WM_HID_RECT {x0:.5f} {y0:.5f} {x1:.5f} {y1:.5f}\\n' | toybox nc -w 1 127.0.0.1 19837 >/dev/null 2>&1 || true)"
+        )
+        subprocess.run(["adb", "-s", serial, "shell", "su", "-c", sh], check=True)
+        print(f"Synced USB HID rect for Display {did} ({name}) -> [{x0:.4f}, {y0:.4f}]..[{x1:.4f}, {y1:.4f}] on {serial} ({conf_line})")
         return
 
     want_hidpi = "--hidpi" in sys.argv[2:]

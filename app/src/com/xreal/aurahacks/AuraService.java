@@ -79,6 +79,7 @@ public class AuraService extends Service implements SensorEventListener {
     public static volatile String lastGestureLabel = "-";
     public static volatile boolean isFlipPaused = false;
     public static volatile String batteryTelemetry = "等待 Root 电池数据…";
+    public static volatile String wmHidTelemetry = "USB HID 待开启（通过 DP-In 同一根 USB-C 线直控 Mac/PC）";
     public static volatile String activeHzMode = "auto";
     public static volatile PanelState latestPanelState = new PanelState();
     public static volatile Runnable onStatusChanged = null;
@@ -325,6 +326,9 @@ public class AuraService extends Service implements SensorEventListener {
             }
         } else if (ACTION_QUERY_BATT.equals(action)) {
             enqueueCmd("BATT_QUERY");
+        enqueueCmd("WM_HID " + (Prefs.getBool(this, Prefs.KEY_WM_HID_ENABLED, false) ? 1 : 0));
+        enqueueCmd("WM_HID_MODE " + Prefs.getInt(this, Prefs.KEY_WM_HID_MODE, 0));
+        enqueueCmd("WM_HID_QUERY");
         } else if (ACTION_SHOW_CURVE_PANEL.equals(action)) {
             if (curveOverlayHost != null) curveOverlayHost.show();
             enqueueCmd("PANEL_GET");
@@ -536,6 +540,9 @@ public class AuraService extends Service implements SensorEventListener {
         enqueueCmd("BYPASS " + (Prefs.getBool(this, Prefs.KEY_BYPASS_CHARGING, true) ? 1 : 0)
                 + " " + Prefs.getInt(this, Prefs.KEY_BYPASS_LIMIT, 80));
         enqueueCmd("BATT_QUERY");
+        enqueueCmd("WM_HID " + (Prefs.getBool(this, Prefs.KEY_WM_HID_ENABLED, false) ? 1 : 0));
+        enqueueCmd("WM_HID_MODE " + Prefs.getInt(this, Prefs.KEY_WM_HID_MODE, 0));
+        enqueueCmd("WM_HID_QUERY");
         int vpScale = Prefs.getInt(this, Prefs.KEY_VIEWPORT_SCALE, 100);
         int vpW = Math.round(2640f * vpScale / 100f);
         int vpH = Math.round(1620f * vpScale / 100f);
@@ -925,6 +932,7 @@ public class AuraService extends Service implements SensorEventListener {
                     pushAllConfigToDaemon();
                     enqueueCmd("RECENTER_CURSOR");
                     enqueueCmd("PANEL_GET");
+                    enqueueCmd("DIM_QUERY");
                     if (cfgHandDisabled) {
                         enqueueCmd("HAND 1");
                     }
@@ -1040,6 +1048,45 @@ public class AuraService extends Service implements SensorEventListener {
                     notifyUi();
                 } catch (Throwable ignored) {}
             }
+        } else if (line.startsWith("WM_HID_STAT ")) {
+            // WM_HID_STAT <en> <hidg_ok> <wm_tid> <mode> <x0> <y0> <x1> <y1>
+            String[] p = line.split(" ");
+            if (p.length >= 9) {
+                try {
+                    boolean en = "1".equals(p[1]);
+                    boolean hidg = "1".equals(p[2]);
+                    int tid = Integer.parseInt(p[3]);
+                    int mode = Integer.parseInt(p[4]);
+                    String mStr = (mode == 0) ? "绝对定位(隔空指哪点哪)" : "相对鼠标";
+                    if (!en) {
+                        wmHidTelemetry = "已关闭 · 开启后用隔空捏合或 Puck 鼠标点 WiredMirror 即可直控电脑";
+                    } else if (!hidg) {
+                        wmHidTelemetry = "等待 USB-C 连接到电脑（/dev/hidg0 未挂载）";
+                    } else if (tid <= 0) {
+                        wmHidTelemetry = "USB HID 已挂载 ✓ · 模式: " + mStr + " · 请打开有线投屏窗口";
+                    } else {
+                        wmHidTelemetry = "已激活 ✓ (WiredMirror Task #" + tid + ") · " + mStr + " · 映射[" + p[5] + ".." + p[7] + "]";
+                    }
+                    notifyUi();
+                } catch (Throwable ignored) {}
+            }
+        } else if (line.startsWith("DIM_STATE ")) {
+            // Format: DIM_STATE <idx 0..4> <levels>
+            String[] p = line.split(" ");
+            if (p.length >= 3) {
+                try {
+                    int idx = Integer.parseInt(p[1]);
+                    int lvls = Math.max(2, Integer.parseInt(p[2]));
+                    idx = Math.max(0, Math.min(lvls - 1, idx));
+                    Prefs.putInt(this, Prefs.KEY_DIMMING_LEVELS, lvls);
+                    Prefs.putInt(this, Prefs.KEY_DIMMING_INDEX, idx);
+                    mainHandler.post(() -> {
+                        if (templeMode == TempleHudView.MODE_DIMMING && overlayManager != null && overlayManager.isTempleHudVisible()) {
+                            showCurrentTempleHud();
+                        }
+                    });
+                } catch (Throwable ignored) {}
+            }
         } else if (line.startsWith("HZ_STATE ")) {
             activeHzMode = line.substring(9).trim();
             notifyUi();
@@ -1099,6 +1146,9 @@ public class AuraService extends Service implements SensorEventListener {
         if ("CYCLE".equals(cmd)) {
             // Small temple button short press: cycle Brightness -> Dimming -> Volume
             templeMode = (templeMode + 1) % 3;
+            if (templeMode == TempleHudView.MODE_DIMMING) {
+                enqueueCmd("DIM_QUERY");
+            }
             showCurrentTempleHud();
             return;
         }
@@ -1153,13 +1203,15 @@ public class AuraService extends Service implements SensorEventListener {
     }
 
     private void adjustDimming(boolean up) {
-        int levels = Math.max(2, Prefs.getInt(this, Prefs.KEY_DIMMING_LEVELS, 3));
-        int idx = Prefs.getInt(this, Prefs.KEY_DIMMING_INDEX, 0);
-        // Stock MACRO_1 cycles forward (+1 mod levels); stepping backward injects (levels - 1) pulses
-        int taps = up ? 1 : (levels - 1);
-        idx = (idx + (up ? 1 : levels - 1)) % levels;
-        Prefs.putInt(this, Prefs.KEY_DIMMING_INDEX, idx);
-        enqueueCmd("DIM " + taps);
+        // XREAL Aura hardware has 5 native electrochromic levels (0..4 => 10%/30%/50%/70%/90%).
+        // Drive SystemUI PassthroughDimmerManager directly in both directions (clamped, no wrap-around)
+        // and auto-sync back from CPM hardware state after ramp completes.
+        int levels = 5;
+        int idx = Math.max(0, Math.min(levels - 1, Prefs.getInt(this, Prefs.KEY_DIMMING_INDEX, 0)));
+        int next = Math.max(0, Math.min(levels - 1, idx + (up ? 1 : -1)));
+        Prefs.putInt(this, Prefs.KEY_DIMMING_LEVELS, levels);
+        Prefs.putInt(this, Prefs.KEY_DIMMING_INDEX, next);
+        enqueueCmd(up ? "DIM_STEP 1" : "DIM_STEP -1");
     }
 
     private void playHapticTick() {
@@ -1171,8 +1223,8 @@ public class AuraService extends Service implements SensorEventListener {
     }
 
     private void showCurrentTempleHud() {
-        int levels = Math.max(2, Prefs.getInt(this, Prefs.KEY_DIMMING_LEVELS, 3));
-        int idx = Prefs.getInt(this, Prefs.KEY_DIMMING_INDEX, 0) % levels;
+        int levels = Math.max(2, Prefs.getInt(this, Prefs.KEY_DIMMING_LEVELS, 5));
+        int idx = Math.max(0, Math.min(levels - 1, Prefs.getInt(this, Prefs.KEY_DIMMING_INDEX, 0)));
         overlayManager.showTempleHud(templeMode, getBrightnessPct(), idx, levels, getVolumePct());
     }
 

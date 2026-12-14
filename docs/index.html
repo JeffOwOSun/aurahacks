@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AuraHacks — Open-Source Toolkit for XREAL Aura (Android XR)</title>
-  <meta name="description" content="Unlock native zero-brick USB-C DP-In ultrawide (3440x1440 / 3840x1080 / 1080p90), hardware bypass charging, 90Hz refresh rate, 3DoF Air Mouse HUD, and macOS multi-monitor streaming on XREAL Aura." />
+  <meta name="description" content="Unlock native zero-brick USB-C DP-In 4K60 / 16:10 / Ultrawide (3440x1440@90, 3840x2160@60, 2560x1600@60), SpaceFlinger adaptive curved panels &amp; 4K supersampling, WiredMirror air-tap USB HID desktop control, 5-level electrochromic HUD, 3-layer multi-video audio, PMIC bypass charging, and 90 Hz on XREAL Aura." />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -27,15 +27,19 @@
     <aside id="sidebar" class="sidebar">
       <div class="nav-group">Getting Started</div>
       <a href="#overview" class="active">Overview</a>
+      <a href="#screenshots">Screenshots &amp; Live UI</a>
       <a href="#quick-start">Quick Start (No Root)</a>
 
       <div class="nav-group">Root &amp; Display Unlocks</div>
       <a href="#root-guide">KernelSU Root &amp; 90 Hz</a>
-      <a href="#dpin-ultrawide">Native DP-In Ultrawide &amp; 1080p90</a>
+      <a href="#dpin-ultrawide">DP-In 4K60 &amp; Ultrawide</a>
+      <a href="#spaceflinger">SpaceFlinger Curved &amp; 4K</a>
+      <a href="#wiredmirror-hid">WiredMirror USB HID Control</a>
       <a href="#bypass-charging">Hardware Bypass Charging</a>
 
       <div class="nav-group">Apps &amp; Workflow</div>
       <a href="#aurahacks-guide">Air Mouse, Touchpad &amp; HUD</a>
+      <a href="#multi-video">3-Layer Multi-Video Audio</a>
       <a href="#auradesk">AuraDesk (Corporate Mac)</a>
 
       <div class="nav-group">Help &amp; Safety</div>
@@ -48,11 +52,13 @@
         <h1>Unlock Your XREAL Aura Hardware</h1>
         <p>
           Open-source, 100% reproducible, zero-proprietary-blob toolkit for the <strong>XREAL Aura + Android XR Compute Puck (<code>axrpuck</code>)</strong>.
-          Native 21:9 &amp; 32:9 wired DP-In ultrawide, <code>1080p@90Hz</code>, true PMIC bypass charging, 200Hz Air Mouse + Flip-to-Pause, and pure-Swift multi-monitor streaming.
+          Native 4-lane HBR2 DP-In (<code>4K60</code>, <code>3440×1440@90</code>, <code>2560×1600@60</code>), SpaceFlinger adaptive curved panels &amp; 4K supersampling,
+          WiredMirror air-tap &amp; Puck USB HID desktop control, 5-level bidirectional electrochromic HUD, 3-layer multi-video audio, true PMIC bypass charging, and 90 Hz unlock.
         </p>
         <div class="cta-row">
           <a class="btn btn-primary" href="#quick-start">Get Started in 5 Min</a>
-          <a class="btn btn-secondary" href="#dpin-ultrawide">Native Ultrawide DP-In</a>
+          <a class="btn btn-secondary" href="#screenshots">Live Screenshots</a>
+          <a class="btn btn-secondary" href="#dpin-ultrawide">DP-In 4K60 &amp; Ultrawide</a>
           <a class="btn btn-secondary" href="https://github.com/JeffOwOSun/aurahacks" target="_blank" rel="noopener">View on GitHub →</a>
         </div>
       </div>
@@ -61,29 +67,67 @@
         <h2>Feature Highlights</h2>
         <div class="grid">
           <div class="card">
-            <h4>Native DP-In Ultrawide <span class="pill pill-blue">Root</span></h4>
-            <p><code>3440×1440@60</code>, <code>2560×1080@60</code>, <code>3840×1080@60</code> &amp; <code>1920×1080@90Hz</code> straight into stock <code>WiredMirrorGen3</code> with zero host software.</p>
+            <h4>DP-In 4K60 &amp; Ultrawide <span class="pill pill-blue">Root</span></h4>
+            <p>4-lane HBR2 Preset C unlocks <code>2560×1600@60</code>, <code>3440×1440@90/60</code>, <code>3840×2160@60 + HiDPI</code>, <code>3840×1080@60</code> &amp; <code>1920×1200@90</code> directly in stock <code>WiredMirrorGen3</code> with zero host software.</p>
           </div>
           <div class="card">
-            <h4>True Bypass Charging <span class="pill pill-blue">Root</span></h4>
-            <p>Qualcomm PMIC hardware charge cap (50–95%) stops battery charging completely (<code>~0 mA</code>) while external USB-C powers the Puck directly.</p>
+            <h4>Curved Panels &amp; 4K Sharpness <span class="pill pill-blue">Root</span></h4>
+            <p>SpaceFlinger v2.2 adds panel-anchored <code>0–150%</code> adaptive cylindrical curvature (zero 6DoF Z-stutter), per-window overrides, Quick Settings sheet, <code>2×–4K</code> supersampling &amp; 3D double-clap hand mute.</p>
           </div>
           <div class="card">
-            <h4>60 / 72 / 90 Hz Unlock <span class="pill pill-blue">Root</span></h4>
-            <p>Automated Docker ARM64 KernelSU v3.3.1 builder + <code>xr-hz</code> switcher directly inside the AuraHacks control panel.</p>
+            <h4>WiredMirror USB HID Control <span class="pill pill-blue">Root</span></h4>
+            <p>Air-tap pinch, drag, and Puck clicks/scroll on the curved <code>WiredMirrorGen3</code> panel drive your connected Mac/PC cursor directly over the same DP-In USB-C cable via native USB HID.</p>
           </div>
           <div class="card">
-            <h4>3DoF Air Mouse + HUD <span class="pill pill-green">No Root</span></h4>
-            <p>200 Hz gravity-compensated laser pointer, AuraPointer Flip-to-Pause, 4-level click stabilization, and edge palm-rejection touchpad.</p>
+            <h4>True Bypass Charging &amp; 90 Hz <span class="pill pill-blue">Root</span></h4>
+            <p>Qualcomm PMIC hardware charge cap (50–95%) halts battery charging while USB-C powers the Puck directly, paired with 1-tap <code>60 / 72 / 90 Hz</code> KernelSU refresh lock.</p>
           </div>
           <div class="card">
-            <h4>Temple 3-Mode Menu <span class="pill pill-green">No Root</span></h4>
-            <p>Restores XREAL's ergonomic temple logic: small key cycles <em>Brightness / Dimming / Volume</em>, <code>+/-</code> adjusts active mode.</p>
+            <h4>3DoF Air Mouse &amp; 5-Level HUD <span class="pill pill-green">No Root</span></h4>
+            <p>200 Hz roll-invariant laser pointer, Flip-to-Pause, 4-level click stabilization, edge palm-rejection touchpad, and bidirectional 5-level electrochromic temple HUD (<code>10%–90%</code>).</p>
           </div>
           <div class="card">
-            <h4>AuraDesk Multi-Monitor <span class="pill pill-green">No Root</span></h4>
-            <p>Self-compiled single-file Swift tool (zero 3rd-party binaries/sudo) creating 1–3 virtual macOS monitors streamed at 60 fps over USB.</p>
+            <h4>3-Layer Multi-Video &amp; AuraDesk <span class="pill pill-green">No Root / Root</span></h4>
+            <p>Simultaneous multi-window video + mixed audio across Chrome, YouTube XR &amp; WiredMirror, plus self-compiled pure-Swift <code>AuraDesk</code> multi-monitor streaming for corporate Macs.</p>
           </div>
+        </div>
+      </section>
+
+      <section id="screenshots">
+        <h2>Screenshots &amp; Live XR UI</h2>
+        <p>
+          Captured directly from an <strong>XREAL Aura Compute Puck (<code>axrpuck</code>)</strong> running Android XR 14 + AuraHacks + SpaceFlinger v2.2. Click any image to view full resolution.
+        </p>
+        <div class="gallery">
+          <figure class="shot-card wide">
+            <a href="assets/aurahacks-hud-overview.png" target="_blank" rel="noopener">
+              <img src="assets/aurahacks-hud-overview.png" alt="AuraHacks Control Center with live 3-Mode Temple HUD and Spatial Touchpad HUD overlays" loading="lazy" />
+            </a>
+            <figcaption>
+              <strong>Control Center + Live Temple 3-Mode HUD &amp; Spatial Touchpad Overlay</strong>
+              Top floating bar shows real-time Brightness, bidirectional 5-level Electrochromic Dimming (<code>1/5 · 10%</code> synced with SystemUI), and Volume; lower-FOV translucent touchpad HUD displays the Air Mouse toggle zone, red edge palm-rejection rim, and kinetic vertical/horizontal scroll strips.
+            </figcaption>
+          </figure>
+
+          <figure class="shot-card">
+            <a href="assets/curved-panel-sheet.png" target="_blank" rel="noopener">
+              <img src="assets/curved-panel-sheet.png" alt="Floating frosted-glass SpaceFlinger Curved Panel and 4K Supersampling sheet" loading="lazy" />
+            </a>
+            <figcaption>
+              <strong>Quick Settings Floating Sheet: Adaptive Curvature &amp; 4K Supersampling</strong>
+              Opened directly from the Android XR Quick Settings <code>曲面与锐度</code> tile—tune <code>0–150%</code> wrap strength, aspect filter, per-window overrides (<code>Auto / Force Flat / Custom</code>), and <code>1.0×–3.0×</code> (4096 px) supersampling live with zero restarts.
+            </figcaption>
+          </figure>
+
+          <figure class="shot-card">
+            <a href="assets/aurahacks-root-controls.png" target="_blank" rel="noopener">
+              <img src="assets/aurahacks-root-controls.png" alt="AuraHacks Sections 5, 5B, 6, and 7 showing Multi-Video, WiredMirror USB HID, PMIC Bypass Charging, 90Hz Lock, and AuraDesk" loading="lazy" />
+            </a>
+            <figcaption>
+              <strong>Multi-Video, WiredMirror USB HID, Hardware Bypass Charging &amp; 90 Hz</strong>
+              Unified switches for 3-layer simultaneous video playback, native USB HID desktop control (Absolute/Relative modes), live Qualcomm PMIC bypass telemetry (<code>80% cap · 40.0°C</code>), <code>60/72/90 Hz</code> lock, and <code>AuraDesk</code> multi-monitor receivers.
+            </figcaption>
+          </figure>
         </div>
       </section>
 
@@ -97,7 +141,7 @@ cd aurahacks
           <strong>Instant Safety Escape:</strong> Run <code>./stop_daemon.sh</code> at any time to immediately release all <code>EVIOCGRAB</code> hooks and restore stock touchpad, temple keys, and hand gestures.
         </div>
         <p>
-          If your Puck is already rooted with KernelSU, <code>./build_and_install.sh</code> automatically installs <code>/data/adb/service.d/99_aurahacks.sh</code> for permanent boot auto-start, enables <strong>Multi Audio Focus</strong> (simultaneous multi-video playback with mixed sound), and turns on <strong>Hardware Bypass Charging</strong>.
+          If your Puck is already rooted with KernelSU, <code>./build_and_install.sh</code> automatically installs <code>/data/adb/service.d/99_aurahacks.sh</code> for permanent boot auto-start, configures all 3 layers of <strong>Multi-Video Simultaneous Audio</strong>, restores saved <strong>WiredMirror USB HID</strong> settings, and enables <strong>Hardware Bypass Charging</strong>.
         </p>
       </section>
 
@@ -143,31 +187,53 @@ adb reboot</code></pre>
       </section>
 
       <section id="dpin-ultrawide">
-        <h2>Native Zero-Brick USB-C DP-In Ultrawide &amp; 1080p@90 Hz</h2>
+        <h2>Native Zero-Brick USB-C DP-In 4K60, 16:10, Ultrawide &amp; 90 Hz</h2>
         <p>
-          Plug any Mac, Windows laptop, Steam Deck, or corporate computer directly into the Puck's USB-C port with <strong>zero software installed on the host</strong>—macOS System Settings → Displays immediately exposes native ultrawide and 90 Hz modes in stock <code>WiredMirrorGen3</code> with native DP-In audio.
+          Plug any Mac, Windows laptop, Steam Deck, or corporate computer directly into the Puck's USB-C port with <strong>zero software installed on the host</strong>—macOS <strong>System Settings → Displays → Show all resolutions</strong> immediately exposes native <code>16:10</code>, <code>21:9</code>, <code>32:9</code>, <code>4K60 + HiDPI</code>, and <code>90 Hz</code> modes directly in stock <code>WiredMirrorGen3</code> with native DP-In audio.
         </p>
 
         <div class="callout callout-safe">
-          <strong>Disassembly-Verified 100% Unbrickable:</strong> Reverse-engineering <code>lontium-lt7911uxc.ko</code> &amp; <code>dpin_cci_util.ko</code> proved flashing runs via the chip's silicon I2C-to-SPI bridge (<code>FF=E0, EE=01</code>) with host-controlled power/reset GPIOs—zero dependency on running 8051 firmware. HDCP keys at <code>0x050000</code> are never erased, the Linux driver computes CRC-8 + full byte-for-byte <code>bcmp</code> readback verify, and <code>echo 2 &gt; firmware_upgrade</code> recovers even a blank flash. The KernelSU module also bind-mounts patched <code>com.qti.sensormodule.longxunlt7911uxc.bin</code> (<code>settle=22</code> / 110 ns + recomputed <code>ParserCRC64</code>) and <code>com.qti.chiusecaseselector.so</code> (lifts <code>TargetRange</code> <code>maxWidth</code> caps to <code>8192</code>) cleanly with zero system-partition edits.
+          <strong>Disassembly-Verified 100% Unbrickable:</strong> Reverse-engineering <code>lontium-lt7911uxc.ko</code>, <code>dpin_cci_util.ko</code>, and 14,053 8051 firmware instructions proved flashing runs via LT7911UXC's silicon I2C-to-SPI bridge (<code>FF=E0, EE=01</code>) with host-controlled power/reset GPIOs—zero dependency on running 8051 firmware. HDCP keys at <code>0x050000</code> are never erased, the driver performs CRC-8 + full <code>bcmp</code> readback verify, and <code>echo 2 &gt; firmware_upgrade</code> recovers even a blank flash. The KernelSU module bind-mounts the expanded 6-mode CamX <code>sensormodule</code> (recomputed <code>ParserCRC64</code>), <code>camxoverridesettings.txt</code> (<code>maxRAWSizes=8</code>), and <code>com.qti.chiusecaseselector.so</code> (<code>maxWidth=8192</code>) with zero system-partition edits.
         </div>
 
         <div data-tab-group>
           <div class="tabs">
-            <button class="tab-btn active" type="button" data-tab="preset-b">Preset B (Default: 3440×1440 + 3840×1080 + 1080p90)</button>
-            <button class="tab-btn" type="button" data-tab="preset-a">Preset A (1:1 Vertical: 2560×1080 + 3840×1080 + 1080p90)</button>
+            <button class="tab-btn active" type="button" data-tab="preset-c">Preset C (Default v2.0.1: 4-Lane HBR2 · 4K60 + 16:10 + 3440×1440@90)</button>
+            <button class="tab-btn" type="button" data-tab="preset-b">Preset B (2-Lane Safe: 3440×1440@60 + 32:9 + 1080p90)</button>
+            <button class="tab-btn" type="button" data-tab="preset-a">Preset A (2-Lane 1:1 Tall: 2560×1080@60 + 32:9 + 1080p90)</button>
           </div>
 
-          <div class="tab-panel active" data-panel="preset-b">
+          <div class="tab-panel active" data-panel="preset-c">
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>EDID Mode</th><th>Aspect</th><th>Pixel Clock (&lt;600 MHz)</th><th>CamX RDI (2× YUV422)</th><th>MIPI Rate</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><strong>2560×1600 @ 60 Hz</strong> (Preferred)</td><td>16:10</td><td>268.50 MHz (CVT-RB)</td><td><code>5120×1600</code> (Mode 4)</td><td>1154 Mbps/ln</td></tr>
+                  <tr><td><strong>1920×1200 @ 90 / 60 Hz</strong></td><td>16:10</td><td>233.66 / 154.00 MHz</td><td><code>3840×1200</code> (Mode 3)</td><td>1015 Mbps/ln</td></tr>
+                  <tr><td><strong>3440×1440 @ 90 / 60 Hz</strong></td><td>21:9</td><td>487.00 / 319.90 MHz</td><td><code>6880×1440</code> (Mode 1)</td><td>2028 Mbps/ln</td></tr>
+                  <tr><td><strong>3840×2160 @ 60 / 30 Hz</strong> (+ <code>1920×1080</code> HiDPI)</td><td>16:9 4K</td><td>533.25 / 262.75 MHz</td><td><code>7680×2160</code> (Mode 5)</td><td>2213 Mbps/ln</td></tr>
+                  <tr><td><strong>3840×1080 @ 60 Hz</strong></td><td>32:9</td><td>266.64 MHz (CVT-RB)</td><td><code>7680×1080</code> (Mode 2)</td><td>1147 Mbps/ln</td></tr>
+                  <tr><td><strong>1920×1080 @ 90 / 60 Hz</strong></td><td>16:9</td><td>210.60 / 148.50 MHz</td><td><code>3840×1080</code> (Mode 0)</td><td>922 Mbps/ln</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <pre><code>cd dpin_ultrawide
+python3 build_dpin_ultrawide.py --pull --preset C --install
+adb reboot</code></pre>
+          </div>
+
+          <div class="tab-panel" data-panel="preset-b">
             <div class="table-wrap">
               <table>
                 <thead>
                   <tr><th>EDID Mode</th><th>Timing</th><th>Pixel Clock / DP Link</th><th>CamX RDI (2× YUV422)</th><th>MIPI Rate</th></tr>
                 </thead>
                 <tbody>
-                  <tr><td><strong>3440×1440 @ 60 Hz</strong> (Preferred)</td><td>CVT-RB v1 (3600×1481)</td><td>319.90 MHz (88.9%)</td><td><code>6880×1440</code> (Mode 1)</td><td>1359.6 Mbps/ln</td></tr>
-                  <tr><td><strong>3840×1080 @ 60 Hz</strong> (32:9)</td><td>CVT-RB v1 (4000×1111)</td><td>266.64 MHz (74.1%)</td><td><code>7680×1080</code> (Mode 2)</td><td>1146.6 Mbps/ln</td></tr>
-                  <tr><td><strong>1920×1080 @ 90 Hz</strong></td><td>CVT-RB (2080×1125)</td><td>210.60 MHz (58.5%)</td><td><code>3840×1080</code> (Mode 0)</td><td>922.4 Mbps/ln</td></tr>
+                  <tr><td><strong>3440×1440 @ 60 Hz</strong> (Preferred)</td><td>CVT-RB v1 (3600×1481)</td><td>319.90 MHz (88.9%)</td><td><code>6880×1440</code> (Mode 1)</td><td>1360 Mbps/ln</td></tr>
+                  <tr><td><strong>3840×1080 @ 60 Hz</strong> (32:9)</td><td>CVT-RB v1 (4000×1111)</td><td>266.64 MHz (74.1%)</td><td><code>7680×1080</code> (Mode 2)</td><td>1147 Mbps/ln</td></tr>
+                  <tr><td><strong>1920×1080 @ 90 Hz</strong></td><td>CVT-RB (2080×1125)</td><td>210.60 MHz (58.5%)</td><td><code>3840×1080</code> (Mode 0)</td><td>922 Mbps/ln</td></tr>
                   <tr><td>1920×1080 @ 72 / 60 Hz</td><td>Stock CEA-861</td><td>178.2 / 148.5 MHz</td><td><code>3840×1080</code> (Mode 0)</td><td>793 / 674 Mbps/ln</td></tr>
                 </tbody>
               </table>
@@ -184,9 +250,9 @@ adb reboot</code></pre>
                   <tr><th>EDID Mode</th><th>Timing</th><th>Pixel Clock / DP Link</th><th>CamX RDI (2× YUV422)</th><th>MIPI Rate</th></tr>
                 </thead>
                 <tbody>
-                  <tr><td><strong>2560×1080 @ 60 Hz</strong> (Preferred)</td><td>CVT-RB v1 (2720×1111)</td><td>181.27 MHz (50.4%)</td><td><code>5120×1080</code> (Mode 1)</td><td>805.1 Mbps/ln</td></tr>
-                  <tr><td><strong>3840×1080 @ 60 Hz</strong> (32:9)</td><td>CVT-RB v1 (4000×1111)</td><td>266.64 MHz (74.1%)</td><td><code>7680×1080</code> (Mode 2)</td><td>1146.6 Mbps/ln</td></tr>
-                  <tr><td><strong>1920×1080 @ 90 Hz</strong></td><td>CVT-RB (2080×1125)</td><td>210.60 MHz (58.5%)</td><td><code>3840×1080</code> (Mode 0)</td><td>922.4 Mbps/ln</td></tr>
+                  <tr><td><strong>2560×1080 @ 60 Hz</strong> (Preferred)</td><td>CVT-RB v1 (2720×1111)</td><td>181.27 MHz (50.4%)</td><td><code>5120×1080</code> (Mode 1)</td><td>805 Mbps/ln</td></tr>
+                  <tr><td><strong>3840×1080 @ 60 Hz</strong> (32:9)</td><td>CVT-RB v1 (4000×1111)</td><td>266.64 MHz (74.1%)</td><td><code>7680×1080</code> (Mode 2)</td><td>1147 Mbps/ln</td></tr>
+                  <tr><td><strong>1920×1080 @ 90 Hz</strong></td><td>CVT-RB (2080×1125)</td><td>210.60 MHz (58.5%)</td><td><code>3840×1080</code> (Mode 0)</td><td>922 Mbps/ln</td></tr>
                   <tr><td>1920×1080 @ 72 / 60 Hz</td><td>Stock CEA-861</td><td>178.2 / 148.5 MHz</td><td><code>3840×1080</code> (Mode 0)</td><td>793 / 674 Mbps/ln</td></tr>
                 </tbody>
               </table>
@@ -197,12 +263,56 @@ adb reboot</code></pre>
           </div>
         </div>
 
-        <h3>Flash LT7911UXC EDID Over Wireless ADB</h3>
+        <h3>Flash LT7911UXC Firmware Over Wireless ADB</h3>
         <p>
           The kernel driver prevents SPI flashing while a DP host cable is attached. Pair Wireless Debugging once, <strong>unplug the Puck↔Host USB-C cable</strong> (leave glasses plugged in), and run:
         </p>
         <pre><code>adb -s &lt;wireless-serial&gt; shell 'su -c "dpin-edid flash-uw"'</code></pre>
-        <p>Look for <code>firmware upgrade succeeded</code>, <code>firmware version correct: 0x4020100</code>, and untouched HDCP bytes. Plug in a video-capable USB-C cable and enjoy!</p>
+        <p>Look for <code>firmware upgrade succeeded</code>, <code>firmware version correct: 0x4020100</code>, and untouched HDCP bytes. Plug in a video-capable USB-C cable and switch resolutions either in macOS <strong>System Settings → Displays</strong> or via the optional zero-install macOS helper:</p>
+        <pre><code>./tools/aura-display list       # Inspect active AXR Puck UW modes
+./tools/aura-display 16:10      # 2560x1600 @ 60Hz (native Aura 16:10)
+./tools/aura-display 21:9-90    # 3440x1440 @ 90Hz
+./tools/aura-display 4k-hidpi   # 1920x1080 2x Retina (3840x2160 backing)
+./tools/aura-display 32:9       # 3840x1080 @ 60Hz super-ultrawide</code></pre>
+      </section>
+
+      <section id="spaceflinger">
+        <h2>SpaceFlinger v2.2 — Adaptive Curved Panels, 4K Supersampling &amp; Double-Clap</h2>
+        <p>
+          Zero-brick KernelSU bind-mount module (<code>xreal_spaceflinger_mods</code>, 10 ARM64 hooks on <code>/system_ext/lib64/libspaceflinger_jni_vulkan.so</code>) that upgrades Android XR Home Space without leaving multi-window mode:
+        </p>
+        <ul>
+          <li><strong>Panel-Anchored Adaptive Curvature (<code>0–150%</code> Wrap Strength)</strong>: Computes eye-centered cylindrical radius (<code>R<sub>world</sub> ≈ D / strength</code>) with smoothstep width fade-in, <code>135°</code> max wrap clamp, and bit-exact <code>PanelRenderer</code> ↔ <code>PanelCollider</code> raycast hit-testing. Caches panel anchor position so <strong>6DoF head Z-translation triggers zero Vulkan mesh rebuilds</strong>—curvature only recalculates when you actually move/resize a window or adjust settings.</li>
+          <li><strong>Per-Window Overrides + SystemUI Quick Settings Sheet</strong>: Open the <code>曲面与锐度</code> tile in Android XR Quick Settings to adjust global wrap strength, aspect filter (<code>21:9+ / 16:10+ / All</code>), per-window rules (<code>Auto / Force Flat / Custom %</code>), and supersampling live without restarting SystemUI.</li>
+          <li><strong>2×–4K Panel Precomposition Supersampling</strong>: Lifts Home Space 2D offscreen resampling up to <code>4096×4096</code> so ultrawide <code>3440×1440</code>, <code>4K</code>, and small desktop fonts stay razor-sharp even when leaning in close.</li>
+          <li><strong>3D Two-Hand Double-Clap Hand Tracking Mute/Unmute</strong>: Monitors live OpenXR 3D palm poses in <code>AxrifInputManager</code>—double-clap anywhere to cleanly mute/unmute hand rays, pinch, 3D wireframe glow, and palm-facing Home/Back gesture icons while staying in <code>MOUSE</code> mode (never falling back to head-gaze cursor).</li>
+        </ul>
+        <pre><code>cd spaceflinger_mods
+python3 build_spaceflinger_mods.py --pull --install
+adb reboot
+
+# Tune live anytime (no SystemUI restart required):
+adb shell 'su -c "xr-panel status"'
+adb shell 'su -c "xr-panel strength 100"'      # 0..150% (100 = equidistant R≈D)
+adb shell 'su -c "xr-panel supersample 2.0"'   # 1.0..3.0x (clamped 4096px)
+adb shell 'su -c "xr-panel aspect all"'        # uw | 16:10 | all
+adb shell 'su -c "xr-panel override com.xreal.aurahacks flat"'
+adb shell 'su -c "xr-panel hand off"'          # Or double-clap both hands in 3D space!</code></pre>
+      </section>
+
+      <section id="wiredmirror-hid">
+        <h2>WiredMirror Air-Tap &amp; Puck Mouse Desktop Control (Native USB HID)</h2>
+        <p>
+          Control your connected Mac, Windows, Linux, or locked-down corporate laptop <strong>simply by looking at the curved <code>WiredMirrorGen3</code> window and air-tapping (or clicking/scrolling with the Puck)</strong>—with <strong>zero host software installed</strong>.
+        </p>
+        <ul>
+          <li><strong>Reuses the Same DP-In USB-C Cable</strong>: Attaches a composite USB HID gadget (<code>hid.usb0</code>, built directly into the stock Puck kernel via <code>CONFIG_USB_F_HID=y</code>) exposing both an <strong>Absolute Pointer</strong> (Report ID 1, pixel-accurate tap-where-you-point) and a <strong>Relative Mouse</strong> (Report ID 2, multi-monitor sweep) with 5 buttons + vertical &amp; horizontal scroll wheels.</li>
+          <li><strong>Curved-Panel-Exact SpaceFlinger Forwarding (Hooks 9 &amp; 10)</strong>: Intercepts <code>InputFlingerProxy::addPointer</code> in <code>libspaceflinger_jni_vulkan.so</code>; whenever hand raycast or Puck mouse targets <code>WiredMirrorGen3</code>'s exact <code>taskId</code>, forwards curved-raycast coordinates over loopback UDP to <code>aura_inputd</code>. Caption bars and other XR windows stay 100% local to Android XR.</li>
+          <li><strong>Zero-Latency Safety</strong>: Includes a 160 ms stuck-button release watchdog and is toggled <strong>OFF by default</strong> in <strong>AuraHacks → Section 5B</strong> so it never interrupts ADB until you enable it.</li>
+        </ul>
+        <div class="callout callout-info">
+          <strong>One-Time Apple Silicon macOS Prompt &amp; Multi-Monitor Sync:</strong> On Apple Silicon Macs, the first time you toggle Section 5B ON, macOS displays its standard <em>"Allow accessory to connect?"</em> dialog—click <strong>Allow</strong> once. If your Mac uses extended multi-monitor (e.g., MacBook screen + AXR Puck UW side-by-side) in Absolute mode, run <code>./tools/aura-display sync-hid</code> once to map the exact macOS virtual display rectangle onto <code>WiredMirrorGen3</code> (or switch Section 5B to Relative mode).
+        </div>
       </section>
 
       <section id="bypass-charging">
@@ -213,18 +323,25 @@ adb reboot</code></pre>
         <ul>
           <li>Writes configurable start/end thresholds (default <code>70%..80%</code>) to <code>/sys/class/power_supply/battery/charge_control_*_threshold</code> and enables <code>/sys/class/qcom-battery/charge_control_en = 1</code>.</li>
           <li>Caps charging current below threshold via <code>restrict_chg=1</code> + <code>restrict_cur=500000</code> (0.5 A cool trickle, eliminating fast-charge heat).</li>
-          <li>At or above your chosen limit, battery current drops to <code>~0 mA</code> while USB-C powers the entire Puck + glasses directly.</li>
+          <li>At or above your chosen limit, battery charging halts completely while USB-C powers the entire Puck + glasses directly.</li>
         </ul>
       </section>
 
       <section id="aurahacks-guide">
-        <h2>Air Mouse, Touchpad &amp; Spatial HUD Guide</h2>
+        <h2>Air Mouse, Touchpad &amp; 5-Level Electrochromic Temple HUD</h2>
+        <figure class="hud-strip">
+          <img src="assets/temple-3mode-hud.png" alt="Close-up of XREAL 3-Mode Temple HUD showing Brightness 80%, Electrochromic Dimming 1/5 10%, and Volume 53%" loading="lazy" />
+          <figcaption>
+            Live <strong>XREAL 3-Mode Temple HUD</strong>: short-press the small temple key to cycle <code>Brightness | Electrochromic Dimming | Volume</code>, then use <code>+/-</code> for smooth bidirectional 5-level stepping (<code>10% ↔ 30% ↔ 50% ↔ 70% ↔ 90%</code>) synced 1:1 with Android XR SystemUI Quick Settings.
+          </figcaption>
+        </figure>
         <div class="table-wrap">
           <table>
             <thead>
               <tr><th>Gesture / Control</th><th>Action</th></tr>
             </thead>
             <tbody>
+              <tr><td><strong>Two-hand double-clap in 3D space</strong></td><td>Instant <strong>Hand Tracking Mute / Unmute</strong> (hides 3D glow &amp; palm icon, keeps Puck Air Mouse active)</td></tr>
               <tr><td><strong>Flip Puck face-down (~0.2s) → face-up</strong></td><td><strong>Flip-to-Pause / Resume</strong> Air Mouse (touchpad stays active; haptic + HUD banner)</td></tr>
               <tr><td><strong>Single-finger slide</strong></td><td>Fine cursor positioning (never triggers accidental drag)</td></tr>
               <tr><td><strong>Single tap / Hold (420 ms)</strong></td><td>Left click / Right click (with radial progress ring)</td></tr>
@@ -232,10 +349,22 @@ adb reboot</code></pre>
               <tr><td><strong>Right full-height strip / Bottom strip</strong></td><td>Smooth 62.5 Hz kinetic inertia vertical &amp; horizontal scrolling</td></tr>
               <tr><td><strong>Outer red rim (default 10%)</strong></td><td>Edge palm-rejection deadzone (ignores palm landings)</td></tr>
               <tr><td><strong>Wrist shake / Double-press Vol± / 3-finger tap</strong></td><td>Single-handed blind Air Mouse recenter (auto-restores volume)</td></tr>
-              <tr><td><strong>Small temple button (short / long)</strong></td><td>Cycles <code>Brightness | Dimming | Volume</code> HUD / Native Recenter</td></tr>
+              <tr><td><strong>Small temple button (short / long)</strong></td><td>Cycles <code>Brightness | 5-Level Dimming (10–90%) | Volume</code> HUD / Native Recenter</td></tr>
             </tbody>
           </table>
         </div>
+      </section>
+
+      <section id="multi-video">
+        <h2>3-Layer Simultaneous Multi-Video Playback &amp; Mixed Audio</h2>
+        <p>
+          Stock Android XR pauses video A the moment you play video B—even across separate Chrome windows. Enabled automatically by <strong>AuraHacks → Section 5</strong> and persisted across reboots by <code>99_aurahacks.sh</code>, AuraHacks removes all three bottlenecks at once:
+        </p>
+        <ol>
+          <li><strong>Android System Multi Audio Focus</strong>: Sets <code>settings put system multi_audio_focus_enabled 1</code> and enables live <code>IAudioService</code> multi-focus so apps keep concurrent audio focus without pausing or ducking.</li>
+          <li><strong>Qualcomm Multi-Stream Offload</strong>: Sets <code>vendor.audio.offload.multiple.enabled = true</code> so simultaneous hardware decode/audio streams coexist cleanly.</li>
+          <li><strong>Chrome Internal <code>AudioFocusEnforcement</code> Bypass</strong>: Enables non-rooted command-line flags in Chrome's <code>Local State</code> and writes <code>/data/local/tmp/chrome-command-line</code> disabling <code>AudioFocusEnforcement</code>, <code>RequestSystemAudioFocus</code>, and <code>AudioFocusSessionGrouping</code>. Live-verified playing <strong>3 concurrent audio/video streams</strong> (2 visible Chrome windows + active <code>WiredMirrorGen3</code> / <code>YouTube XR</code>) with zero pausing!</li>
+        </ol>
       </section>
 
       <section id="auradesk">
@@ -256,22 +385,27 @@ adb reboot</code></pre>
       <section id="cables-faq">
         <h2>USB-C Cable Guide &amp; FAQ</h2>
         <div class="callout callout-info">
-          <strong>Why didn't the stock Puck cable output video?</strong> The bundled USB-C cable is USB 2.0 charge-only. For wired DP-In ultrawide + fast PD power, use a <strong>DP Alt Mode (USB 3.2 Gen2 / USB4 / Thunderbolt 4) + 5A (100W/240W)</strong> cable—e.g., Apple Thunderbolt 4 Pro 1m (thinnest/softest braided), Hagibis USB4 240W soft braided 1m, Anker Prime TB4 40Gbps 240W 1m, or Cable Matters braided TB4/USB4 1m.
+          <strong>Why didn't the stock Puck cable output video?</strong> The bundled USB-C cable is USB 2.0 charge-only. For wired DP-In 4K60/ultrawide + USB HID + fast PD power, use a <strong>DP Alt Mode (USB 3.2 Gen2 / USB4 / Thunderbolt 4) + 5A (100W/240W)</strong> cable—e.g., Apple Thunderbolt 4 Pro 1m (thinnest/softest braided), Hagibis USB4 240W soft braided 1m, Anker Prime TB4 40Gbps 240W 1m, or Cable Matters braided TB4/USB4 1m.
         </div>
 
         <details>
-          <summary>Why is 3840×2160 @ 60 Hz not included in DP-In presets?</summary>
-          <p>The LT7911UXC 8051 firmware configures DPCD for 2-lane HBR2 (USB-C Pin Assignment D alongside USB3 mux), capping 8bpc RGB link bandwidth at <code>8.64 Gbps</code> (<code>360.0 MHz</code> pixel clock). <code>3440×1440@60Hz</code> CVT-RB (<code>319.9 MHz</code>), <code>3840×1080@60Hz</code> (<code>266.6 MHz</code>), and <code>1920×1080@90Hz</code> (<code>210.6 MHz</code>) all fit cleanly with margin.</p>
+          <summary>How does Preset C unlock 4K60 and 3440×1440 @ 90 Hz on LT7911UXC?</summary>
+          <p>The Puck's <code>PS8822</code> USB-C mux already supports Pin Assignment C (4-lane DisplayPort), while stock LT7911UXC 8051 firmware artificially capped DPCD <code>XDATA[0x03BD]</code> to <code>2</code> lanes. Preset C applies a verified 34-byte patch (<code>0x37F5..0x3816</code>) unlocking <strong>4-lane HBR2</strong> (<code>720 MHz</code>), expands Qualcomm CamX from 3 to <strong>6 RDI modes</strong> (<code>maxRAWSizes=8</code>), and keeps every timing safely under LT7911UXC's <code>600 MHz</code> single-port MIPI ceiling (<code>3840×2160@60</code> CVT-RB = <code>533.25 MHz</code>; <code>3440×1440@90</code> = <code>487.00 MHz</code>).</p>
         </details>
 
         <details>
-          <summary>Why does AuraHacks keep CamX Mode 0/1/2 frameRate at 30.0 fps?</summary>
+          <summary>Why does AuraHacks keep CamX Mode 0–5 frameRate at 30.0 fps?</summary>
           <p>Disassembly of Qualcomm CHI (<code>ChxSensorModeSelect</code>) showed <code>TEMPLATE_PREVIEW</code> matches modes within <code>±5%</code> of <code>30.0 fps</code>. Actual 60 / 72 / 90 Hz frames are externally clocked by LT7911UXC SOF/EOF and only require sufficient CSIPHY <code>outputPixelClock</code>.</p>
         </details>
 
         <details>
+          <summary>Why did 6DoF head Z-translation previously stutter with curved panels?</summary>
+          <p>When adaptive curvature measured live eye-to-panel distance every 120 ms, walking or leaning forward/back triggered synchronous Vulkan mesh rebuilds on every 3–5 cm of head movement. SpaceFlinger v2.2 anchors adaptive curvature to the <strong>panel's own world position &amp; size</strong>—zero mesh rebuilds during head movement while preserving full 6DoF parallax.</p>
+        </details>
+
+        <details>
           <summary>Can I use AuraHacks without unlocking the bootloader?</summary>
-          <p>Yes! Air Mouse, Flip-to-Pause, click stabilization, edge palm rejection, spatial HUD, temple 3-mode menu, hand-gesture kill-switch, multi-video playback, and <code>AuraDesk</code> all work without root via <code>./build_and_install.sh</code>. Only KernelSU boot auto-start, hardware bypass charging, 90 Hz unlock, and native DP-In ultrawide require root.</p>
+          <p>Yes! Air Mouse, Flip-to-Pause, click stabilization, edge palm rejection, spatial HUD, bidirectional 5-level electrochromic temple HUD, hand-gesture kill-switch, system Multi Audio Focus, and <code>AuraDesk</code> all work without root via <code>./build_and_install.sh</code>. Root (KernelSU) adds boot auto-start, hardware bypass charging, 90 Hz unlock, native DP-In 4K60/ultrawide, SpaceFlinger curved panels &amp; 4K supersampling, WiredMirror USB HID, and Chrome multi-window audio bypass.</p>
         </details>
       </section>
 
@@ -281,6 +415,10 @@ adb reboot</code></pre>
         <pre><code># Over Wireless ADB with USB-C host cable unplugged:
 adb -s &lt;wireless-serial&gt; shell 'su -c "dpin-edid restore-stock"'
 adb -s &lt;wireless-serial&gt; reboot</code></pre>
+
+        <h3>Restore Stock SpaceFlinger (1 Command)</h3>
+        <pre><code>adb shell 'su -c "xr-panel restore-stock"'
+adb reboot</code></pre>
 
         <h3>Restore Stock Boot Image (If Kernel Ever Fails to Boot)</h3>
         <ol>

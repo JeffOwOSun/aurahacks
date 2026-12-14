@@ -1338,11 +1338,309 @@ typedef struct {
     int task_id;
     int focused;
     int visible;
+    int left;
+    int top;
     int w;
     int h;
     int override_val; // -1 = auto, 0 = flat, 1..150 = custom
     char pkg[128];
 } PanelTaskInfo;
+
+// ---------------- WiredMirror Desktop Control via USB HID (/dev/hidg0) ----------------
+#define WM_UDP_PORT     19838
+#define WM_PKT_MAGIC    0x41555241u
+#define WM_HID_CONF     "/data/adb/aurahacks/wm_hid.conf"
+
+typedef struct {
+    uint32_t magic;
+    int32_t  task_id;
+    uint32_t device_type;
+    int32_t  pointer_type;
+    uint32_t buttons;
+    uint32_t flags;       // bit0=is_clicking, bit1=is_inside, bit2=ongoing
+    float    hit_x;
+    float    hit_y;
+    float    scroll_x;
+    float    scroll_y;
+} WmInputPacket;
+
+static pthread_mutex_t g_wm_mu = PTHREAD_MUTEX_INITIALIZER;
+static int   g_wm_hid_enabled = 0;   // 1 = forward WiredMirror raycast/mouse to /dev/hidg0
+static int   g_wm_hid_mode    = 0;   // 0 = Absolute (exact air-tap/click), 1 = Relative
+static int   g_wm_task_id     = 0;   // live WiredMirrorGen3 taskId (0 = not visible)
+static int   g_wm_last_prop_tid = -1;
+static float g_wm_ox = 960.0f, g_wm_oy = 32.0f, g_wm_w = 1920.0f, g_wm_h = 1080.0f;
+static float g_wm_rx0 = 0.0f, g_wm_ry0 = 0.0f, g_wm_rx1 = 1.0f, g_wm_ry1 = 1.0f;
+static int   g_wm_udp_fd = -1;
+static int   g_hidg_fd   = -1;
+static uint8_t  g_wm_last_btns = 0;
+static uint16_t g_wm_last_ax   = 16384;
+static uint16_t g_wm_last_ay   = 16384;
+static float    g_wm_prev_hx   = -1.0f;
+static float    g_wm_prev_hy   = -1.0f;
+static float    g_wm_acc_sv    = 0.0f;
+static float    g_wm_acc_sh    = 0.0f;
+static int64_t  g_wm_last_pkt_ms = 0;
+
+// 2-Report Composite USB HID Descriptor (118 bytes):
+//   Report ID 1 (8B): Absolute Pointer (5 buttons, Abs X/Y 0..32767, VScroll, HScroll)
+//   Report ID 2 (8B): Relative Mouse   (5 buttons, Rel X/Y -32767..32767, VScroll, HScroll)
+static const uint8_t kWmHidReportDesc[] = {
+    0x05, 0x01, 0x09, 0x02, 0xA1, 0x01,
+    // Report ID 1: Absolute Pointer
+    0x85, 0x01, 0x09, 0x01, 0xA1, 0x00,
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x05, 0x15, 0x00, 0x25, 0x01, 0x95, 0x05, 0x75, 0x01, 0x81, 0x02,
+    0x95, 0x01, 0x75, 0x03, 0x81, 0x03,
+    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x00, 0x26, 0xFF, 0x7F, 0x35, 0x00, 0x46, 0xFF, 0x7F,
+    0x75, 0x10, 0x95, 0x02, 0x81, 0x02,
+    0x09, 0x38, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06,
+    0x05, 0x0C, 0x0A, 0x38, 0x02, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06,
+    0xC0,
+    // Report ID 2: Relative Mouse
+    0x85, 0x02, 0x09, 0x01, 0xA1, 0x00,
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x05, 0x15, 0x00, 0x25, 0x01, 0x95, 0x05, 0x75, 0x01, 0x81, 0x02,
+    0x95, 0x01, 0x75, 0x03, 0x81, 0x03,
+    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x16, 0x01, 0x80, 0x26, 0xFF, 0x7F,
+    0x75, 0x10, 0x95, 0x02, 0x81, 0x06,
+    0x09, 0x38, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06,
+    0x05, 0x0C, 0x0A, 0x38, 0x02, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06,
+    0xC0,
+    0xC0
+};
+
+static bool write_bin_file(const char *path, const void *data, size_t len) {
+    int fd = open(path, O_WRONLY | O_TRUNC);
+    if (fd < 0) return false;
+    ssize_t w = write(fd, data, len);
+    close(fd);
+    return w == (ssize_t)len;
+}
+
+static bool write_str_file(const char *path, const char *s) {
+    return write_bin_file(path, s, strlen(s));
+}
+
+static void save_wm_hid_conf(void) {
+    mkdir(PANEL_CONF_DIR, 0755);
+    FILE *fp = fopen(WM_HID_CONF, "w");
+    if (!fp) return;
+    pthread_mutex_lock(&g_wm_mu);
+    fprintf(fp, "enabled=%d\nmode=%d\nrect=%.5f %.5f %.5f %.5f\n",
+            g_wm_hid_enabled, g_wm_hid_mode, g_wm_rx0, g_wm_ry0, g_wm_rx1, g_wm_ry1);
+    pthread_mutex_unlock(&g_wm_mu);
+    fclose(fp);
+}
+
+static void load_wm_hid_conf(void) {
+    FILE *fp = fopen(WM_HID_CONF, "r");
+    if (!fp) return;
+    char line[160];
+    pthread_mutex_lock(&g_wm_mu);
+    while (fgets(line, sizeof(line), fp)) {
+        if (strncmp(line, "enabled=", 8) == 0) g_wm_hid_enabled = atoi(line + 8) ? 1 : 0;
+        else if (strncmp(line, "mode=", 5) == 0) g_wm_hid_mode = atoi(line + 5) ? 1 : 0;
+        else if (strncmp(line, "rect=", 5) == 0) {
+            float x0, y0, x1, y1;
+            if (sscanf(line + 5, "%f %f %f %f", &x0, &y0, &x1, &y1) == 4 && x1 > x0 && y1 > y0) {
+                g_wm_rx0 = x0; g_wm_ry0 = y0; g_wm_rx1 = x1; g_wm_ry1 = y1;
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_wm_mu);
+    fclose(fp);
+}
+
+static bool ensure_usb_hid_gadget_attached(bool attach) {
+    const char *g = "/config/usb_gadget/g1";
+    const char *fn_dir = "/config/usb_gadget/g1/functions/hid.usb0";
+    const char *link_path = "/config/usb_gadget/g1/configs/b.1/function1";
+    const char *udc_path = "/config/usb_gadget/g1/UDC";
+
+    struct stat st;
+    bool already_linked = (lstat(link_path, &st) == 0);
+    if (attach && already_linked && access("/dev/hidg0", F_OK) == 0) {
+        return true;
+    }
+    if (!attach && !already_linked) {
+        return true;
+    }
+
+    char udc_name[64] = "";
+    read_sysfs_str(udc_path, udc_name, sizeof(udc_name));
+    if (!udc_name[0]) snprintf(udc_name, sizeof(udc_name), "a400000.dwc3");
+
+    if (g_hidg_fd >= 0) {
+        close(g_hidg_fd);
+        g_hidg_fd = -1;
+    }
+
+    // Briefly unbind UDC to attach/detach hid.usb0 cleanly alongside ffs.adb
+    write_str_file(udc_path, "\n");
+    usleep(80000);
+
+    if (attach) {
+        mkdir(fn_dir, 0755);
+        write_str_file("/config/usb_gadget/g1/functions/hid.usb0/protocol", "0");
+        write_str_file("/config/usb_gadget/g1/functions/hid.usb0/subclass", "0");
+        write_str_file("/config/usb_gadget/g1/functions/hid.usb0/report_length", "8");
+        write_str_file("/config/usb_gadget/g1/functions/hid.usb0/no_out_endpoint", "1");
+        write_bin_file("/config/usb_gadget/g1/functions/hid.usb0/report_desc",
+                       kWmHidReportDesc, sizeof(kWmHidReportDesc));
+        unlink(link_path);
+        if (symlink(fn_dir, link_path) != 0) {
+            fprintf(stderr, "[aura_inputd] symlink hid.usb0 failed: %s\n", strerror(errno));
+        }
+    } else {
+        unlink(link_path);
+    }
+
+    (void)g;
+    write_str_file(udc_path, udc_name);
+    usleep(120000);
+    bool ok = attach ? (access("/dev/hidg0", F_OK) == 0) : true;
+    fprintf(stderr, "[aura_inputd] USB HID gadget attach=%d udc=%s ok=%d\n", attach ? 1 : 0, udc_name, ok ? 1 : 0);
+    return ok;
+}
+
+static void send_wm_hid_status(void) {
+    char out[192];
+    int hidg_ok = (access("/dev/hidg0", F_OK) == 0) ? 1 : 0;
+    pthread_mutex_lock(&g_wm_mu);
+    snprintf(out, sizeof(out), "WM_HID_STAT %d %d %d %d %.4f %.4f %.4f %.4f\n",
+             g_wm_hid_enabled, hidg_ok, g_wm_task_id, g_wm_hid_mode,
+             g_wm_rx0, g_wm_ry0, g_wm_rx1, g_wm_ry1);
+    pthread_mutex_unlock(&g_wm_mu);
+    send_client_line(out);
+}
+
+static void write_hidg_report(const uint8_t rep[8]) {
+    if (g_hidg_fd < 0) {
+        g_hidg_fd = open("/dev/hidg0", O_WRONLY | O_NONBLOCK);
+        if (g_hidg_fd < 0) return;
+    }
+    ssize_t w = write(g_hidg_fd, rep, 8);
+    if (w < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+        // ESHUTDOWN when cable unplugged or awaiting host enumeration; close & retry next event
+        close(g_hidg_fd);
+        g_hidg_fd = -1;
+    }
+}
+
+static void handle_wm_udp_packet(const WmInputPacket *pkt, int64_t now) {
+    pthread_mutex_lock(&g_wm_mu);
+    int en = g_wm_hid_enabled;
+    int mode = g_wm_hid_mode;
+    float ox = g_wm_ox, oy = g_wm_oy, ww = g_wm_w, wh = g_wm_h;
+    float rx0 = g_wm_rx0, ry0 = g_wm_ry0, rx1 = g_wm_rx1, ry1 = g_wm_ry1;
+    pthread_mutex_unlock(&g_wm_mu);
+
+    if (!en || ww < 10.0f || wh < 10.0f) return;
+
+    uint8_t btns = 0;
+    if (pkt->buttons & 1u) btns |= 0x01u; // Left
+    if (pkt->buttons & 2u) btns |= 0x02u; // Right
+    if (pkt->buttons & 4u) btns |= 0x04u; // Middle
+    if ((pkt->flags & 1u) && btns == 0) btns |= 0x01u; // Air-tap pinch -> Left click/drag
+
+    // Accumulate scroll wheel (SpaceFlinger scroll_y > 0 = scroll up)
+    g_wm_acc_sv += pkt->scroll_y * 2.5f;
+    g_wm_acc_sh += pkt->scroll_x * 2.5f;
+    int sv = (int)truncf(g_wm_acc_sv);
+    int sh = (int)truncf(g_wm_acc_sh);
+    g_wm_acc_sv -= (float)sv;
+    g_wm_acc_sh -= (float)sh;
+    if (sv > 127) sv = 127; else if (sv < -127) sv = -127;
+    if (sh > 127) sh = 127; else if (sh < -127) sh = -127;
+
+    uint8_t rep[8] = {0};
+    if (mode == 0) {
+        // Absolute Pointer (Report ID 1) — pixel-exact air-tap & mouse click
+        float u = (pkt->hit_x - ox) / ww;
+        float v = (pkt->hit_y - oy) / wh;
+        if (u < 0.0f) u = 0.0f; else if (u > 1.0f) u = 1.0f;
+        if (v < 0.0f) v = 0.0f; else if (v > 1.0f) v = 1.0f;
+        float mx = rx0 + u * (rx1 - rx0);
+        float my = ry0 + v * (ry1 - ry0);
+        if (mx < 0.0f) mx = 0.0f; else if (mx > 1.0f) mx = 1.0f;
+        if (my < 0.0f) my = 0.0f; else if (my > 1.0f) my = 1.0f;
+        uint16_t ax = (uint16_t)lroundf(mx * 32767.0f);
+        uint16_t ay = (uint16_t)lroundf(my * 32767.0f);
+
+        rep[0] = 1;
+        rep[1] = btns;
+        rep[2] = (uint8_t)(ax & 0xFFu);
+        rep[3] = (uint8_t)((ax >> 8) & 0xFFu);
+        rep[4] = (uint8_t)(ay & 0xFFu);
+        rep[5] = (uint8_t)((ay >> 8) & 0xFFu);
+        rep[6] = (uint8_t)(int8_t)sv;
+        rep[7] = (uint8_t)(int8_t)sh;
+        g_wm_last_ax = ax;
+        g_wm_last_ay = ay;
+    } else {
+        // Relative Mouse (Report ID 2) — works on arbitrary multi-monitor layouts without calibration
+        int16_t dx = 0, dy = 0;
+        if (g_wm_prev_hx >= 0.0f && (now - g_wm_last_pkt_ms) < 250) {
+            float fdx = (pkt->hit_x - g_wm_prev_hx) * 1.0f;
+            float fdy = (pkt->hit_y - g_wm_prev_hy) * 1.0f;
+            if (fdx > 3000.0f) fdx = 3000.0f; else if (fdx < -3000.0f) fdx = -3000.0f;
+            if (fdy > 3000.0f) fdy = 3000.0f; else if (fdy < -3000.0f) fdy = -3000.0f;
+            dx = (int16_t)lroundf(fdx);
+            dy = (int16_t)lroundf(fdy);
+        }
+        g_wm_prev_hx = pkt->hit_x;
+        g_wm_prev_hy = pkt->hit_y;
+
+        rep[0] = 2;
+        rep[1] = btns;
+        rep[2] = (uint8_t)(dx & 0xFF);
+        rep[3] = (uint8_t)((dx >> 8) & 0xFF);
+        rep[4] = (uint8_t)(dy & 0xFF);
+        rep[5] = (uint8_t)((dy >> 8) & 0xFF);
+        rep[6] = (uint8_t)(int8_t)sv;
+        rep[7] = (uint8_t)(int8_t)sh;
+    }
+
+    g_wm_last_btns = btns;
+    g_wm_last_pkt_ms = now;
+    write_hidg_report(rep);
+}
+
+static void tick_wm_hid_watchdog(int64_t now) {
+    if (g_wm_last_btns != 0 && (now - g_wm_last_pkt_ms) >= 160) {
+        // Safety auto-release if ray left WiredMirror while button was held
+        uint8_t rep[8] = {0};
+        if (g_wm_hid_mode == 0) {
+            rep[0] = 1;
+            rep[2] = (uint8_t)(g_wm_last_ax & 0xFFu);
+            rep[3] = (uint8_t)((g_wm_last_ax >> 8) & 0xFFu);
+            rep[4] = (uint8_t)(g_wm_last_ay & 0xFFu);
+            rep[5] = (uint8_t)((g_wm_last_ay >> 8) & 0xFFu);
+        } else {
+            rep[0] = 2;
+        }
+        g_wm_last_btns = 0;
+        write_hidg_report(rep);
+    }
+}
+
+static int setup_wm_udp_server(void) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) return -1;
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(WM_UDP_PORT);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+        perror("bind wm_udp");
+        close(fd);
+        return -1;
+    }
+    fcntl(fd, F_SETFL, O_NONBLOCK);
+    return fd;
+}
 
 static pthread_mutex_t g_panel_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_panel_cv = PTHREAD_COND_INITIALIZER;
@@ -1566,6 +1864,8 @@ static int query_home_space_tasks(PanelTaskInfo *tasks, int max_tasks,
                 ti->visible = vis;
                 ti->focused = (vis && !first_visible_assigned) ? 1 : 0;
                 if (ti->focused) first_visible_assigned = true;
+                ti->left = l;
+                ti->top = t;
                 ti->w = (r > l) ? (r - l) : 0;
                 ti->h = (b > t) ? (b - t) : 0;
                 snprintf(ti->pkg, sizeof(ti->pkg), "%s", pkg);
@@ -1610,6 +1910,39 @@ static void sync_and_maybe_send_panel_state(bool send_to_client, bool force_bump
         panel_prop_set("debug.aurahacks.curve_ov", ov1);
         panel_prop_set("debug.aurahacks.curve_ov2", ov2);
         panel_bump_ver();
+    }
+
+    // Track live WiredMirrorGen3 taskId & Display-0 frame for SpaceFlinger USB HID forwarding
+    int wm_tid = 0;
+    float wm_ox = 960.0f, wm_oy = 32.0f, wm_w = 1920.0f, wm_h = 1080.0f;
+    for (int i = 0; i < task_count; i++) {
+        if (tasks[i].visible && strcmp(tasks[i].pkg, "com.google.android.apps.vr.wiredmirror") == 0 &&
+            tasks[i].w > 0 && tasks[i].h > 0) {
+            wm_tid = tasks[i].task_id;
+            wm_ox = 960.0f + (float)tasks[i].left;
+            wm_oy = (float)tasks[i].top;
+            wm_w = (float)tasks[i].w;
+            wm_h = (float)tasks[i].h;
+            break;
+        }
+    }
+    pthread_mutex_lock(&g_wm_mu);
+    g_wm_task_id = wm_tid;
+    if (wm_tid > 0) {
+        g_wm_ox = wm_ox;
+        g_wm_oy = wm_oy;
+        g_wm_w = wm_w;
+        g_wm_h = wm_h;
+    }
+    int want_prop_tid = (g_wm_hid_enabled && wm_tid > 0) ? wm_tid : 0;
+    pthread_mutex_unlock(&g_wm_mu);
+    if (want_prop_tid != g_wm_last_prop_tid) {
+        g_wm_last_prop_tid = want_prop_tid;
+        char tbuf[16];
+        snprintf(tbuf, sizeof(tbuf), "%d", want_prop_tid);
+        panel_prop_set("debug.aurahacks.wm_task", tbuf);
+        fprintf(stderr, "[aura_inputd] WiredMirror HID target task=%d frame=(%.0f,%.0f %.0fx%.0f)\n",
+                want_prop_tid, wm_ox, wm_oy, wm_w, wm_h);
     }
 
     if (send_to_client) {
@@ -1676,10 +2009,151 @@ static void *panel_worker_main(void *arg) {
         if (do_send || do_sync) {
             sync_and_maybe_send_panel_state(do_send, do_bump);
         } else {
-            // Periodic auto-sync ONLY when saved per-window rules exist (zero idle overhead otherwise)
+            // Periodic auto-sync when saved per-window rules OR WiredMirror USB HID forwarding is active
             struct stat st;
-            if (stat(PANEL_OV_FILE, &st) == 0 && st.st_size > 0) {
+            bool need_poll = (g_wm_hid_enabled != 0) || (stat(PANEL_OV_FILE, &st) == 0 && st.st_size > 0);
+            if (need_poll) {
                 sync_and_maybe_send_panel_state(false, false);
+            }
+        }
+    }
+    return NULL;
+}
+
+// ---------------- Native 5-Level Bidirectional Electrochromic Dimming ----------------
+// XREAL Aura hardware exposes 5 electrochromic levels (0..4 => 10%/30%/50%/70%/90% dimming).
+// Calling SystemUI's PassthroughBroadcastReceiver drives CPM's smooth hardware ramp AND keeps
+// the native Android XR Quick Settings dimmer slider 100% synchronized in both directions.
+static pthread_mutex_t g_dim_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t  g_dim_cv = PTHREAD_COND_INITIALIZER;
+static int  g_dim_step_queue = 0;   // queued bidirectional steps (+N darker, -N clearer)
+static int  g_dim_target_set = -1;  // -1 = none, 0..4 = direct absolute target
+static bool g_dim_query_req  = false;
+
+static int query_cpm_dimming_index(void) {
+    FILE *fp = popen("dumpsys cpm 2>/dev/null | grep -m1 'Global Dimming Level'", "r");
+    if (!fp) return -1;
+    char buf[192] = {0};
+    int idx = -1;
+    if (fgets(buf, sizeof(buf), fp)) {
+        char *colon = strchr(buf, ':');
+        if (colon) {
+            float lvl = strtof(colon + 1, NULL);
+            // Map continuous CPM Global Dimming Level (0.0/0.1, 0.3, 0.5, 0.7, 0.9) -> nearest 0..4
+            static const float kLevels[5] = { 0.10f, 0.30f, 0.50f, 0.70f, 0.90f };
+            float best_d = 99.0f;
+            int best_i = 0;
+            for (int i = 0; i < 5; i++) {
+                float d = fabsf(lvl - kLevels[i]);
+                if (d < best_d) {
+                    best_d = d;
+                    best_i = i;
+                }
+            }
+            idx = best_i;
+        }
+    }
+    pclose(fp);
+    return idx;
+}
+
+static void enqueue_dim_step(int delta) {
+    if (delta == 0) return;
+    pthread_mutex_lock(&g_dim_mu);
+    g_dim_target_set = -1;
+    g_dim_step_queue += delta;
+    if (g_dim_step_queue > 4) g_dim_step_queue = 4;
+    if (g_dim_step_queue < -4) g_dim_step_queue = -4;
+    pthread_cond_signal(&g_dim_cv);
+    pthread_mutex_unlock(&g_dim_mu);
+}
+
+static void enqueue_dim_set(int idx) {
+    if (idx < 0) idx = 0;
+    if (idx > 4) idx = 4;
+    pthread_mutex_lock(&g_dim_mu);
+    g_dim_step_queue = 0;
+    g_dim_target_set = idx;
+    pthread_cond_signal(&g_dim_cv);
+    pthread_mutex_unlock(&g_dim_mu);
+}
+
+static void enqueue_dim_query(void) {
+    pthread_mutex_lock(&g_dim_mu);
+    g_dim_query_req = true;
+    pthread_cond_signal(&g_dim_cv);
+    pthread_mutex_unlock(&g_dim_mu);
+}
+
+static void *dim_worker_main(void *arg) {
+    (void)arg;
+    static const float kOpacity[5] = { 1.0f, 0.7f, 0.5f, 0.3f, 0.1f };
+    bool need_settle_sync = false;
+
+    while (g_running) {
+        pthread_mutex_lock(&g_dim_mu);
+        if (g_dim_step_queue == 0 && g_dim_target_set < 0 && !g_dim_query_req) {
+            if (need_settle_sync) {
+                struct timespec ts;
+                clock_gettime(CLOCK_REALTIME, &ts);
+                ts.tv_nsec += 450000000L;
+                if (ts.tv_nsec >= 1000000000L) {
+                    ts.tv_sec += 1;
+                    ts.tv_nsec -= 1000000000L;
+                }
+                pthread_cond_timedwait(&g_dim_cv, &g_dim_mu, &ts);
+            } else {
+                pthread_cond_wait(&g_dim_cv, &g_dim_mu);
+            }
+        }
+        int step = 0;
+        int set_idx = -1;
+        bool do_query = false;
+        if (g_dim_target_set >= 0) {
+            set_idx = g_dim_target_set;
+            g_dim_target_set = -1;
+            g_dim_step_queue = 0;
+            g_dim_query_req = false;
+        } else if (g_dim_step_queue != 0) {
+            step = (g_dim_step_queue > 0) ? 1 : -1;
+            g_dim_step_queue -= step;
+            g_dim_query_req = false;
+        } else if (g_dim_query_req) {
+            do_query = true;
+            g_dim_query_req = false;
+        } else if (need_settle_sync) {
+            do_query = true;
+            need_settle_sync = false;
+        }
+        pthread_mutex_unlock(&g_dim_mu);
+
+        if (!g_running) break;
+
+        if (set_idx >= 0) {
+            char cmd[256];
+            snprintf(cmd, sizeof(cmd),
+                     "am broadcast -a com.android.systemui.xr.SET_PASSTHROUGH_DIMMING_ALPHA "
+                     "--ef com.android.systemui.xr.PASSTHROUGH_OPACITY %.1f >/dev/null 2>&1",
+                     kOpacity[set_idx]);
+            system(cmd);
+            need_settle_sync = true;
+        } else if (step != 0) {
+            const char *act = (step > 0)
+                ? "com.android.systemui.xr.INCREASE_PASSTHROUGH_DIMMING"
+                : "com.android.systemui.xr.DECREASE_PASSTHROUGH_DIMMING";
+            char cmd[256];
+            snprintf(cmd, sizeof(cmd),
+                     "am broadcast -a %s "
+                     "--ez com.android.systemui.xr.SHOULD_CYCLE_PASSTHROUGH_DIMMING false >/dev/null 2>&1",
+                     act);
+            system(cmd);
+            need_settle_sync = true;
+        } else if (do_query) {
+            int idx = query_cpm_dimming_index();
+            if (idx >= 0) {
+                char out[64];
+                snprintf(out, sizeof(out), "DIM_STATE %d 5\n", idx);
+                send_client_line(out);
             }
         }
     }
@@ -1722,17 +2196,74 @@ static void handle_client_command(const char *line) {
         return;
     }
 
-    // Dimming step injection via virtual frames keyboard: "DIM <taps>"
+    // WiredMirror Desktop Control via USB HID (/dev/hidg0)
+    if (strncmp(line, "WM_HID_QUERY", 12) == 0) {
+        send_wm_hid_status();
+        return;
+    }
+    if (strncmp(line, "WM_HID_MODE ", 12) == 0) {
+        int m = atoi(line + 12) ? 1 : 0;
+        pthread_mutex_lock(&g_wm_mu);
+        g_wm_hid_mode = m;
+        g_wm_prev_hx = -1.0f;
+        g_wm_prev_hy = -1.0f;
+        pthread_mutex_unlock(&g_wm_mu);
+        save_wm_hid_conf();
+        send_wm_hid_status();
+        return;
+    }
+    if (strncmp(line, "WM_HID_RECT ", 12) == 0) {
+        float x0 = 0.0f, y0 = 0.0f, x1 = 1.0f, y1 = 1.0f;
+        if (sscanf(line + 12, "%f %f %f %f", &x0, &y0, &x1, &y1) == 4 && x1 > x0 && y1 > y0) {
+            pthread_mutex_lock(&g_wm_mu);
+            g_wm_rx0 = x0; g_wm_ry0 = y0; g_wm_rx1 = x1; g_wm_ry1 = y1;
+            pthread_mutex_unlock(&g_wm_mu);
+            save_wm_hid_conf();
+            send_wm_hid_status();
+        }
+        return;
+    }
+    if (strncmp(line, "WM_HID ", 7) == 0) {
+        int en = atoi(line + 7) ? 1 : 0;
+        pthread_mutex_lock(&g_wm_mu);
+        g_wm_hid_enabled = en;
+        pthread_mutex_unlock(&g_wm_mu);
+        save_wm_hid_conf();
+        if (en) {
+            ensure_usb_hid_gadget_attached(true);
+        } else {
+            g_wm_last_prop_tid = 0;
+            panel_prop_set("debug.aurahacks.wm_task", "0");
+            if (g_wm_last_btns != 0) {
+                uint8_t zero[8] = { (uint8_t)(g_wm_hid_mode == 0 ? 1 : 2), 0, 0, 0, 0, 0, 0, 0 };
+                g_wm_last_btns = 0;
+                write_hidg_report(zero);
+            }
+        }
+        trigger_panel_worker(false, false);
+        send_wm_hid_status();
+        return;
+    }
+
+    // Native 5-level bidirectional electrochromic dimming via SystemUI PassthroughDimmerManager
+    if (strncmp(line, "DIM_STEP ", 9) == 0) {
+        int delta = atoi(line + 9);
+        enqueue_dim_step(delta >= 0 ? 1 : -1);
+        return;
+    }
+    if (strncmp(line, "DIM_SET ", 8) == 0) {
+        int idx = atoi(line + 8);
+        enqueue_dim_set(idx);
+        return;
+    }
+    if (strncmp(line, "DIM_QUERY", 9) == 0) {
+        enqueue_dim_query();
+        return;
+    }
+    // Legacy compatibility: "DIM <taps>" (1 = darker, >1 = clearer)
     if (strncmp(line, "DIM ", 4) == 0) {
         int taps = atoi(line + 4);
-        if (taps < 1) taps = 1;
-        if (taps > 4) taps = 4;
-        for (int i = 0; i < taps; i++) {
-            ukbd_key(EV_FRAME_MACRO_1, 1);
-            usleep(45000);
-            ukbd_key(EV_FRAME_MACRO_1, 0);
-            if (i + 1 < taps) usleep(90000);
-        }
+        enqueue_dim_step((taps <= 1) ? 1 : -1);
         return;
     }
 
@@ -1790,13 +2321,21 @@ static void handle_client_command(const char *line) {
         return;
     }
 
-    // System-wide Multi Audio Focus (enables simultaneous multi-video playback with mixed audio!)
+    // Full 3-layer simultaneous multi-video playback & mixed audio
+    // (System Multi Audio Focus + Multi-Offload + Chrome AudioFocusEnforcement bypass)
     if (strncmp(line, "MULTI_AUDIO ", 12) == 0) {
         int en = atoi(line + 12) != 0;
         fprintf(stderr, "[aura_inputd] MULTI_AUDIO %d\n", en);
         const char *cmd = en
-            ? "settings put system multi_audio_focus_enabled 1; service call audio 153 i32 1"
-            : "settings put system multi_audio_focus_enabled 0; service call audio 153 i32 0";
+            ? "settings put system multi_audio_focus_enabled 1; "
+              "service call audio 153 i32 1; "
+              "/data/adb/ksu/bin/resetprop vendor.audio.offload.multiple.enabled true 2>/dev/null; "
+              "printf '%s\\n' '_ --disable-features=AudioFocusEnforcement,RequestSystemAudioFocus,AudioFocusSessionGrouping --enable-features=AndroidEnableBackgroundMediaLargeFormFactors' > /data/local/tmp/chrome-command-line; "
+              "chmod 644 /data/local/tmp/chrome-command-line; "
+              "chcon u:object_r:shell_data_file:s0 /data/local/tmp/chrome-command-line 2>/dev/null"
+            : "settings put system multi_audio_focus_enabled 0; "
+              "service call audio 153 i32 0; "
+              "rm -f /data/local/tmp/chrome-command-line";
         run_shell_bg(cmd);
         return;
     }
@@ -1996,6 +2535,11 @@ int main(void) {
     g_umouse_fd = setup_uinput_mouse();
     g_ukbd_fd = setup_uinput_kbd();
     g_srv_fd = setup_tcp_server();
+    g_wm_udp_fd = setup_wm_udp_server();
+    load_wm_hid_conf();
+    if (g_wm_hid_enabled) {
+        ensure_usb_hid_gadget_attached(true);
+    }
     if (g_umouse_fd < 0 || g_ukbd_fd < 0 || g_srv_fd < 0) {
         fprintf(stderr, "[aura_inputd] Init failed\n");
         return 1;
@@ -2014,19 +2558,27 @@ int main(void) {
     if (pthread_create(&panel_tid, NULL, panel_worker_main, NULL) == 0) {
         pthread_detach(panel_tid);
     }
+    pthread_t dim_tid;
+    if (pthread_create(&dim_tid, NULL, dim_worker_main, NULL) == 0) {
+        pthread_detach(dim_tid);
+    }
 
     int64_t last_rescan = now_ms();
 
     while (g_running) {
-        struct pollfd pfds[6];
+        struct pollfd pfds[7];
         int nfds = 0;
-        int idx_srv = -1, idx_cli = -1, idx_tp = -1, idx_kb = -1, idx_gpio = -1, idx_vup = -1;
+        int idx_srv = -1, idx_cli = -1, idx_tp = -1, idx_kb = -1, idx_gpio = -1, idx_vup = -1, idx_wm = -1;
 
         idx_srv = nfds;
         pfds[nfds++] = (struct pollfd){ .fd = g_srv_fd, .events = POLLIN };
         if (g_cli_fd >= 0) {
             idx_cli = nfds;
             pfds[nfds++] = (struct pollfd){ .fd = g_cli_fd, .events = POLLIN };
+        }
+        if (g_wm_udp_fd >= 0) {
+            idx_wm = nfds;
+            pfds[nfds++] = (struct pollfd){ .fd = g_wm_udp_fd, .events = POLLIN };
         }
         if (g_tp_fd >= 0) {
             idx_tp = nfds;
@@ -2065,6 +2617,16 @@ int main(void) {
             }
             if (idx_cli >= 0 && (pfds[idx_cli].revents & (POLLIN | POLLHUP | POLLERR))) {
                 read_client_socket();
+            }
+            if (idx_wm >= 0 && (pfds[idx_wm].revents & POLLIN)) {
+                WmInputPacket pkt;
+                for (int burst = 0; burst < 16; burst++) {
+                    ssize_t r = recv(g_wm_udp_fd, &pkt, sizeof(pkt), MSG_DONTWAIT);
+                    if (r != (ssize_t)sizeof(pkt)) break;
+                    if (pkt.magic == WM_PKT_MAGIC) {
+                        handle_wm_udp_packet(&pkt, now);
+                    }
+                }
             }
             if (idx_tp >= 0 && (pfds[idx_tp].revents & (POLLIN | POLLHUP | POLLERR))) {
                 struct input_event evs[32];
@@ -2115,6 +2677,7 @@ int main(void) {
         }
 
         tick_timers(now);
+        tick_wm_hid_watchdog(now);
 
         // Rescan every 2s if either device is missing (e.g., glasses unplugged/replugged)
         if ((g_tp_fd < 0 || g_kb_fd < 0) && (now - last_rescan) >= 2000) {
@@ -2141,6 +2704,8 @@ int main(void) {
     if (g_ukbd_fd >= 0) { ioctl(g_ukbd_fd, UI_DEV_DESTROY); close(g_ukbd_fd); }
     if (g_cli_fd >= 0) close(g_cli_fd);
     if (g_srv_fd >= 0) close(g_srv_fd);
+    if (g_wm_udp_fd >= 0) close(g_wm_udp_fd);
+    if (g_hidg_fd >= 0) close(g_hidg_fd);
     fprintf(stderr, "[aura_inputd] Exited cleanly\n");
     return 0;
 }

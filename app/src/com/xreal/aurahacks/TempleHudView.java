@@ -24,7 +24,7 @@ public class TempleHudView extends View {
     private int brightnessPct = 55;
     private int volumePct = 50;
     private int dimmingIndex = 0;
-    private int dimmingLevels = 3;
+    private int dimmingLevels = 5;
     private String overrideBanner = "";
 
     private boolean visibleState = false;
@@ -131,10 +131,13 @@ public class TempleHudView extends View {
             return;
         }
 
+        String dimLabel = (dimmingLevels == 5)
+                ? ((dimmingIndex + 1) + "/5 · " + (10 + dimmingIndex * 20) + "%")
+                : ((dimmingIndex + 1) + " / " + dimmingLevels);
         String[] names = {"☀ 亮度", "◐ 电致变", "♪ 音量"};
         String[] vals = {
                 brightnessPct + "%",
-                (dimmingIndex + 1) + " / " + dimmingLevels,
+                dimLabel,
                 volumePct + "%"
         };
 

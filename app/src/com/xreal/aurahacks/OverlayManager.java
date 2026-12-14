@@ -321,6 +321,10 @@ public class OverlayManager {
         });
     }
 
+    public boolean isTempleHudVisible() {
+        return hudVisible;
+    }
+
     public void showTempleHud(int mode, int brightPct, int dimIdx, int dimLvls, int volPct) {
         main.post(() -> {
             main.removeCallbacks(hideHudRunnable);

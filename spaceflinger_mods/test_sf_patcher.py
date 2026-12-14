@@ -46,8 +46,8 @@ def ref_compute_world_radius(strength_pct, min_aspect, w_world, h_world, dist_m,
 
 
 def make_synthetic_spaceflinger_so(path):
-    """Create a sparse synthetic ELF64 file with matching stock PHDRs and all 4 hook instructions."""
-    total_size = mod.HOOK_MESH_VA + 0x100
+    """Create a sparse synthetic ELF64 file with matching stock PHDRs and all 8 hook instructions."""
+    total_size = mod.HOOK_HANDDRAW_VA + 0x100
     with open(path, "wb") as f:
         f.truncate(total_size)
         ehdr = bytearray(64)
@@ -84,6 +84,12 @@ def make_synthetic_spaceflinger_so(path):
             (mod.HOOK_MESH_VA, mod.HOOK_MESH_ORIG_INSN),
             (mod.HOOK_COLLIDER_VA, mod.HOOK_COLLIDER_ORIG_INSN),
             (mod.HOOK_UPDATE_VA, mod.HOOK_UPDATE_ORIG_INSN),
+            (mod.HOOK_CLAP_VA, mod.HOOK_CLAP_ORIG_INSN),
+            (mod.HOOK_INPUT_VA, mod.HOOK_INPUT_ORIG_INSN),
+            (mod.HOOK_HANDDRAW_VA, mod.HOOK_HANDDRAW_ORIG_INSN),
+            (mod.HOOK_GNAV_VA, mod.HOOK_GNAV_ORIG_INSN),
+            (mod.HOOK_WM_ONGOING_VA, mod.HOOK_WM_ONGOING_ORIG_INSN),
+            (mod.HOOK_WM_HOVER_VA, mod.HOOK_WM_HOVER_ORIG_INSN),
         ):
             f.seek(va)
             f.write(struct.pack("<I", insn))
@@ -96,6 +102,12 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
             (mod.HOOK_MESH_VA, mod.ENTRY_MESH_VA),
             (mod.HOOK_COLLIDER_VA, mod.ENTRY_COLLIDER_VA),
             (mod.HOOK_UPDATE_VA, mod.ENTRY_UPDATE_VA),
+            (mod.HOOK_CLAP_VA, mod.ENTRY_CLAP_VA),
+            (mod.HOOK_INPUT_VA, mod.ENTRY_INPUT_VA),
+            (mod.HOOK_HANDDRAW_VA, mod.ENTRY_HANDDRAW_VA),
+            (mod.HOOK_GNAV_VA, mod.ENTRY_GNAV_VA),
+            (mod.HOOK_WM_ONGOING_VA, mod.ENTRY_WM_ONGOING_VA),
+            (mod.HOOK_WM_HOVER_VA, mod.ENTRY_WM_HOVER_VA),
         ):
             insn = mod.encode_bl(hook_va, entry_va)
             self.assertEqual(insn & 0xFC000000, 0x94000000)
@@ -164,6 +176,10 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
                     content = zf.read(sh_name)
                     self.assertNotIn(b"\x01", content, f"Stray \\x01 byte in {sh_name}")
 
+                cli_text = zf.read("system/bin/xr-panel").decode("utf-8")
+                self.assertIn("debug.aurahacks.hand_muted", cli_text)
+                self.assertIn("debug.aurahacks.clap_toggle", cli_text)
+
                 patched = zf.read("files/libspaceflinger_jni_vulkan.so")
 
             # Verify 5 strictly ascending PT_LOAD segments, extended RW .bss, and appended 16KB RX segment
@@ -184,23 +200,26 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
             self.assertEqual(rx_new[2] % 0x1000, 0)
             self.assertEqual(patched[rx_new[2] : rx_new[2] + len(mod.SF_HOOKS_BLOB)], mod.SF_HOOKS_BLOB)
 
-            # Verify all 4 hook sites
+            # Verify all 8 hook sites
             precomp_insns = struct.unpack_from("<6I", patched, mod.HOOK_PRECOMP_VA)
             self.assertEqual(precomp_insns[0], 0x2A1303E0)
             self.assertEqual(precomp_insns[2], mod.encode_bl(mod.HOOK_PRECOMP_VA + 8, mod.ENTRY_PRECOMP_VA))
             self.assertEqual(precomp_insns[4], 0xD360FC17)
-            self.assertEqual(
-                struct.unpack_from("<I", patched, mod.HOOK_MESH_VA)[0],
-                mod.encode_bl(mod.HOOK_MESH_VA, mod.ENTRY_MESH_VA),
-            )
-            self.assertEqual(
-                struct.unpack_from("<I", patched, mod.HOOK_COLLIDER_VA)[0],
-                mod.encode_bl(mod.HOOK_COLLIDER_VA, mod.ENTRY_COLLIDER_VA),
-            )
-            self.assertEqual(
-                struct.unpack_from("<I", patched, mod.HOOK_UPDATE_VA)[0],
-                mod.encode_bl(mod.HOOK_UPDATE_VA, mod.ENTRY_UPDATE_VA),
-            )
+            for hook_va, entry_va in (
+                (mod.HOOK_MESH_VA, mod.ENTRY_MESH_VA),
+                (mod.HOOK_COLLIDER_VA, mod.ENTRY_COLLIDER_VA),
+                (mod.HOOK_UPDATE_VA, mod.ENTRY_UPDATE_VA),
+                (mod.HOOK_CLAP_VA, mod.ENTRY_CLAP_VA),
+                (mod.HOOK_INPUT_VA, mod.ENTRY_INPUT_VA),
+                (mod.HOOK_HANDDRAW_VA, mod.ENTRY_HANDDRAW_VA),
+                (mod.HOOK_GNAV_VA, mod.ENTRY_GNAV_VA),
+                (mod.HOOK_WM_ONGOING_VA, mod.ENTRY_WM_ONGOING_VA),
+                (mod.HOOK_WM_HOVER_VA, mod.ENTRY_WM_HOVER_VA),
+            ):
+                self.assertEqual(
+                    struct.unpack_from("<I", patched, hook_va)[0],
+                    mod.encode_bl(hook_va, entry_va),
+                )
 
             # Refuse to double-patch an already-patched binary
             patched_path = os.path.join(out_dir, "libspaceflinger_jni_vulkan_patched.so")

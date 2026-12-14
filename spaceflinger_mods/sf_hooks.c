@@ -1,5 +1,5 @@
 /*
- * AuraHacks SpaceFlinger Native Hooks v2.0 (ARM64 freestanding ELF64 extension)
+ * AuraHacks SpaceFlinger Native Hooks v2.1 (ARM64 freestanding ELF64 extension)
  *
  * Linked directly into appended 16 KB RX PT_LOAD @ VA 0x4d4a000 with 5 KB zero-init
  * RW .bss @ VA 0x4d48c00 (extending stock PT_LOAD[4] p_memsz) in
@@ -7,13 +7,15 @@
  *
  * Runtime Android system properties in `debug.aurahacks.*` (u:object_r:debug_prop:s0,
  * natively readable by com.android.systemui `platform_app` under Enforcing SELinux;
- * persisted across reboots via /data/adb/aurahacks/panel.conf + KernelSU boot restore):
+ * persisted across reboots via /data/adb/aurahacks/{panel,hand}.conf + KernelSU boot restore):
  *   debug.aurahacks.panel_ver   (int)   : monotonic config generation counter (bumped on every change)
  *   debug.aurahacks.panel_ss    (float) : 2D precomposition supersampling multiplier (1.0..3.0, default 2.0, max 4096x4096)
  *   debug.aurahacks.curve_str   (float) : global wrap strength % (0 = flat, 100 = eye-centered R == D, up to 150)
  *   debug.aurahacks.curve_asp   (float) : minimum aspect ratio for Auto mode (1.85 = ultrawide, 1.50 = 16:10+, 0 = all)
  *   debug.aurahacks.curve_ov    (str)   : per-window overrides "taskId:strength,taskId:strength,..." (0 = force flat)
  *   debug.aurahacks.curve_ov2   (str)   : optional overflow per-window overrides
+ *   debug.aurahacks.hand_muted  (str)   : "1" mutes hand tracking/glow/gnav (locks MOUSE, no HMD head cursor), "0" enables
+ *   debug.aurahacks.clap_toggle (str)   : "1" enables 3D two-hand double-clap toggle (default), "0" disables
  */
 
 #include <stdint.h>
@@ -22,6 +24,7 @@
 #define MAX_TRACKED_PANELS 32
 
 #define CLOCK_MONOTONIC    1
+#define ANDROID_LOG_DEBUG  3
 #define ANDROID_LOG_INFO   4
 
 /* Adaptive curvature geometry constants */
@@ -110,6 +113,7 @@ typedef struct {
     float built_r_world;
     float w_world;
     float h_world;
+    vec3f built_pos;
     uint32_t last_ver;
     uint8_t valid;
     uint8_t pad[3];
@@ -147,6 +151,14 @@ extern uint64_t plt_mesh_get_prim_count(void *mesh_renderer);
 extern int plt_clock_gettime(int clk_id, Timespec64 *tp);
 extern int plt_log_print(int prio, const char *tag, const char *fmt, ...);
 extern void fn_panel_update_mesh_all(void *panel_renderer);
+extern void plt_handle_input_mode_changes(void *itm);
+extern void plt_hand_set_draw_mode(void *renderer, int draw_mode);
+extern int plt_is_gnav_displayed(void *gnav, const void *hand_actions);
+extern int plt_socket(int domain, int type, int protocol);
+extern int plt_connect(int fd, const void *addr, uint32_t addrlen);
+extern long plt_write(int fd, const void *buf, uint64_t count);
+extern int plt_close(int fd);
+extern void plt_axrif_update_hands(void *axrif_ctx, void *hands_state);
 
 static inline float fabsf_inline(float v) {
     return v < 0.0f ? -v : v;
@@ -519,9 +531,11 @@ static PanelCacheEntry *find_or_alloc_panel_slot(uint32_t entity_id) {
 
 static float compute_panel_radii(const void *panel_renderer, float w_m, float h_m,
                                  int32_t *out_task_id, float *out_w_world, float *out_h_world,
-                                 float *out_dist_m, float *out_scale, float *out_r_world) {
+                                 float *out_dist_m, float *out_scale, float *out_r_world,
+                                 vec3f *out_panel_pos) {
     NodeHandle nh = *(const NodeHandle *)panel_renderer;
     int32_t tid = resolve_task_id(&nh);
+    vec3f p = plt_node_get_world_pos(&nh);
     vec3f sc = plt_node_get_world_scale(&nh);
     float s = fabsf_inline(sc.x);
     if (s < 0.05f || s > 20.0f) s = 1.0f;
@@ -538,6 +552,7 @@ static float compute_panel_radii(const void *panel_renderer, float w_m, float h_
     if (out_dist_m) *out_dist_m = dist_m;
     if (out_scale) *out_scale = s;
     if (out_r_world) *out_r_world = r_world;
+    if (out_panel_pos) *out_panel_pos = p;
     return r_local;
 }
 
@@ -595,8 +610,10 @@ static void aurahacks_panel_update_mesh_impl(void *factory, const SplitPanelMesh
 
     int32_t tid = TASK_ID_UNKNOWN;
     float w_world = 0.0f, h_world = 0.0f, dist_m = DEFAULT_DIST_M, scale = 1.0f, r_world = 0.0f;
+    vec3f panel_pos = {0.0f, 0.0f, 0.0f};
     float r_local = compute_panel_radii(panel_renderer, cfg->w_m, cfg->h_m,
-                                        &tid, &w_world, &h_world, &dist_m, &scale, &r_world);
+                                        &tid, &w_world, &h_world, &dist_m, &scale, &r_world,
+                                        &panel_pos);
 
     if (submesh_idx == 0 && panel_renderer) {
         uint32_t eid = *(const uint32_t *)panel_renderer;
@@ -607,6 +624,7 @@ static void aurahacks_panel_update_mesh_impl(void *factory, const SplitPanelMesh
         slot->built_r_world = r_world;
         slot->w_world = w_world;
         slot->h_world = h_world;
+        slot->built_pos = panel_pos;
         slot->last_ver = g_cfg_ver;
         slot->last_check_ms = now_ms;
         slot->valid = 1;
@@ -786,10 +804,41 @@ static uint64_t aurahacks_panel_update_impl(void *mesh_renderer, void *panel_ren
         return prims;
     }
 
+    /*
+     * Only rebuild adaptive curvature when config changed, panel first appeared,
+     * OR the panel ITSELF moved (>5 cm, e.g. dragged/recentered) or resized (>2.5%).
+     * Do NOT rebuild on 6DoF head translation while the panel is stationary —
+     * rebuilding 100-seg Vulkan meshes on every 3cm head lean causes severe Z-axis stutter!
+     */
+    if (!ver_changed && slot->valid) {
+        NodeHandle nh = *(const NodeHandle *)panel_renderer;
+        vec3f cur_pos = plt_node_get_world_pos(&nh);
+        vec3f sc = plt_node_get_world_scale(&nh);
+        float s = fabsf_inline(sc.x);
+        if (s < 0.05f || s > 20.0f) s = 1.0f;
+        float cur_w = w_m * s;
+        float cur_h = h_m * s;
+        float dx = cur_pos.x - slot->built_pos.x;
+        float dy = cur_pos.y - slot->built_pos.y;
+        float dz = cur_pos.z - slot->built_pos.z;
+        float moved2 = dx * dx + dy * dy + dz * dz;
+        float max_w = (cur_w > slot->w_world) ? cur_w : slot->w_world;
+        float max_h = (cur_h > slot->h_world) ? cur_h : slot->h_world;
+        int panel_moved = (moved2 > 0.0025f); /* > 5 cm */
+        int panel_resized = (max_w > 0.01f && fabsf_inline(cur_w - slot->w_world) > 0.025f * max_w) ||
+                            (max_h > 0.01f && fabsf_inline(cur_h - slot->h_world) > 0.025f * max_h);
+        if (!panel_moved && !panel_resized) {
+            slot->last_check_ms = now_ms;
+            return prims;
+        }
+    }
+
     int32_t tid = TASK_ID_UNKNOWN;
     float w_world = 0.0f, h_world = 0.0f, dist_m = DEFAULT_DIST_M, scale = 1.0f, r_world = 0.0f;
+    vec3f panel_pos = {0.0f, 0.0f, 0.0f};
     float r_local = compute_panel_radii(panel_renderer, w_m, h_m,
-                                        &tid, &w_world, &h_world, &dist_m, &scale, &r_world);
+                                        &tid, &w_world, &h_world, &dist_m, &scale, &r_world,
+                                        &panel_pos);
 
     int need_rebuild = 0;
     if (!slot->valid) {
@@ -801,6 +850,7 @@ static uint64_t aurahacks_panel_update_impl(void *mesh_renderer, void *panel_ren
             slot->built_r_world = 0.0f;
             slot->w_world = w_world;
             slot->h_world = h_world;
+            slot->built_pos = panel_pos;
             slot->last_ver = g_cfg_ver;
             slot->last_check_ms = now_ms;
             slot->valid = 1;
@@ -823,6 +873,7 @@ static uint64_t aurahacks_panel_update_impl(void *mesh_renderer, void *panel_ren
         slot->task_id = tid;
         slot->w_world = w_world;
         slot->h_world = h_world;
+        slot->built_pos = panel_pos;
         if (!need_rebuild) {
             slot->built_r_world = (slot->built_r_local > 0.0f) ? (slot->built_r_local * scale) : 0.0f;
         }
@@ -833,4 +884,377 @@ static uint64_t aurahacks_panel_update_impl(void *mesh_renderer, void *panel_ren
     }
 
     return prims;
+}
+
+/* ============================================================================
+ * 3D Two-Hand Double-Clap Hand Tracking Mute/Unmute Toggle (Hooks 5..8)
+ * ============================================================================ */
+
+typedef struct {
+    uint32_t last_far_ms;
+    uint32_t clap1_ms;
+    uint32_t cooldown_until_ms;
+    uint32_t last_prop_ms;
+    uint8_t stage;           /* 0=need_far, 1=armed, 2=clap1_close, 3=clap1_open */
+    uint8_t hand_muted;      /* 0=hands ON, 1=hands MUTED (Puck MOUSE/AirMouse only) */
+    uint8_t just_unmuted;    /* 1=force immediate switch back to RAYCAST_HANDS (legacy ITM) */
+    uint8_t prop_inited;     /* 0=uninitialized (.bss zero), 1=initialized */
+    uint8_t prev_prop_tag;   /* last seen debug.aurahacks.hand_muted (buf[0]^buf[1]) */
+    uint8_t clap_disabled;   /* 0=enabled (default), 1=disabled */
+    uint8_t seen_axrif;      /* 1=logged startup banner once */
+    uint8_t pad;
+} ClapState;
+
+/* Non-static zero-init RW struct in extended PT_LOAD[4] .bss @ 0x4d48c00 */
+ClapState g_clap;
+
+static int clap_read_prop_raw(const char *key, char *buf) {
+    int n = plt_property_get(key, buf);
+    return (n > 0 && buf[0] != '\0') ? n : 0;
+}
+
+static int clap_read_prop_bool(const char *key, int def_val) {
+    char buf[96];
+    if (!clap_read_prop_raw(key, buf)) {
+        return def_val;
+    }
+    return (buf[0] == '1' || buf[0] == 't' || buf[0] == 'T') ? 1 : 0;
+}
+
+static void sync_hand_props(ClapState *s, uint32_t now) {
+    if (s->prop_inited && (uint32_t)(now - s->last_prop_ms) < 250u) {
+        return;
+    }
+    s->last_prop_ms = now;
+    char mbuf[96];
+    uint8_t pm = 0;
+    uint8_t tag = 0;
+    if (clap_read_prop_raw("debug.aurahacks.hand_muted", mbuf)) {
+        pm = (mbuf[0] == '1' || mbuf[0] == 't' || mbuf[0] == 'T') ? 1u : 0u;
+        tag = (uint8_t)(mbuf[0] ^ mbuf[1]);
+    }
+    s->clap_disabled = (uint8_t)(clap_read_prop_bool("debug.aurahacks.clap_toggle", 1) == 0);
+    if (!s->prop_inited) {
+        s->prop_inited = 1;
+        s->prev_prop_tag = tag;
+        s->hand_muted = pm;
+    } else if (tag != s->prev_prop_tag) {
+        s->prev_prop_tag = tag;
+        if (s->hand_muted && !pm) {
+            s->just_unmuted = 1;
+        }
+        s->hand_muted = pm;
+        plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF", "hand prop -> muted=%d clap=%d",
+                      (int)pm, (int)(!s->clap_disabled));
+    }
+}
+
+/*
+ * HOOK 5: AxrifInputManager::updateSourceStates() @ 0x48af638
+ * Replaces `bl Axrif_UpdateHandsSourceState@plt` (x0 = Axrif_Context_t*, x1 = Axrif_HandsSourceState*).
+ * Exact Axrif_HandsSourceState ABI verified in populateHandsSourceState (0x48afe48) and
+ * libinteraction_framework_plugin.so::Axrif_UpdateHandsSourceState (0x13d08):
+ *   +0x000: uint8_t is_valid
+ *   +0x004: uint8_t left.is_tracked        +0x078: float left.pinch/grasp  +0x080: vec3f left.palm  +0x08c: left.surface_touch
+ *   +0x0f0: uint8_t right.is_tracked       +0x164: float right.pinch/grasp +0x16c: vec3f right.palm +0x178: right.surface_touch
+ */
+__attribute__((section(".text.entry_clap"), used))
+void aurahacks_axrif_update_hands(void *axrif_ctx, uint8_t *hands) {
+    ClapState *s = &g_clap;
+    uint32_t now = (uint32_t)now_monotonic_ms();
+    sync_hand_props(s, now);
+
+    if (!s->seen_axrif) {
+        s->seen_axrif = 1;
+        plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                      "AXRIF hands hook active (muted=%d clap=%d)",
+                      (int)s->hand_muted, (int)(!s->clap_disabled));
+    }
+
+    if (!s->clap_disabled && hands && hands[0] && hands[0x04] && hands[0xF0]) {
+        const float *lp = (const float *)(hands + 0x80);
+        const float *rp = (const float *)(hands + 0x16C);
+        float l2 = lp[0] * lp[0] + lp[1] * lp[1] + lp[2] * lp[2];
+        float r2 = rp[0] * rp[0] + rp[1] * rp[1] + rp[2] * rp[2];
+
+        if (l2 > 1e-6f && r2 > 1e-6f) {
+            if ((int32_t)(now - s->cooldown_until_ms) < 0) {
+                s->stage = 0;
+            } else {
+                float dx = lp[0] - rp[0];
+                float dy = lp[1] - rp[1];
+                float dz = lp[2] - rp[2];
+                float d2 = dx * dx + dy * dy + dz * dz;
+
+                const float CLOSE_D2 = 0.011025f; /* (0.105 m)^2 = 10.5 cm */
+                const float OPEN_D2  = 0.018225f; /* (0.135 m)^2 = 13.5 cm */
+                const float FAR_D2   = 0.021025f; /* (0.145 m)^2 = 14.5 cm */
+
+                if (d2 > FAR_D2) {
+                    s->last_far_ms = now;
+                }
+
+                uint8_t st = s->stage;
+                uint32_t dt = now - s->clap1_ms;
+                if (st >= 2 && dt > 900u) {
+                    st = (d2 > FAR_D2) ? 1 : 0;
+                }
+
+                if (st == 0) {
+                    if (d2 > FAR_D2) st = 1;
+                } else if (st == 1) {
+                    if (d2 < CLOSE_D2) {
+                        if ((uint32_t)(now - s->last_far_ms) <= 450u) {
+                            s->clap1_ms = now;
+                            st = 2;
+                            plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                                          "Clap1 armed (muted=%d)", (int)s->hand_muted);
+                        } else {
+                            st = 0;
+                        }
+                    }
+                } else if (st == 2) {
+                    if (d2 > OPEN_D2) st = 3;
+                } else if (st == 3 && d2 < CLOSE_D2) {
+                    if (dt >= 130u && dt <= 900u) {
+                        uint8_t next = (uint8_t)(s->hand_muted ^ 1u);
+                        s->hand_muted = next;
+                        if (!next) s->just_unmuted = 1;
+                        s->cooldown_until_ms = now + 1500u;
+                        plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                                      "Clap toggle -> hand_muted=%d dt=%ums",
+                                      (int)next, (unsigned)dt);
+                    }
+                    st = 0;
+                }
+                s->stage = st;
+            }
+        }
+    } else if (s->stage >= 2 && (uint32_t)(now - s->clap1_ms) > 900u) {
+        s->stage = 0;
+    }
+
+    /* When muted, suppress all hand ray/pinch/poke/gaze-pinch/surface-touch inputs into AXRIF.
+     * MouseModule stays active and never falls back to HMD head-gaze cursor. */
+    if (s->hand_muted && hands) {
+        hands[0x00] = 0;
+        hands[0x04] = 0;
+        hands[0x8C] = 0;
+        hands[0xF0] = 0;
+        hands[0x178] = 0;
+        *(uint64_t *)(hands + 0x78) = 0;
+        *(uint64_t *)(hands + 0x164) = 0;
+    }
+
+    plt_axrif_update_hands(axrif_ctx, hands);
+}
+
+/*
+ * HOOK 6: InputTransitionManager::Update() @ 0x48de6b8
+ * Replaces `bl HandleInputModeChanges@plt`.
+ * Locks InputModeType to MOUSE (4) when muted (never HMD_FALLBACK head cursor),
+ * preserving CONTROLLER (2) / SURFACE_TOUCH (12), and immediately restores RAYCAST_HANDS (1) on unmute.
+ */
+__attribute__((section(".text.entry_input"), used))
+void aurahacks_handle_input_mode(uint8_t *itm) {
+    ClapState *s = &g_clap;
+    plt_handle_input_mode_changes(itm);
+    sync_hand_props(s, (uint32_t)now_monotonic_ms());
+
+    uint32_t *cur_mode = (uint32_t *)(itm + 0x04);
+    uint8_t *changed = (uint8_t *)(itm + 0x29);
+    uint32_t m = *cur_mode;
+
+    if (s->hand_muted) {
+        if (m != 4u && m != 2u && m != 12u) {
+            *cur_mode = 4u; /* InputModeType::MOUSE */
+            *changed = 1u;
+        }
+    } else if (s->just_unmuted) {
+        s->just_unmuted = 0;
+        if (m == 4u || m == 7u) {
+            *cur_mode = 1u; /* InputModeType::RAYCAST_HANDS */
+            *changed = 1u;
+        }
+    }
+}
+
+/*
+ * HOOK 7: Hand::Update() @ 0x4aa91f0
+ * Replaces `bl HandRenderer::SetDrawMode@plt`. Hides 3D hand wireframe/glow when muted.
+ */
+__attribute__((section(".text.entry_handdraw"), used))
+void aurahacks_hand_set_draw_mode(void *renderer, int draw_mode) {
+    if (g_clap.hand_muted) {
+        draw_mode = 0; /* HandRendererState::DrawMode::NONE */
+    }
+    plt_hand_set_draw_mode(renderer, draw_mode);
+}
+
+/*
+ * HOOK 8: GestureNavigationInput::updateState() @ 0x4900928
+ * Replaces `bl GestureNavigationInput::getIsGnavDisplayed@plt`.
+ * Suppresses palm-facing Home/Back gesture navigation icon & pinch while muted.
+ */
+__attribute__((section(".text.entry_gnav"), used))
+int aurahacks_is_gnav_displayed(void *gnav, const void *hand_actions) {
+    if (g_clap.hand_muted) {
+        return 0;
+    }
+    return plt_is_gnav_displayed(gnav, hand_actions);
+}
+
+/* ============================================================================
+ * WiredMirror Desktop Input Forwarding (Hooks 9..10 -> aura_inputd UDP 19838)
+ *
+ * Captures raycast hover, air-tap pinch click/drag, Puck mouse left/right/middle
+ * click/drag, and scroll events targeting WiredMirrorGen3 (`debug.aurahacks.wm_task`)
+ * directly from SpaceFlinger's InputDispatcher (curved-panel-exact pixel coords)
+ * and forwards a 40-byte non-blocking UDP packet to aura_inputd -> USB HID (/dev/hidg0).
+ * ============================================================================ */
+
+#define WM_AF_INET       2
+#define WM_SOCK_DGRAM    2
+#define WM_SOCK_NONBLOCK 0x00000800
+#define WM_SOCK_CLOEXEC  0x00080000
+#define WM_UDP_PORT_BE   0x7E4Du      /* htons(19838) = 0x4D7E -> LE u16 0x7E4D */
+#define WM_LOOPBACK_BE   0x0100007Fu  /* htonl(127.0.0.1) */
+#define WM_PKT_MAGIC     0x41555241u  /* "AURA" */
+
+typedef struct {
+    uint16_t sin_family;
+    uint16_t sin_port;
+    uint32_t sin_addr;
+    uint8_t  sin_zero[8];
+} WmSockAddrIn;
+
+typedef struct {
+    uint32_t magic;
+    int32_t  task_id;
+    uint32_t device_type;
+    int32_t  pointer_type;
+    uint32_t buttons;
+    uint32_t flags;       /* bit0=is_clicking, bit1=is_inside, bit2=ongoing */
+    float    hit_x;
+    float    hit_y;
+    float    scroll_x;
+    float    scroll_y;
+} WmInputPacket;
+
+static int32_t  g_wm_task_id;        /* 0 = disabled / not running */
+static int32_t  g_wm_udp_fd_plus1;   /* 0 = closed, >0 = fd + 1 */
+static uint64_t g_wm_last_prop_ms;
+static uint8_t  g_wm_logged_first;
+
+static void sync_wm_task_prop(uint64_t now_ms) {
+    if (g_wm_last_prop_ms != 0 && now_ms > 0 && (now_ms - g_wm_last_prop_ms) < 250ULL) {
+        return;
+    }
+    g_wm_last_prop_ms = now_ms ? now_ms : 1ULL;
+    g_wm_task_id = (int32_t)read_prop_uint("debug.aurahacks.wm_task", 0u);
+}
+
+static void wm_send_udp(const WmInputPacket *pkt) {
+    int fd = g_wm_udp_fd_plus1 - 1;
+    if (fd < 0) {
+        fd = plt_socket(WM_AF_INET, WM_SOCK_DGRAM | WM_SOCK_NONBLOCK | WM_SOCK_CLOEXEC, 0);
+        if (fd < 0) return;
+        WmSockAddrIn addr;
+        addr.sin_family = WM_AF_INET;
+        addr.sin_port = WM_UDP_PORT_BE;
+        addr.sin_addr = WM_LOOPBACK_BE;
+        for (int i = 0; i < 8; ++i) addr.sin_zero[i] = 0;
+        if (plt_connect(fd, &addr, (uint32_t)sizeof(addr)) != 0) {
+            plt_close(fd);
+            return;
+        }
+        g_wm_udp_fd_plus1 = fd + 1;
+    }
+    (void)plt_write(fd, pkt, sizeof(*pkt));
+}
+
+static void aurahacks_forward_wm_input(const NodeHandle *nh, uint32_t device_type,
+                                       const uint8_t *args, uint32_t ongoing)
+    __attribute__((used, noinline));
+
+static void aurahacks_forward_wm_input(const NodeHandle *nh, uint32_t device_type,
+                                       const uint8_t *args, uint32_t ongoing) {
+    if (!nh || !args) return;
+    uint64_t now_ms = now_monotonic_ms();
+    sync_wm_task_prop(now_ms);
+    if (g_wm_task_id <= 0) return;
+
+    int32_t tid = resolve_task_id(nh);
+    if (tid != g_wm_task_id) return;
+
+    WmInputPacket pkt;
+    pkt.magic        = WM_PKT_MAGIC;
+    pkt.task_id      = tid;
+    pkt.device_type  = device_type;
+    pkt.pointer_type = *(const int32_t *)(args + 0x00);
+    uint8_t clicking = *(const uint8_t *)(args + 0x04);
+    pkt.buttons      = *(const uint32_t *)(args + 0x08);
+    pkt.hit_x        = *(const float *)(args + 0x10);
+    pkt.hit_y        = *(const float *)(args + 0x14);
+    uint8_t inside   = *(const uint8_t *)(args + 0x18);
+    pkt.scroll_x     = *(const float *)(args + 0x20);
+    pkt.scroll_y     = *(const float *)(args + 0x24);
+    pkt.flags        = (clicking ? 1u : 0u) | (inside ? 2u : 0u) | (ongoing ? 4u : 0u);
+
+    if (!g_wm_logged_first) {
+        g_wm_logged_first = 1;
+        plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                      "wm_hid first hit: task=%d dev=%u ptr=%d px=(%.1f,%.1f) btn=%u flg=%u",
+                      tid, device_type, pkt.pointer_type,
+                      (double)pkt.hit_x, (double)pkt.hit_y, pkt.buttons, pkt.flags);
+    }
+    wm_send_udp(&pkt);
+}
+
+/*
+ * HOOK 9: InputDispatcher::dispatchOngoingGesture @ 0x48c13a8 (replaces `blr x8` -> addPointer)
+ * Caller stack: [sp+0x08] = NodeHandle of hit panel; x0=proxy, w1=device_type, x2=PointerArgs*, x8=fn.
+ */
+__attribute__((section(".text.entry_wm_ongoing"), naked, used))
+void aurahacks_wm_input_ongoing(void) {
+    __asm__ volatile(
+        "bti c\n"
+        "add x9, sp, #0x08\n"
+        "stp x29, x30, [sp, #-0x40]!\n"
+        "stp x0, x1, [sp, #0x10]\n"
+        "stp x2, x8, [sp, #0x20]\n"
+        "str x9, [sp, #0x30]\n"
+        "blr x8\n"
+        "ldr x0, [sp, #0x30]\n"
+        "ldr w1, [sp, #0x18]\n"
+        "ldr x2, [sp, #0x20]\n"
+        "mov w3, #1\n"
+        "bl aurahacks_forward_wm_input\n"
+        "ldp x29, x30, [sp], #0x40\n"
+        "ret\n"
+    );
+}
+
+/*
+ * HOOK 10: InputDispatcher::dispatchWithoutOngoingGesture @ 0x48c1930 (replaces `blr x8` -> addPointer)
+ * Caller stack: [sp+0x10] = NodeHandle of hit panel; x0=proxy, w1=device_type, x2=PointerArgs*, x8=fn.
+ */
+__attribute__((section(".text.entry_wm_hover"), naked, used))
+void aurahacks_wm_input_hover(void) {
+    __asm__ volatile(
+        "bti c\n"
+        "add x9, sp, #0x10\n"
+        "stp x29, x30, [sp, #-0x40]!\n"
+        "stp x0, x1, [sp, #0x10]\n"
+        "stp x2, x8, [sp, #0x20]\n"
+        "str x9, [sp, #0x30]\n"
+        "blr x8\n"
+        "ldr x0, [sp, #0x30]\n"
+        "ldr w1, [sp, #0x18]\n"
+        "ldr x2, [sp, #0x20]\n"
+        "mov w3, #0\n"
+        "bl aurahacks_forward_wm_input\n"
+        "ldp x29, x30, [sp], #0x40\n"
+        "ret\n"
+    );
 }

@@ -18,9 +18,18 @@ sleep 0.2
 setsid /data/adb/aurahacks/aura_inputd </dev/null >/data/adb/aurahacks/aura_inputd.log 2>&1 &
 echo "Started aura_inputd pid=$!"
 
-# 2. Enable system Multi Audio Focus (simultaneous multi-video playback with mixed audio)
+# 2. Enable full 3-layer simultaneous multi-video playback & mixed audio:
+#    (a) Android system Multi Audio Focus (AudioService tx 153)
+#    (b) Multi-stream hardware audio offload (removes Qualcomm single-offload bottleneck)
+#    (c) Chrome multi-window AudioFocusEnforcement bypass (lets 2+ Chrome windows play simultaneously)
 settings put system multi_audio_focus_enabled 1 </dev/null >/dev/null 2>&1 || true
 service call audio 153 i32 1 </dev/null >/dev/null 2>&1 || true
+if [ -x /data/adb/ksu/bin/resetprop ]; then
+  /data/adb/ksu/bin/resetprop vendor.audio.offload.multiple.enabled true </dev/null >/dev/null 2>&1 || true
+fi
+printf '%s\n' '_ --disable-features=AudioFocusEnforcement,RequestSystemAudioFocus,AudioFocusSessionGrouping --enable-features=AndroidEnableBackgroundMediaLargeFormFactors' > /data/local/tmp/chrome-command-line 2>/dev/null || true
+chmod 644 /data/local/tmp/chrome-command-line 2>/dev/null || true
+chcon u:object_r:shell_data_file:s0 /data/local/tmp/chrome-command-line 2>/dev/null || true
 
 # 3. Restore hardware bypass charging preference (default: ON @ 80% + 500mA slow cap)
 BYP_EN=1
