@@ -30,8 +30,10 @@ Runtime controls via `xr-panel` CLI (SELinux-clean `debug.aurahacks.*` + persist
 """
 
 import argparse
+import glob
 import hashlib
 import os
+import re
 import struct
 import subprocess
 import tempfile
@@ -663,8 +665,190 @@ SF_HOOKS_BLOB = bytes.fromhex(SF_HOOKS_HEX)
 assert len(SF_HOOKS_BLOB) == 17564
 
 
+# v4.0 Position-Independent Code (PIC) ABI constants (must match sf_pic_manifest.h)
+SF_PIC_MAGIC = 0x34504653          # "SFP4" in little-endian bytes
+SF_PIC_VERSION = 4
+SF_PIC_BSS_DELTA = 0x2000          # 8 KB: cave_va - bss_va (both 4KB-aligned)
+SF_PIC_CAVE_ALLOC_SIZE = 0x6000    # 24 KB RX PT_LOAD allocation
+SF_PIC_HEADER_SIZE = 0x80          # 128 bytes
+SF_PIC_TRAMP_OFFSET = 0x80         # byte offset of .text.plt_tramp from cave_va
+SF_PIC_NUM_TRAMPS = 45             # 44 PLTs + fn_panel_update_mesh_all
+SF_PIC_NUM_ENTRIES = 17            # All 17 hook sites
+SF_PIC_LINK_V_CAVE = 0x100000      # Dummy page-aligned base VA for PIC linking
+SF_PIC_BTI_C_INSN = 0xD503245F     # `bti c`
+SF_PIC_UDF_0_INSN = 0x00000000     # `udf #0`
+
+SF_PLUGIN_CURVED = 1               # Hooks 1-4, 13-17 (aura-curved-panels)
+SF_PLUGIN_INPUT = 2                # Hooks 5-12       (aura-spatial-mouse)
+SF_PLUGIN_ALL = 3
+
+SF_PIC_TRAMP_PLUGINS = (
+    SF_PLUGIN_ALL,     # 0  plt_property_get
+    SF_PLUGIN_ALL,     # 1  plt_atof
+    SF_PLUGIN_ALL,     # 2  plt_atan2f
+    SF_PLUGIN_INPUT,   # 3  plt_asinf
+    SF_PLUGIN_INPUT,   # 4  plt_sinf
+    SF_PLUGIN_INPUT,   # 5  plt_cosf
+    SF_PLUGIN_CURVED,  # 6  plt_create_split_panel_mesh
+    SF_PLUGIN_CURVED,  # 7  plt_create_panel
+    SF_PLUGIN_CURVED,  # 8  plt_has_ray_input_intersection
+    SF_PLUGIN_ALL,     # 9  plt_node_get_parent
+    SF_PLUGIN_ALL,     # 10 plt_node_is_valid
+    SF_PLUGIN_CURVED,  # 11 plt_node_get_world_pos
+    SF_PLUGIN_INPUT,   # 12 plt_node_get_world_rot
+    SF_PLUGIN_CURVED,  # 13 plt_node_get_world_scale
+    SF_PLUGIN_ALL,     # 14 plt_camera_mgr_get_camera
+    SF_PLUGIN_CURVED,  # 15 plt_mesh_get_prim_count
+    SF_PLUGIN_ALL,     # 16 plt_clock_gettime
+    SF_PLUGIN_ALL,     # 17 plt_log_print
+    SF_PLUGIN_CURVED,  # 18 fn_panel_update_mesh_all
+    SF_PLUGIN_INPUT,   # 19 plt_handle_input_mode_changes
+    SF_PLUGIN_INPUT,   # 20 plt_hand_set_draw_mode
+    SF_PLUGIN_INPUT,   # 21 plt_is_gnav_displayed
+    SF_PLUGIN_INPUT,   # 22 plt_axrif_update_hands
+    SF_PLUGIN_INPUT,   # 23 plt_axrif_update_mouse
+    SF_PLUGIN_INPUT,   # 24 plt_socket
+    SF_PLUGIN_INPUT,   # 25 plt_connect
+    SF_PLUGIN_INPUT,   # 26 plt_write
+    SF_PLUGIN_INPUT,   # 27 plt_close
+    SF_PLUGIN_INPUT,   # 28 plt_mouse_update_pos_scale
+    SF_PLUGIN_INPUT,   # 29 plt_drawspace_ctor
+    SF_PLUGIN_INPUT,   # 30 plt_drawspace_line
+    SF_PLUGIN_INPUT,   # 31 plt_drawspace_dtor
+    SF_PLUGIN_CURVED,  # 32 plt_frametime_get_delta_seconds
+    SF_PLUGIN_CURVED,  # 33 plt_highlight_set_curvature_radius
+    SF_PLUGIN_CURVED,  # 34 plt_highlight_set_highlight_state
+    SF_PLUGIN_CURVED,  # 35 plt_node_local_from_world_point
+    SF_PLUGIN_CURVED,  # 36 plt_node_get_local_pos
+    SF_PLUGIN_CURVED,  # 37 plt_node_add_curved_quad_collider
+    SF_PLUGIN_CURVED,  # 38 plt_get_box_collider_pool
+    SF_PLUGIN_CURVED,  # 39 plt_get_cqc_pool
+    SF_PLUGIN_CURVED,  # 40 plt_pool_add
+    SF_PLUGIN_CURVED,  # 41 plt_pool_remove
+    SF_PLUGIN_CURVED,  # 42 plt_setup_box_collider
+    SF_PLUGIN_INPUT,   # 43 plt_registry_get_hand_tracking
+    SF_PLUGIN_INPUT,   # 44 plt_status_unref
+)
+assert len(SF_PIC_TRAMP_PLUGINS) == SF_PIC_NUM_TRAMPS
+
+SF_PIC_HOOK_PLUGINS = (
+    SF_PLUGIN_CURVED,  # 0  HOOK_PRECOMP
+    SF_PLUGIN_CURVED,  # 1  HOOK_MESH
+    SF_PLUGIN_CURVED,  # 2  HOOK_COLLIDER
+    SF_PLUGIN_CURVED,  # 3  HOOK_UPDATE
+    SF_PLUGIN_INPUT,   # 4  HOOK_CLAP
+    SF_PLUGIN_INPUT,   # 5  HOOK_INPUT
+    SF_PLUGIN_INPUT,   # 6  HOOK_HANDDRAW
+    SF_PLUGIN_INPUT,   # 7  HOOK_GNAV
+    SF_PLUGIN_INPUT,   # 8  HOOK_WM_ONGOING
+    SF_PLUGIN_INPUT,   # 9  HOOK_WM_HOVER
+    SF_PLUGIN_INPUT,   # 10 HOOK_MOUSE
+    SF_PLUGIN_INPUT,   # 11 HOOK_LASER
+    SF_PLUGIN_CURVED,  # 12 HOOK_HIGHLIGHT
+    SF_PLUGIN_CURVED,  # 13 HOOK_RC_UPDATE
+    SF_PLUGIN_CURVED,  # 14 HOOK_SET_OPTIONS
+    SF_PLUGIN_CURVED,  # 15 HOOK_RC_STATE
+    SF_PLUGIN_CURVED,  # 16 HOOK_RC_CURSOR
+)
+assert len(SF_PIC_HOOK_PLUGINS) == SF_PIC_NUM_ENTRIES
+
+SF_PIC_TRAMP_C_SYMBOLS = (
+    "plt_property_get",
+    "plt_atof",
+    "plt_atan2f",
+    "plt_asinf",
+    "plt_sinf",
+    "plt_cosf",
+    "plt_create_split_panel_mesh",
+    "plt_create_panel",
+    "plt_has_ray_input_intersection",
+    "plt_node_get_parent",
+    "plt_node_is_valid",
+    "plt_node_get_world_pos",
+    "plt_node_get_world_rot",
+    "plt_node_get_world_scale",
+    "plt_camera_mgr_get_camera",
+    "plt_mesh_get_prim_count",
+    "plt_clock_gettime",
+    "plt_log_print",
+    "fn_panel_update_mesh_all",
+    "plt_handle_input_mode_changes",
+    "plt_hand_set_draw_mode",
+    "plt_is_gnav_displayed",
+    "plt_axrif_update_hands",
+    "plt_axrif_update_mouse",
+    "plt_socket",
+    "plt_connect",
+    "plt_write",
+    "plt_close",
+    "plt_mouse_update_pos_scale",
+    "plt_drawspace_ctor",
+    "plt_drawspace_line",
+    "plt_drawspace_dtor",
+    "plt_frametime_get_delta_seconds",
+    "plt_highlight_set_curvature_radius",
+    "plt_highlight_set_highlight_state",
+    "plt_node_local_from_world_point",
+    "plt_node_get_local_pos",
+    "plt_node_add_curved_quad_collider",
+    "plt_get_box_collider_pool",
+    "plt_get_cqc_pool",
+    "plt_pool_add",
+    "plt_pool_remove",
+    "plt_setup_box_collider",
+    "plt_registry_get_hand_tracking",
+    "plt_status_unref",
+)
+assert len(SF_PIC_TRAMP_C_SYMBOLS) == SF_PIC_NUM_TRAMPS
+
+SF_PIC_ENTRY_SYMBOLS = (
+    "aurahacks_calc_precomp_size",
+    "aurahacks_panel_update_mesh",
+    "aurahacks_ray_intersect",
+    "aurahacks_panel_update_hook",
+    "aurahacks_axrif_update_hands",
+    "aurahacks_handle_input_mode",
+    "aurahacks_hand_set_draw_mode",
+    "aurahacks_is_gnav_displayed",
+    "aurahacks_wm_input_ongoing",
+    "aurahacks_wm_input_hover",
+    "aurahacks_mouse_update_pointer",
+    "aurahacks_mouse_render_laser",
+    "aurahacks_highlight_update_hook",
+    "aurahacks_rc_update_hook",
+    "aurahacks_set_options_curve_hook",
+    "aurahacks_rc_unwrap_local_point_hook",
+    "aurahacks_rc_unwrap_local_point_hook",
+)
+assert len(SF_PIC_ENTRY_SYMBOLS) == SF_PIC_NUM_ENTRIES
+
+ALLOWED_PIC_OBJ_RELOCS = frozenset(
+    {
+        "R_AARCH64_ADR_PREL_PG_HI21",
+        "R_AARCH64_ADR_PREL_LO21",
+        "R_AARCH64_ADD_ABS_LO12_NC",
+        "R_AARCH64_LDST8_ABS_LO12_NC",
+        "R_AARCH64_LDST16_ABS_LO12_NC",
+        "R_AARCH64_LDST32_ABS_LO12_NC",
+        "R_AARCH64_LDST64_ABS_LO12_NC",
+        "R_AARCH64_LDST128_ABS_LO12_NC",
+        "R_AARCH64_CALL26",
+        "R_AARCH64_JUMP26",
+        "R_AARCH64_CONDBR19",
+        "R_AARCH64_TSTBR14",
+    }
+)
+
+
 def align_up(val, align):
     return (val + align - 1) & ~(align - 1)
+
+
+def encode_b(pc, dst):
+    diff = dst - pc
+    assert diff % 4 == 0, "B target must be 4-byte aligned"
+    assert -(1 << 27) <= diff < (1 << 27), f"B offset out of +/-128MB range: {diff:#x}"
+    return 0x14000000 | ((diff >> 2) & 0x03FFFFFF)
 
 
 def encode_bl(pc, dst):
@@ -674,8 +858,287 @@ def encode_bl(pc, dst):
     return 0x94000000 | ((diff >> 2) & 0x03FFFFFF)
 
 
+def find_ndk_bin(explicit_ndk_bin=None):
+    """Locate Android NDK llvm/prebuilt/.../bin without hardcoding personal paths."""
+    if explicit_ndk_bin:
+        if os.path.isdir(explicit_ndk_bin):
+            return explicit_ndk_bin
+        raise FileNotFoundError(f"NDK bin directory not found: {explicit_ndk_bin}")
+
+    candidates = []
+    for env_key in ("ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "NDK_HOME"):
+        val = os.environ.get(env_key)
+        if val:
+            candidates.extend(sorted(glob.glob(os.path.join(val, "toolchains/llvm/prebuilt/*/bin")), reverse=True))
+
+    home = os.path.expanduser("~")
+    search_roots = [
+        os.environ.get("ANDROID_HOME", ""),
+        os.environ.get("ANDROID_SDK_ROOT", ""),
+        "/opt/homebrew/share/android-commandlinetools",
+        "/usr/local/share/android-commandlinetools",
+        "/usr/local/lib/android/sdk",
+        os.path.join(home, "Library/Android/sdk"),
+        os.path.join(home, "Android/Sdk"),
+    ]
+    for root in search_roots:
+        if not root:
+            continue
+        candidates.extend(
+            sorted(glob.glob(os.path.join(root, "ndk/*/toolchains/llvm/prebuilt/*/bin")), reverse=True)
+        )
+        candidates.extend(
+            sorted(glob.glob(os.path.join(root, "ndk-bundle/toolchains/llvm/prebuilt/*/bin")), reverse=True)
+        )
+
+    for cand in candidates:
+        if os.path.isfile(os.path.join(cand, "aarch64-linux-android34-clang")) and os.path.isfile(
+            os.path.join(cand, "ld.lld")
+        ):
+            return cand
+    raise FileNotFoundError(
+        "Android NDK llvm bin directory not found. Pass --ndk-bin or set ANDROID_NDK_HOME."
+    )
+
+
+def parse_sf_pic_header(blob):
+    """Unpack and validate the 128-byte SfPicHeader at offset 0 of sf_hooks_pic.bin."""
+    assert len(blob) >= SF_PIC_HEADER_SIZE, f"PIC blob too short: {len(blob)} < {SF_PIC_HEADER_SIZE}"
+    fields = struct.unpack_from("<8I17I7I", blob, 0)
+    return {
+        "magic": fields[0],
+        "version": fields[1],
+        "bss_delta": fields[2],
+        "cave_alloc_size": fields[3],
+        "tramp_offset": fields[4],
+        "num_tramps": fields[5],
+        "num_entries": fields[6],
+        "blob_size": fields[7],
+        "entry_offsets": list(fields[8:25]),
+        "reserved": list(fields[25:32]),
+    }
+
+
+def _parse_section_sizes(readelf_s_out):
+    """Parse section name -> (type, size_int) from `llvm-readelf -S` output."""
+    secs = {}
+    for line in readelf_s_out.splitlines():
+        m = re.match(
+            r"^\s*\[\s*\d+\]\s+(\S+)\s+(\S+)\s+[0-9a-fA-F]+\s+[0-9a-fA-F]+\s+([0-9a-fA-F]+)\s+",
+            line,
+        )
+        if m:
+            secs[m.group(1)] = (m.group(2), int(m.group(3), 16))
+    return secs
+
+
+def _verify_pic_object_relocs(ndk_bin, obj_path):
+    """Assert sf_hooks_pic.o uses ONLY page/PC-relative relocs (zero ABS64, zero GOT)."""
+    rel_out = subprocess.check_output([os.path.join(ndk_bin, "llvm-readelf"), "-r", obj_path], text=True)
+    tramp_set = set(SF_PIC_TRAMP_C_SYMBOLS)
+    reloc_counts = {}
+    for line in rel_out.splitlines():
+        parts = line.split()
+        if len(parts) < 3 or not parts[2].startswith("R_AARCH64_"):
+            continue
+        rtype = parts[2]
+        assert rtype in ALLOWED_PIC_OBJ_RELOCS, (
+            f"Forbidden non-PIC relocation in sf_hooks_pic.o: {rtype} ({line.strip()})"
+        )
+        reloc_counts[rtype] = reloc_counts.get(rtype, 0) + 1
+        sym_name = parts[4] if len(parts) >= 5 else ""
+        if sym_name in tramp_set:
+            assert rtype in ("R_AARCH64_CALL26", "R_AARCH64_JUMP26"), (
+                f"Trampoline symbol {sym_name} must only be called via direct B/BL, got {rtype}"
+            )
+    assert reloc_counts, "Expected PC-relative relocations in sf_hooks_pic.o, found none"
+    return reloc_counts
+
+
+def compile_sf_hooks_pic(ndk_bin, out_path=None, v_cave=SF_PIC_LINK_V_CAVE):
+    """
+    Compile spaceflinger_mods/sf_hooks.c into 100% Position-Independent ARM64 `sf_hooks_pic.bin`.
+
+    Links at 4KB-aligned `v_cave` with `.bss (NOLOAD)` at `v_cave - SF_PIC_BSS_DELTA`,
+    verifies zero .data / zero GOT / zero ABS64 / zero final ELF relocations / BTI-clean entries,
+    stamps `blob_size` and `entry_offsets[17]` into the 128-byte SfPicHeader at offset 0,
+    and returns `(blob_bytes, metadata_dict)`.
+    """
+    assert v_cave % 0x1000 == 0, f"v_cave must be 4KB-aligned: {v_cave:#x}"
+    v_bss = v_cave - SF_PIC_BSS_DELTA
+    assert v_bss > 0 and v_bss % 0x1000 == 0, f"v_bss must be positive & 4KB-aligned: {v_bss:#x}"
+
+    src_c = os.path.join(SCRIPT_DIR, "sf_hooks.c")
+    with tempfile.TemporaryDirectory() as td:
+        obj = os.path.join(td, "sf_hooks_pic.o")
+        elf = os.path.join(td, "sf_hooks_pic.elf")
+        out_bin = os.path.join(td, "sf_hooks_pic.bin")
+        ld_file = os.path.join(td, "sf_hooks_pic.ld")
+
+        tramp_end_va = v_cave + SF_PIC_TRAMP_OFFSET + SF_PIC_NUM_TRAMPS * 4
+        with open(ld_file, "w", encoding="utf-8") as f:
+            f.write(
+                f"SECTIONS {{\n"
+                f"  . = {v_cave:#x};\n"
+                f"  .blob : {{\n"
+                f"    KEEP(*(.text.pic_header))\n"
+                f"    _sf_tramp_start = .;\n"
+                f"    KEEP(*(.text.plt_tramp))\n"
+                f"    _sf_tramp_end = .;\n"
+                f"    *(.text.entry_precomp)\n"
+                f"    *(.text.entry_mesh)\n"
+                f"    *(.text.entry_collider)\n"
+                f"    *(.text.entry_update)\n"
+                f"    *(.text.entry_clap)\n"
+                f"    *(.text.entry_input)\n"
+                f"    *(.text.entry_handdraw)\n"
+                f"    *(.text.entry_gnav)\n"
+                f"    *(.text.entry_wm_ongoing)\n"
+                f"    *(.text.entry_wm_hover)\n"
+                f"    *(.text.entry_mouse)\n"
+                f"    *(.text.entry_laser)\n"
+                f"    *(.text.entry_highlight)\n"
+                f"    *(.text.entry_rc_update)\n"
+                f"    *(.text.entry_set_options)\n"
+                f"    *(.text.entry_rc_unwrap)\n"
+                f"    *(.text .text.*)\n"
+                f"    *(.rodata .rodata.*)\n"
+                f"  }}\n"
+                f"  . = {v_bss:#x};\n"
+                f"  .bss (NOLOAD) : {{\n"
+                f"    *(.bss .bss.* COMMON)\n"
+                f"  }}\n"
+                f"  /DISCARD/ : {{ *(.comment) *(.note.*) *(.eh_frame*) *(.ARM.*) }}\n"
+                f"}}\n"
+                f"ASSERT(_sf_tramp_start == {v_cave + SF_PIC_TRAMP_OFFSET:#x}, \"tramp_offset must be 0x80\")\n"
+                f"ASSERT(_sf_tramp_end == {tramp_end_va:#x}, \"plt_tramp must be 45 * 4 bytes\")\n"
+                f"ASSERT(SIZEOF(.bss) <= {SF_PIC_BSS_DELTA:#x}, \".bss exceeds SF_PIC_BSS_DELTA\")\n"
+                f"ASSERT(SIZEOF(.blob) <= {SF_PIC_CAVE_ALLOC_SIZE:#x}, \".blob exceeds SF_PIC_CAVE_ALLOC_SIZE\")\n"
+            )
+
+        subprocess.check_call(
+            [
+                os.path.join(ndk_bin, "aarch64-linux-android34-clang"),
+                "-Os", "-Wall", "-Wextra", "-Werror",
+                "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
+                "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
+                "-fomit-frame-pointer", "-mbranch-protection=bti",
+                "-I", SCRIPT_DIR,
+                "-c", src_c, "-o", obj,
+            ]
+        )
+
+        # 1. Verify object file has zero undef symbols & strictly PC/page-relative relocations
+        undef_out = subprocess.check_output([os.path.join(ndk_bin, "llvm-nm"), "-u", obj], text=True).strip()
+        assert not undef_out, f"Unexpected undefined symbols in sf_hooks_pic.o:\n{undef_out}"
+        obj_reloc_counts = _verify_pic_object_relocs(ndk_bin, obj)
+
+        # 2. Link freestanding ELF with zero external --defsym addresses
+        subprocess.check_call(
+            [
+                os.path.join(ndk_bin, "ld.lld"),
+                "-e", "aurahacks_calc_precomp_size",
+                "-T", ld_file, "--nostdlib", obj, "-o", elf,
+            ]
+        )
+
+        # 3. Verify final ELF sections & zero runtime relocations
+        sh_out = subprocess.check_output([os.path.join(ndk_bin, "llvm-readelf"), "-S", elf], text=True)
+        secs = _parse_section_sizes(sh_out)
+        for forbidden in (".data", ".got", ".got.plt", ".plt", ".rela.dyn", ".rela.plt", ".dynamic"):
+            assert forbidden not in secs, f"sf_hooks_pic.elf must not contain {forbidden} section"
+        assert ".blob" in secs and ".bss" in secs, f"Missing .blob/.bss sections: {sorted(secs)}"
+        bss_size = secs[".bss"][1]
+        assert bss_size <= SF_PIC_BSS_DELTA, f".bss overflow: {bss_size:#x} > {SF_PIC_BSS_DELTA:#x}"
+
+        elf_rel_out = subprocess.check_output([os.path.join(ndk_bin, "llvm-readelf"), "-r", elf], text=True)
+        assert "R_AARCH64_" not in elf_rel_out, f"Unexpected relocations in sf_hooks_pic.elf:\n{elf_rel_out}"
+
+        # 4. Extract raw .blob binary and resolve all symbols
+        subprocess.check_call(
+            [os.path.join(ndk_bin, "llvm-objcopy"), "-O", "binary", "--only-section=.blob", elf, out_bin]
+        )
+        nm_out = subprocess.check_output([os.path.join(ndk_bin, "llvm-nm"), elf], text=True)
+        syms = {}
+        for line in nm_out.splitlines():
+            parts = line.split()
+            if len(parts) >= 3:
+                syms[parts[2]] = int(parts[0], 16)
+
+        with open(out_bin, "rb") as f:
+            blob = bytearray(f.read())
+
+        assert len(blob) <= SF_PIC_CAVE_ALLOC_SIZE, (
+            f"PIC blob overflow: {len(blob)} > {SF_PIC_CAVE_ALLOC_SIZE}"
+        )
+        assert syms.get("sf_pic_header") == v_cave, (
+            f"sf_pic_header expected at {v_cave:#x}, got {syms.get('sf_pic_header')}"
+        )
+
+        # 5. Verify all 45 trampoline slots sit at exact expected offsets and hold `udf #0`
+        for idx, c_sym in enumerate(SF_PIC_TRAMP_C_SYMBOLS):
+            expected_va = v_cave + SF_PIC_TRAMP_OFFSET + idx * 4
+            actual_va = syms.get(c_sym)
+            assert actual_va == expected_va, (
+                f"Trampoline[{idx}] {c_sym} expected at {expected_va:#x}, got {actual_va}"
+            )
+            slot_off = SF_PIC_TRAMP_OFFSET + idx * 4
+            insn = struct.unpack_from("<I", blob, slot_off)[0]
+            assert insn == SF_PIC_UDF_0_INSN, (
+                f"Trampoline[{idx}] {c_sym} at +{slot_off:#x} expected udf #0, got {insn:#010x}"
+            )
+
+        # 6. Compute and verify all 17 hook entry offsets (4-byte aligned, BTI-clean)
+        entry_offsets = []
+        min_code_off = SF_PIC_TRAMP_OFFSET + SF_PIC_NUM_TRAMPS * 4
+        for idx, sym_name in enumerate(SF_PIC_ENTRY_SYMBOLS):
+            assert sym_name in syms, f"Missing hook entry symbol: {sym_name}"
+            off = syms[sym_name] - v_cave
+            assert min_code_off <= off < len(blob) and off % 4 == 0, (
+                f"Hook[{idx}] {sym_name} invalid offset {off:#x}"
+            )
+            first_insn = struct.unpack_from("<I", blob, off)[0]
+            assert first_insn == SF_PIC_BTI_C_INSN, (
+                f"Hook[{idx}] {sym_name} at +{off:#x} must start with `bti c` "
+                f"({SF_PIC_BTI_C_INSN:#010x}), got {first_insn:#010x}"
+            )
+            entry_offsets.append(off)
+
+        # 7. Stamp blob_size & entry_offsets[17] into SfPicHeader at offset 0x0000
+        struct.pack_into("<I", blob, 28, len(blob))
+        struct.pack_into(f"<{SF_PIC_NUM_ENTRIES}I", blob, 32, *entry_offsets)
+
+        hdr = parse_sf_pic_header(blob)
+        assert hdr["magic"] == SF_PIC_MAGIC
+        assert hdr["version"] == SF_PIC_VERSION
+        assert hdr["bss_delta"] == SF_PIC_BSS_DELTA
+        assert hdr["cave_alloc_size"] == SF_PIC_CAVE_ALLOC_SIZE
+        assert hdr["tramp_offset"] == SF_PIC_TRAMP_OFFSET
+        assert hdr["num_tramps"] == SF_PIC_NUM_TRAMPS
+        assert hdr["num_entries"] == SF_PIC_NUM_ENTRIES
+        assert hdr["blob_size"] == len(blob)
+        assert hdr["entry_offsets"] == entry_offsets
+        assert all(r == 0 for r in hdr["reserved"])
+
+        blob_bytes = bytes(blob)
+        if out_path:
+            out_dir = os.path.dirname(os.path.abspath(out_path))
+            if out_dir:
+                os.makedirs(out_dir, exist_ok=True)
+            tmp_out = f"{out_path}.tmp.{os.getpid()}"
+            with open(tmp_out, "wb") as f:
+                f.write(blob_bytes)
+            os.replace(tmp_out, out_path)
+
+        meta = dict(hdr)
+        meta["bss_size"] = bss_size
+        meta["sha256"] = hashlib.sha256(blob_bytes).hexdigest()
+        meta["obj_reloc_counts"] = obj_reloc_counts
+        return blob_bytes, meta
+
+
 def compile_sf_hooks_from_source(ndk_bin):
-    """Recompile sf_hooks.c directly via Android NDK clang + lld."""
+    """Recompile sf_hooks.c directly via Android NDK clang + lld (legacy v3.4 fixed-VA mode)."""
     src_c = os.path.join(SCRIPT_DIR, "sf_hooks.c")
     with tempfile.TemporaryDirectory() as td:
         obj = os.path.join(td, "sf_hooks.o")
@@ -717,9 +1180,11 @@ def compile_sf_hooks_from_source(ndk_bin):
             [
                 os.path.join(ndk_bin, "aarch64-linux-android34-clang"),
                 "-Os", "-Wall", "-Wextra", "-Werror",
+                "-DSF_LEGACY_FIXED_VA",
                 "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
                 "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
                 "-fomit-frame-pointer", "-mbranch-protection=bti",
+                "-I", SCRIPT_DIR,
                 "-c", src_c, "-o", obj,
             ]
         )
@@ -1460,9 +1925,28 @@ def main():
         help="Path to unmodified stock libspaceflinger_jni_vulkan.so",
     )
     ap.add_argument("--ndk-bin", default=None, help="Optional NDK llvm bin dir to recompile sf_hooks.c from source")
+    ap.add_argument(
+        "--build-pic",
+        metavar="OUT_BIN",
+        default=None,
+        help="Compile v4.0 position-independent sf_hooks_pic.bin to OUT_BIN and exit",
+    )
     ap.add_argument("--serial", default=None, help="Specific ADB device serial (optional)")
     ap.add_argument("--install", action="store_true", help="Push & install module via KernelSU ksud after building")
     args = ap.parse_args()
+
+    if args.build_pic:
+        ndk_bin = find_ndk_bin(args.ndk_bin)
+        print(f"=== Building v4.0 PIC sf_hooks_pic.bin via {ndk_bin} ===")
+        blob, meta = compile_sf_hooks_pic(ndk_bin, out_path=args.build_pic)
+        print(f"Output     : {args.build_pic}")
+        print(f"Blob size  : {len(blob)} B / {SF_PIC_CAVE_ALLOC_SIZE} B ({len(blob):#x} / {SF_PIC_CAVE_ALLOC_SIZE:#x})")
+        print(f"BSS size   : {meta['bss_size']} B / {SF_PIC_BSS_DELTA} B ({meta['bss_size']:#x} / {SF_PIC_BSS_DELTA:#x})")
+        print(f"Trampolines: {meta['num_tramps']} @ +{meta['tramp_offset']:#x}")
+        print(f"Hook entries: {meta['num_entries']} (all BTI-c verified)")
+        print(f"SHA-256    : {meta['sha256']}")
+        print("SF_PIC_BUILD_PASSED")
+        return
 
     cave_blob = SF_HOOKS_BLOB
     (

@@ -28,6 +28,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/input.h>
 #include <linux/uinput.h>
 #include <math.h>
@@ -45,6 +46,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/system_properties.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -387,6 +389,21 @@ static bool detect_sf_laser_udp_bound(void) {
     return found;
 }
 
+static int read_module_version_code(const char *prop_path) {
+    FILE *mp = fopen(prop_path, "r");
+    if (!mp) return 0;
+    int vcode = 0;
+    char line[256];
+    while (fgets(line, sizeof(line), mp)) {
+        if (strncmp(line, "versionCode=", 12) == 0) {
+            vcode = atoi(line + 12);
+            break;
+        }
+    }
+    fclose(mp);
+    return vcode;
+}
+
 static int detect_sf_mod_version(void) {
     bool mounted = false;
     FILE *fp = fopen("/proc/mounts", "r");
@@ -401,18 +418,22 @@ static int detect_sf_mod_version(void) {
         fclose(fp);
     }
     if (!mounted) return 0;
-    FILE *mp = fopen("/data/adb/modules/xreal_spaceflinger_mods/module.prop", "r");
-    if (!mp) return 0;
-    int vcode = 0;
-    char line[256];
-    while (fgets(line, sizeof(line), mp)) {
-        if (strncmp(line, "versionCode=", 12) == 0) {
-            vcode = atoi(line + 12);
-            break;
-        }
+    static const char *const kModProps[] = {
+        "/data/adb/modules/aurahacks_suite/module.prop",
+        "/data/adb/modules/xreal_aurahacks_suite/module.prop",
+        "/data/adb/modules/aura_spatial_mouse/module.prop",
+        "/data/adb/modules/aura_curved_panels/module.prop",
+        "/data/adb/modules/xreal_spaceflinger_mods/module.prop",
+    };
+    for (size_t i = 0; i < sizeof(kModProps) / sizeof(kModProps[0]); i++) {
+        int vc = read_module_version_code(kModProps[i]);
+        if (vc > 0) return vc;
     }
-    fclose(mp);
-    return vcode;
+    if (access("/data/adb/aurahacks/aurahacks-patcher", X_OK) == 0 ||
+        access("/data/adb/aurahacks/patch_status.json", R_OK) == 0) {
+        return 400;
+    }
+    return 0;
 }
 
 static bool detect_sf_fov_hook_active(void) {
@@ -604,15 +625,22 @@ static void handle_head_delta(int hdx, int hdy) {
 static void run_shell_bg(const char *cmd) {
     pid_t pid = fork();
     if (pid == 0) {
-        int dn = open("/dev/null", O_RDWR);
-        if (dn >= 0) {
-            dup2(dn, 0);
-            dup2(dn, 1);
-            dup2(dn, 2);
-            if (dn > 2) close(dn);
+        pid_t gp = fork();
+        if (gp == 0) {
+            int dn = open("/dev/null", O_RDWR);
+            if (dn >= 0) {
+                dup2(dn, 0);
+                dup2(dn, 1);
+                dup2(dn, 2);
+                if (dn > 2) close(dn);
+            }
+            execl("/system/bin/sh", "sh", "-c", cmd, (char *)NULL);
+            _exit(127);
         }
-        execl("/system/bin/sh", "sh", "-c", cmd, (char *)NULL);
-        _exit(127);
+        _exit(0);
+    } else if (pid > 0) {
+        int st = 0;
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
     }
 }
 
@@ -857,6 +885,49 @@ static void send_client_line(const char *line) {
         }
     }
     pthread_mutex_unlock(&g_cli_mu);
+}
+
+static void send_client_line_reliable(const char *line) {
+    size_t len = strlen(line);
+    size_t sent = 0;
+    int retries = 0;
+    while (sent < len && retries < 100) {
+        pthread_mutex_lock(&g_cli_mu);
+        if (g_cli_fd < 0) {
+            pthread_mutex_unlock(&g_cli_mu);
+            return;
+        }
+        ssize_t w = send(g_cli_fd, line + sent, len - sent, MSG_NOSIGNAL | MSG_DONTWAIT);
+        if (w > 0) {
+            sent += (size_t)w;
+            while (sent < len && retries < 100) {
+                usleep(1000);
+                retries++;
+                w = send(g_cli_fd, line + sent, len - sent, MSG_NOSIGNAL | MSG_DONTWAIT);
+                if (w > 0) {
+                    sent += (size_t)w;
+                } else if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+                    continue;
+                } else {
+                    close(g_cli_fd);
+                    g_cli_fd = -1;
+                    break;
+                }
+            }
+            pthread_mutex_unlock(&g_cli_mu);
+            return;
+        }
+        if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+            pthread_mutex_unlock(&g_cli_mu);
+            usleep(2000);
+            retries++;
+            continue;
+        }
+        close(g_cli_fd);
+        g_cli_fd = -1;
+        pthread_mutex_unlock(&g_cli_mu);
+        return;
+    }
 }
 
 static void send_gesture_event(int gest_id, const char *label) {
@@ -3430,6 +3501,390 @@ static void send_laser_pose_udp(float yaw_rad, float pitch_rad, bool active, boo
     }
 }
 
+// ---------------- OTA Guardian & Self-Update Worker Engine ----------------
+
+#define OTA_PATCHER_BIN   "/data/adb/aurahacks/aurahacks-patcher"
+#define OTA_KSUD_BIN      "/data/adb/ksud"
+#define UPD_PREFIX_TMP    "/data/local/tmp/aurahacks_upd_"
+#define UPD_PREFIX_CACHE  "/data/user/0/com.xreal.aurahacks/cache/"
+#define UPD_STAGE_APK     "/data/local/tmp/aurahacks_upd_stage.apk"
+
+static pthread_mutex_t g_ota_mu = PTHREAD_MUTEX_INITIALIZER;
+static bool g_ota_status_busy = false;
+static bool g_ota_prepare_busy = false;
+static bool g_self_update_busy = false;
+
+static bool spawn_detached_worker(void *(*fn)(void *), void *arg) {
+    pthread_attr_t attr;
+    if (pthread_attr_init(&attr) != 0) return false;
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_t tid;
+    int rc = pthread_create(&tid, &attr, fn, arg);
+    pthread_attr_destroy(&attr);
+    return rc == 0;
+}
+
+static void ota_sanitize_single_line(char *s) {
+    if (!s) return;
+    for (char *p = s; *p; p++) {
+        if (*p == '\r' || *p == '\n' || *p == '\t') *p = ' ';
+    }
+    size_t len = strlen(s);
+    while (len > 0 && s[len - 1] == ' ') {
+        s[--len] = '\0';
+    }
+    size_t lead = 0;
+    while (s[lead] == ' ') lead++;
+    if (lead > 0) {
+        memmove(s, s + lead, len - lead + 1);
+    }
+}
+
+static void ota_json_escape(const char *in, char *out, size_t out_cap) {
+    if (!out || out_cap == 0) return;
+    size_t o = 0;
+    if (!in) {
+        out[0] = '\0';
+        return;
+    }
+    for (const unsigned char *p = (const unsigned char *)in; *p && o + 2 < out_cap; p++) {
+        unsigned char c = *p;
+        if (c == '"' || c == '\\') {
+            if (o + 3 >= out_cap) break;
+            out[o++] = '\\';
+            out[o++] = (char)c;
+        } else if (c < 0x20) {
+            out[o++] = ' ';
+        } else {
+            out[o++] = (char)c;
+        }
+    }
+    out[o] = '\0';
+}
+
+static int run_execv_capture(char *const argv[], char *out, size_t out_cap,
+                             bool merge_stderr, int *exit_code) {
+    if (out && out_cap > 0) out[0] = '\0';
+    if (exit_code) *exit_code = -1;
+
+    int pfd[2];
+    if (pipe(pfd) != 0) return -1;
+    fcntl(pfd[0], F_SETFD, FD_CLOEXEC);
+    fcntl(pfd[1], F_SETFD, FD_CLOEXEC);
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pfd[0]);
+        close(pfd[1]);
+        return -1;
+    }
+    if (pid == 0) {
+        close(pfd[0]);
+        int dn = open("/dev/null", O_RDWR);
+        if (dn >= 0) {
+            dup2(dn, STDIN_FILENO);
+            if (!merge_stderr) dup2(dn, STDERR_FILENO);
+            if (dn > 2) close(dn);
+        }
+        dup2(pfd[1], STDOUT_FILENO);
+        if (merge_stderr) dup2(pfd[1], STDERR_FILENO);
+        close(pfd[1]);
+        execv(argv[0], argv);
+        _exit(127);
+    }
+
+    close(pfd[1]);
+    size_t used = 0;
+    char discard[256];
+    for (;;) {
+        ssize_t r;
+        if (out && out_cap > 1 && used < out_cap - 1) {
+            r = read(pfd[0], out + used, (out_cap - 1) - used);
+            if (r > 0) used += (size_t)r;
+        } else {
+            r = read(pfd[0], discard, sizeof(discard));
+        }
+        if (r == 0) break;
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+    }
+    close(pfd[0]);
+    if (out && out_cap > 0) out[used] = '\0';
+
+    int st = 0;
+    while (waitpid(pid, &st, 0) < 0) {
+        if (errno != EINTR) break;
+    }
+    if (exit_code) {
+        if (WIFEXITED(st)) *exit_code = WEXITSTATUS(st);
+        else if (WIFSIGNALED(st)) *exit_code = 128 + WTERMSIG(st);
+        else *exit_code = 1;
+    }
+    return 0;
+}
+
+static void run_ota_status_sync_and_send(void) {
+    if (access(OTA_PATCHER_BIN, X_OK) != 0) {
+        char slot[32] = "", build[128] = "", fp[192] = "";
+        char slot_e[64], build_e[256], fp_e[384];
+        panel_prop_get("ro.boot.slot_suffix", slot, sizeof(slot));
+        panel_prop_get("ro.build.display.id", build, sizeof(build));
+        panel_prop_get("ro.build.fingerprint", fp, sizeof(fp));
+        ota_json_escape(slot, slot_e, sizeof(slot_e));
+        ota_json_escape(build, build_e, sizeof(build_e));
+        ota_json_escape(fp, fp_e, sizeof(fp_e));
+        bool has_ksu = (access(OTA_KSUD_BIN, X_OK) == 0);
+        bool has_hid = (access("/dev/hidg0", F_OK) == 0 ||
+                        access("/config/usb_gadget/g1", F_OK) == 0);
+        char line[1024];
+        snprintf(line, sizeof(line),
+                 "OTA_JSON {\"patcher_installed\":false,\"active_slot\":\"%s\","
+                 "\"current_build\":\"%s\",\"current_fp\":\"%s\","
+                 "\"active_has_ksu\":%s,\"active_has_hid\":%s}\n",
+                 slot_e, build_e, fp_e,
+                 has_ksu ? "true" : "false", has_hid ? "true" : "false");
+        send_client_line_reliable(line);
+        return;
+    }
+
+    char *argv[] = { (char *)OTA_PATCHER_BIN, (char *)"ota-status", NULL };
+    char json[8192];
+    int ec = -1;
+    int r = run_execv_capture(argv, json, sizeof(json), false, &ec);
+    ota_sanitize_single_line(json);
+
+    char line[8320];
+    if (r == 0 && json[0] == '{') {
+        snprintf(line, sizeof(line), "OTA_JSON %s\n", json);
+    } else {
+        snprintf(line, sizeof(line),
+                 "OTA_JSON {\"patcher_installed\":true,\"error\":\"ota-status exit=%d\"}\n", ec);
+    }
+    send_client_line_reliable(line);
+}
+
+static void *ota_status_worker(void *arg) {
+    (void)arg;
+    run_ota_status_sync_and_send();
+    pthread_mutex_lock(&g_ota_mu);
+    g_ota_status_busy = false;
+    pthread_mutex_unlock(&g_ota_mu);
+    return NULL;
+}
+
+static void *ota_prepare_worker(void *arg) {
+    (void)arg;
+    if (access(OTA_PATCHER_BIN, X_OK) != 0) {
+        send_client_line_reliable(
+            "OTA_PREP_RES 0 {\"ok\":false,\"reason\":\"aurahacks-patcher not installed\"}\n");
+        pthread_mutex_lock(&g_ota_mu);
+        g_ota_prepare_busy = false;
+        pthread_mutex_unlock(&g_ota_mu);
+        return NULL;
+    }
+
+    char *argv[] = { (char *)OTA_PATCHER_BIN, (char *)"ota-prepare", NULL };
+    char json[4096];
+    int ec = -1;
+    int r = run_execv_capture(argv, json, sizeof(json), false, &ec);
+    ota_sanitize_single_line(json);
+    int ok = (r == 0 && ec == 0) ? 1 : 0;
+
+    char line[4256];
+    if (json[0] == '{') {
+        snprintf(line, sizeof(line), "OTA_PREP_RES %d %s\n", ok, json);
+    } else {
+        char esc[512];
+        ota_json_escape(json[0] ? json : "ota-prepare returned invalid output", esc, sizeof(esc));
+        snprintf(line, sizeof(line),
+                 "OTA_PREP_RES 0 {\"ok\":false,\"reason\":\"%s\"}\n", esc);
+    }
+    fprintf(stderr, "[aura_inputd] OTA_PREPARE done ok=%d ec=%d\n", ok, ec);
+    send_client_line_reliable(line);
+
+    // Refresh full OTA status right away so UI unlocks Reboot button when prepared=true
+    run_ota_status_sync_and_send();
+
+    pthread_mutex_lock(&g_ota_mu);
+    g_ota_prepare_busy = false;
+    pthread_mutex_unlock(&g_ota_mu);
+    return NULL;
+}
+
+static void *ota_reboot_worker(void *arg) {
+    (void)arg;
+    fprintf(stderr, "[aura_inputd] OTA_REBOOT executing svc power reboot\n");
+    usleep(120000);
+    char *argv1[] = { (char *)"/system/bin/svc", (char *)"power", (char *)"reboot", NULL };
+    char out[256];
+    int ec = -1;
+    run_execv_capture(argv1, out, sizeof(out), true, &ec);
+    if (ec != 0) {
+        char *argv2[] = { (char *)"/system/bin/reboot", NULL };
+        run_execv_capture(argv2, out, sizeof(out), true, &ec);
+    }
+    return NULL;
+}
+
+static bool has_allowed_upd_prefix(const char *path) {
+    return strncmp(path, UPD_PREFIX_TMP, strlen(UPD_PREFIX_TMP)) == 0 ||
+           strncmp(path, UPD_PREFIX_CACHE, strlen(UPD_PREFIX_CACHE)) == 0;
+}
+
+static bool is_safe_update_path(const char *path, const char *required_ext) {
+    if (!path || !path[0]) return false;
+    size_t len = strlen(path);
+    if (len == 0 || len >= 256) return false;
+    if (!has_allowed_upd_prefix(path)) return false;
+    if (strstr(path, "..") != NULL || strstr(path, "//") != NULL) return false;
+    for (size_t i = 0; i < len; i++) {
+        char c = path[i];
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                  (c >= '0' && c <= '9') || c == '/' || c == '.' ||
+                  c == '_' || c == '-';
+        if (!ok) return false;
+    }
+    if (required_ext) {
+        size_t elen = strlen(required_ext);
+        if (len <= elen || strcmp(path + len - elen, required_ext) != 0) return false;
+    }
+    struct stat st;
+    if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode)) return false;
+    char resolved[PATH_MAX];
+    if (!realpath(path, resolved)) return false;
+    if (!has_allowed_upd_prefix(resolved)) return false;
+    return true;
+}
+
+static bool stage_file_to_tmp(const char *src_path, const char *dst_path) {
+    int in_fd = open(src_path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (in_fd < 0) return false;
+    unlink(dst_path);
+    int out_fd = open(dst_path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (out_fd < 0) {
+        close(in_fd);
+        return false;
+    }
+    uint8_t buf[16384];
+    bool ok = true;
+    for (;;) {
+        ssize_t r = read(in_fd, buf, sizeof(buf));
+        if (r == 0) break;
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            ok = false;
+            break;
+        }
+        size_t off = 0;
+        while (off < (size_t)r) {
+            ssize_t w = write(out_fd, buf + off, (size_t)r - off);
+            if (w < 0) {
+                if (errno == EINTR) continue;
+                ok = false;
+                break;
+            }
+            off += (size_t)w;
+        }
+        if (!ok) break;
+    }
+    if (ok) fchmod(out_fd, 0644);
+    close(out_fd);
+    close(in_fd);
+    if (!ok) unlink(dst_path);
+    return ok;
+}
+
+typedef struct {
+    char zip_path[256];
+    char apk_path[256];
+} SelfUpdateArgs;
+
+static void *self_update_worker(void *arg) {
+    SelfUpdateArgs *args = (SelfUpdateArgs *)arg;
+    bool has_zip = (strcmp(args->zip_path, "-") != 0 && strcmp(args->zip_path, "none") != 0);
+    bool has_apk = (strcmp(args->apk_path, "-") != 0 && strcmp(args->apk_path, "none") != 0);
+    char msg[512] = "";
+    int ok = 0;
+
+    if (!has_zip && !has_apk) {
+        snprintf(msg, sizeof(msg), "未指定更新包路径");
+        goto done;
+    }
+    if (has_zip && !is_safe_update_path(args->zip_path, ".zip")) {
+        snprintf(msg, sizeof(msg), "Suite ZIP 路径校验失败（非安全路径或文件不存在）");
+        goto done;
+    }
+    if (has_apk && !is_safe_update_path(args->apk_path, ".apk")) {
+        snprintf(msg, sizeof(msg), "APK 路径校验失败（非安全路径或文件不存在）");
+        goto done;
+    }
+
+    if (has_zip) {
+        if (access(OTA_KSUD_BIN, X_OK) != 0) {
+            snprintf(msg, sizeof(msg), "未检测到 /data/adb/ksud（安装 Suite 模块需要 KernelSU Root）");
+            goto done;
+        }
+        send_client_line_reliable("UPDATE_PROGRESS 正在安装 AuraHacks-Suite KernelSU 模块…\n");
+        char *argv[] = { (char *)OTA_KSUD_BIN, (char *)"module", (char *)"install", args->zip_path, NULL };
+        char out[1024];
+        int ec = -1;
+        int r = run_execv_capture(argv, out, sizeof(out), true, &ec);
+        ota_sanitize_single_line(out);
+        fprintf(stderr, "[aura_inputd] SELF_UPDATE ksud module install r=%d ec=%d out=%.160s\n", r, ec, out);
+        if (r != 0 || ec != 0) {
+            snprintf(msg, sizeof(msg), "ksud module install 失败 (exit %d): %.180s", ec, out);
+            goto done;
+        }
+    }
+
+    if (has_apk) {
+        const char *install_target = args->apk_path;
+        bool staged = false;
+        if (strncmp(args->apk_path, UPD_PREFIX_CACHE, strlen(UPD_PREFIX_CACHE)) == 0) {
+            if (!stage_file_to_tmp(args->apk_path, UPD_STAGE_APK)) {
+                snprintf(msg, sizeof(msg), "暂存 APK 到 /data/local/tmp 失败");
+                goto done;
+            }
+            install_target = UPD_STAGE_APK;
+            staged = true;
+        }
+        send_client_line_reliable("UPDATE_PROGRESS 正在覆盖安装 AuraHacks APK…\n");
+        char *argv[] = { (char *)"/system/bin/pm", (char *)"install", (char *)"-r", (char *)install_target, NULL };
+        char out[1024];
+        int ec = -1;
+        int r = run_execv_capture(argv, out, sizeof(out), true, &ec);
+        if (staged) unlink(UPD_STAGE_APK);
+        ota_sanitize_single_line(out);
+        fprintf(stderr, "[aura_inputd] SELF_UPDATE pm install r=%d ec=%d out=%.160s\n", r, ec, out);
+        if (r != 0 || ec != 0 || strstr(out, "Success") == NULL) {
+            snprintf(msg, sizeof(msg), "pm install 失败 (exit %d): %.180s", ec, out);
+            goto done;
+        }
+    }
+
+    ok = 1;
+    if (has_zip && has_apk) {
+        snprintf(msg, sizeof(msg), "AuraHacks-Suite 模块与 APK 均已更新完成（重启后生效新模块）");
+    } else if (has_zip) {
+        snprintf(msg, sizeof(msg), "AuraHacks-Suite 模块已更新完成（重启后生效）");
+    } else {
+        snprintf(msg, sizeof(msg), "AuraHacks APK 已更新完成");
+    }
+
+done:
+    ota_sanitize_single_line(msg);
+    char reply[600];
+    snprintf(reply, sizeof(reply), "UPDATE_RES %d %s\n", ok, msg);
+    send_client_line_reliable(reply);
+    free(args);
+    pthread_mutex_lock(&g_ota_mu);
+    g_self_update_busy = false;
+    pthread_mutex_unlock(&g_ota_mu);
+    return NULL;
+}
+
 static void handle_client_command(const char *line) {
     // High-frequency Air Mouse gyro delta: "M <dx> <dy>"
     if (line[0] == 'M' && line[1] == ' ') {
@@ -3981,6 +4436,88 @@ static void handle_client_command(const char *line) {
         return;
     }
 
+    if (strcmp(line, "OTA_STATUS") == 0) {
+        bool start = false;
+        pthread_mutex_lock(&g_ota_mu);
+        if (!g_ota_status_busy) {
+            g_ota_status_busy = true;
+            start = true;
+        }
+        pthread_mutex_unlock(&g_ota_mu);
+        if (start && !spawn_detached_worker(ota_status_worker, NULL)) {
+            pthread_mutex_lock(&g_ota_mu);
+            g_ota_status_busy = false;
+            pthread_mutex_unlock(&g_ota_mu);
+        }
+        return;
+    }
+
+    if (strcmp(line, "OTA_PREPARE") == 0) {
+        bool start = false;
+        pthread_mutex_lock(&g_ota_mu);
+        if (!g_ota_prepare_busy) {
+            g_ota_prepare_busy = true;
+            start = true;
+        }
+        pthread_mutex_unlock(&g_ota_mu);
+        if (!start) {
+            send_client_line_reliable(
+                "OTA_PREP_RES 0 {\"ok\":false,\"reason\":\"ota-prepare already in progress\"}\n");
+            return;
+        }
+        if (!spawn_detached_worker(ota_prepare_worker, NULL)) {
+            pthread_mutex_lock(&g_ota_mu);
+            g_ota_prepare_busy = false;
+            pthread_mutex_unlock(&g_ota_mu);
+            send_client_line_reliable(
+                "OTA_PREP_RES 0 {\"ok\":false,\"reason\":\"failed to spawn worker thread\"}\n");
+        }
+        return;
+    }
+
+    if (strcmp(line, "OTA_REBOOT") == 0) {
+        spawn_detached_worker(ota_reboot_worker, NULL);
+        return;
+    }
+
+    if (strncmp(line, "SELF_UPDATE ", 12) == 0) {
+        char zip_p[256] = "", apk_p[256] = "", extra[8] = "";
+        int n = sscanf(line + 12, "%255s %255s %7s", zip_p, apk_p, extra);
+        if (n != 2) {
+            send_client_line_reliable("UPDATE_RES 0 invalid SELF_UPDATE syntax\n");
+            return;
+        }
+        bool start = false;
+        pthread_mutex_lock(&g_ota_mu);
+        if (!g_self_update_busy) {
+            g_self_update_busy = true;
+            start = true;
+        }
+        pthread_mutex_unlock(&g_ota_mu);
+        if (!start) {
+            send_client_line_reliable("UPDATE_RES 0 更新任务正在进行中，请稍候\n");
+            return;
+        }
+        SelfUpdateArgs *args = (SelfUpdateArgs *)calloc(1, sizeof(SelfUpdateArgs));
+        if (!args) {
+            pthread_mutex_lock(&g_ota_mu);
+            g_self_update_busy = false;
+            pthread_mutex_unlock(&g_ota_mu);
+            send_client_line_reliable("UPDATE_RES 0 out of memory\n");
+            return;
+        }
+        snprintf(args->zip_path, sizeof(args->zip_path), "%s", zip_p);
+        snprintf(args->apk_path, sizeof(args->apk_path), "%s", apk_p);
+        if (!spawn_detached_worker(self_update_worker, args)) {
+            free(args);
+            pthread_mutex_lock(&g_ota_mu);
+            g_self_update_busy = false;
+            pthread_mutex_unlock(&g_ota_mu);
+            send_client_line_reliable("UPDATE_RES 0 failed to spawn update worker\n");
+        }
+        return;
+    }
+
     if (strncmp(line, "PING", 4) == 0) {
         send_client_line("PONG\n");
     }
@@ -4054,7 +4591,6 @@ int main(void) {
     signal(SIGINT, handle_sig);
     signal(SIGTERM, handle_sig);
     signal(SIGPIPE, SIG_IGN);
-    signal(SIGCHLD, SIG_IGN);
 
     g_umouse_fd = setup_uinput_mouse();
     g_ukbd_fd = setup_uinput_kbd();
