@@ -22,6 +22,7 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.Settings;
 import android.util.Log;
+import android.widget.Toast;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -314,6 +315,7 @@ public class AuraService extends Service implements SensorEventListener {
             cfgHandDisabled = disable;
             Prefs.putBool(this, Prefs.KEY_HAND_DISABLED, disable);
             enqueueCmd("HAND " + (disable ? 1 : 0));
+            overlayManager.showHandMuteToast(disable, false);
             mainHandler.postDelayed(this::notifyUi, 400);
         } else if (ACTION_SET_HZ.equals(action) && intent != null) {
             String hz = intent.getStringExtra(EXTRA_HZ_MODE);
@@ -1030,6 +1032,28 @@ public class AuraService extends Service implements SensorEventListener {
             mainHandler.post(() -> handleTempleCommand(keyCmd));
         } else if (line.startsWith("HAND_STATE ")) {
             mainHandler.postDelayed(this::notifyUi, 350);
+        } else if (line.startsWith("CLAP_MUTE ")) {
+            // Format: CLAP_MUTE <0|1> <dt_ms> <source: 1=clap, 2=prop/cli>
+            String[] p = line.split(" ");
+            if (p.length >= 2) {
+                final boolean muted = !"0".equals(p[1].trim());
+                final boolean fromClap = (p.length >= 4 && "1".equals(p[3].trim()));
+                lastGestureLabel = muted ? "手势追踪已关闭" : "手势追踪已开启";
+                mainHandler.post(() -> {
+                    playHapticTick();
+                    if (overlayManager != null) {
+                        overlayManager.showHandMuteToast(muted, fromClap);
+                        if (!overlayManager.canShowOverlay()) {
+                            Toast.makeText(
+                                    AuraService.this,
+                                    muted ? "手势追踪已关闭（双击拍手可恢复）" : "手势追踪已开启",
+                                    Toast.LENGTH_SHORT
+                            ).show();
+                        }
+                    }
+                });
+                notifyUi();
+            }
         } else if (line.startsWith("BATT_STAT ")) {
             // BATT_STAT <cap> <status> <batt_ma> <usb_ma> <temp_tenths> <bypass_en> <end_pct>
             String[] p = line.split(" ");

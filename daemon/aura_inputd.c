@@ -1349,6 +1349,7 @@ typedef struct {
 // ---------------- WiredMirror Desktop Control via USB HID (/dev/hidg0) ----------------
 #define WM_UDP_PORT     19838
 #define WM_PKT_MAGIC    0x41555241u
+#define CLAP_PKT_MAGIC  0x434C4150u  // "CLAP" (SpaceFlinger hand mute/unmute toast event)
 #define WM_HID_CONF     "/data/adb/aurahacks/wm_hid.conf"
 
 typedef struct {
@@ -1363,6 +1364,13 @@ typedef struct {
     float    scroll_x;
     float    scroll_y;
 } WmInputPacket;
+
+typedef struct {
+    uint32_t magic;       // CLAP_PKT_MAGIC ("CLAP")
+    uint32_t hand_muted;  // 0 = ON, 1 = MUTED
+    uint32_t dt_ms;       // inter-clap interval ms (0 for prop/CLI)
+    uint32_t source;      // 1 = clap gesture, 2 = prop/CLI
+} ClapEventPacket;
 
 static pthread_mutex_t g_wm_mu = PTHREAD_MUTEX_INITIALIZER;
 static int   g_wm_hid_enabled = 0;   // 1 = forward WiredMirror raycast/mouse to /dev/hidg0
@@ -1603,6 +1611,15 @@ static void handle_wm_udp_packet(const WmInputPacket *pkt, int64_t now) {
     g_wm_last_btns = btns;
     g_wm_last_pkt_ms = now;
     write_hidg_report(rep);
+}
+
+static void handle_clap_udp_packet(const ClapEventPacket *ev) {
+    int muted = ev->hand_muted ? 1 : 0;
+    fprintf(stderr, "[aura_inputd] SpaceFlinger hand_muted=%d dt=%ums src=%u\n",
+            muted, ev->dt_ms, ev->source);
+    char out[96];
+    snprintf(out, sizeof(out), "CLAP_MUTE %d %u %u\n", muted, ev->dt_ms, ev->source);
+    send_client_line(out);
 }
 
 static void tick_wm_hid_watchdog(int64_t now) {
@@ -2619,12 +2636,18 @@ int main(void) {
                 read_client_socket();
             }
             if (idx_wm >= 0 && (pfds[idx_wm].revents & POLLIN)) {
-                WmInputPacket pkt;
+                union {
+                    WmInputPacket   wm;
+                    ClapEventPacket clap;
+                    uint8_t         raw[64];
+                } upkt;
                 for (int burst = 0; burst < 16; burst++) {
-                    ssize_t r = recv(g_wm_udp_fd, &pkt, sizeof(pkt), MSG_DONTWAIT);
-                    if (r != (ssize_t)sizeof(pkt)) break;
-                    if (pkt.magic == WM_PKT_MAGIC) {
-                        handle_wm_udp_packet(&pkt, now);
+                    ssize_t r = recv(g_wm_udp_fd, &upkt, sizeof(upkt), MSG_DONTWAIT);
+                    if (r <= 0) break;
+                    if (r == (ssize_t)sizeof(WmInputPacket) && upkt.wm.magic == WM_PKT_MAGIC) {
+                        handle_wm_udp_packet(&upkt.wm, now);
+                    } else if (r == (ssize_t)sizeof(ClapEventPacket) && upkt.clap.magic == CLAP_PKT_MAGIC) {
+                        handle_clap_udp_packet(&upkt.clap);
                     }
                 }
             }
