@@ -27,6 +27,7 @@ public class MainActivity extends Activity {
 
     private TextView statusText;
     private TextView battTelemetryText;
+    private TextView panelSummaryText;
     private Switch handDisableSwitch;
     private Switch airMouseSwitch;
     private Button headFollowBtn;
@@ -67,6 +68,21 @@ public class MainActivity extends Activity {
         statusText.setTextSize(13f);
         statusText.setPadding(0, 0, 0, dp(14));
         root.addView(statusText);
+
+        // Section 0: SpaceFlinger v2.0 Curved Panel & Sharpness Quick Entry
+        LinearLayout secCurve = makeCard(root, "0. 空间曲面屏与 4K 超采样（已集成至系统控制中心磁贴「曲面与锐度」）");
+        panelSummaryText = new TextView(this);
+        panelSummaryText.setTextColor(Color.rgb(176, 212, 248));
+        panelSummaryText.setTextSize(12.5f);
+        panelSummaryText.setPadding(0, 0, 0, dp(8));
+        secCurve.addView(panelSummaryText);
+        Button openCurveBtn = makeButton("打开曲面与锐度浮层面板（含单窗口覆盖）", Color.rgb(2, 132, 199));
+        openCurveBtn.setOnClickListener(v -> {
+            Intent i = new Intent(this, AuraService.class);
+            i.setAction(AuraService.ACTION_SHOW_CURVE_PANEL);
+            startForegroundService(i);
+        });
+        secCurve.addView(openCurveBtn);
 
         // Section 1: Hand Gestures Kill-Switch (Mouse-Lock, preserves AirMouse/Touchpad!)
         LinearLayout secHand = makeCard(root, "1. 手势防误触开关（锁定空鼠/触控，不变头控光标）");
@@ -499,6 +515,15 @@ public class MainActivity extends Activity {
         statusText.setTextColor(daemonOk ? Color.rgb(129, 212, 250) : Color.rgb(255, 183, 77));
         if (battTelemetryText != null) {
             battTelemetryText.setText(AuraService.batteryTelemetry);
+        }
+        if (panelSummaryText != null) {
+            PanelState ps = AuraService.latestPanelState;
+            panelSummaryText.setText(String.format(Locale.US,
+                    "当前包裹强度: %s  |  生效范围: %s  |  超采样: %.1f×  |  单窗口规则: %d",
+                    PanelState.describeStrength(ps.strengthPct),
+                    PanelState.describeAspect(ps.minAspect),
+                    ps.supersample,
+                    ps.savedRules.size()));
         }
     }
 

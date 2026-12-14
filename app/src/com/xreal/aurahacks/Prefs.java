@@ -45,6 +45,10 @@ public final class Prefs {
     public static final String KEY_DIMMING_LEVELS = "dimming_levels";
     public static final String KEY_DIMMING_INDEX = "dimming_index";
 
+    public static final String KEY_CURVE_STRENGTH = "sf_curve_strength";
+    public static final String KEY_CURVE_MIN_ASPECT = "sf_curve_min_aspect";
+    public static final String KEY_PANEL_SUPERSAMPLE = "sf_panel_supersample";
+
     private static SharedPreferences sp(Context c) {
         return c.getSharedPreferences(NAME, Context.MODE_PRIVATE);
     }

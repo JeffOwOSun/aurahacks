@@ -32,6 +32,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -59,6 +60,16 @@ public class AuraService extends Service implements SensorEventListener {
     public static final String ACTION_SET_HZ = "com.xreal.aurahacks.SET_HZ";
     public static final String EXTRA_HZ_MODE = "hz_mode";
     public static final String ACTION_QUERY_BATT = "com.xreal.aurahacks.QUERY_BATT";
+    public static final String ACTION_SHOW_CURVE_PANEL = "com.xreal.aurahacks.SHOW_CURVE_PANEL";
+    public static final String ACTION_HIDE_CURVE_PANEL = "com.xreal.aurahacks.HIDE_CURVE_PANEL";
+    public static final String ACTION_PANEL_GET = "com.xreal.aurahacks.PANEL_GET";
+    public static final String ACTION_PANEL_SET = "com.xreal.aurahacks.PANEL_SET";
+    public static final String ACTION_PANEL_OV = "com.xreal.aurahacks.PANEL_OV";
+    public static final String EXTRA_PANEL_STRENGTH = "panel_strength";
+    public static final String EXTRA_PANEL_ASPECT = "panel_aspect";
+    public static final String EXTRA_PANEL_SS = "panel_ss";
+    public static final String EXTRA_PANEL_OV_KEY = "panel_ov_key";
+    public static final String EXTRA_PANEL_OV_VAL = "panel_ov_val";
     public static final String ACTION_STOP = "com.xreal.aurahacks.STOP";
 
     public static volatile boolean isRunning = false;
@@ -69,7 +80,64 @@ public class AuraService extends Service implements SensorEventListener {
     public static volatile boolean isFlipPaused = false;
     public static volatile String batteryTelemetry = "等待 Root 电池数据…";
     public static volatile String activeHzMode = "auto";
+    public static volatile PanelState latestPanelState = new PanelState();
     public static volatile Runnable onStatusChanged = null;
+    private static final CopyOnWriteArrayList<Runnable> panelListeners = new CopyOnWriteArrayList<>();
+    private static volatile AuraService activeInstance = null;
+
+    public static void addPanelListener(Runnable r) {
+        if (r != null && !panelListeners.contains(r)) panelListeners.add(r);
+    }
+
+    public static void removePanelListener(Runnable r) {
+        if (r != null) panelListeners.remove(r);
+    }
+
+    public static void requestPanelState(Context ctx) {
+        AuraService svc = activeInstance;
+        if (svc != null) {
+            svc.enqueueCmd("PANEL_GET");
+        } else if (ctx != null) {
+            Intent i = new Intent(ctx, AuraService.class);
+            i.setAction(ACTION_PANEL_GET);
+            try { ctx.startForegroundService(i); } catch (Throwable ignored) {}
+        }
+    }
+
+    public static void sendPanelGlobal(Context ctx, int strengthPct, float minAspect, float supersample) {
+        PanelState next = latestPanelState.copy();
+        next.strengthPct = Math.max(0, Math.min(150, strengthPct));
+        next.minAspect = minAspect;
+        next.supersample = supersample;
+        latestPanelState = next;
+        String cmd = PanelState.buildPanelSetCmd(strengthPct, minAspect, supersample);
+        AuraService svc = activeInstance;
+        if (svc != null) {
+            svc.enqueueCmd(cmd);
+        } else if (ctx != null) {
+            Intent i = new Intent(ctx, AuraService.class);
+            i.setAction(ACTION_PANEL_SET);
+            i.putExtra(EXTRA_PANEL_STRENGTH, strengthPct);
+            i.putExtra(EXTRA_PANEL_ASPECT, minAspect);
+            i.putExtra(EXTRA_PANEL_SS, supersample);
+            try { ctx.startForegroundService(i); } catch (Throwable ignored) {}
+        }
+        if (ctx != null) CurvedPanelTileService.requestRefresh(ctx);
+    }
+
+    public static void sendPanelOverride(Context ctx, String key, int overrideVal) {
+        String cmd = PanelState.buildPanelOvCmd(key, overrideVal);
+        AuraService svc = activeInstance;
+        if (svc != null) {
+            svc.enqueueCmd(cmd);
+        } else if (ctx != null) {
+            Intent i = new Intent(ctx, AuraService.class);
+            i.setAction(ACTION_PANEL_OV);
+            i.putExtra(EXTRA_PANEL_OV_KEY, key);
+            i.putExtra(EXTRA_PANEL_OV_VAL, overrideVal);
+            try { ctx.startForegroundService(i); } catch (Throwable ignored) {}
+        }
+    }
 
     // Empirically measured on XREAL Aura Android XR: 200 REL_X = 0.07396 rad -> 2704 counts/rad
     private static final float HEAD_COUNTS_PER_RAD = 2704.0f;
@@ -83,6 +151,8 @@ public class AuraService extends Service implements SensorEventListener {
     private AudioManager audioManager;
     private Vibrator vibrator;
     private OverlayManager overlayManager;
+    private CurvedPanelOverlayHost curveOverlayHost;
+    private final PanelState.StreamBuilder panelStream = new PanelState.StreamBuilder();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     // Gravity-compensated Air Mouse state (Puck IMU)
@@ -154,10 +224,12 @@ public class AuraService extends Service implements SensorEventListener {
     public void onCreate() {
         super.onCreate();
         isRunning = true;
+        activeInstance = this;
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
         overlayManager = new OverlayManager(this);
+        curveOverlayHost = new CurvedPanelOverlayHost(this);
 
         createNotifChannel();
         startForegroundCompat();
@@ -253,6 +325,24 @@ public class AuraService extends Service implements SensorEventListener {
             }
         } else if (ACTION_QUERY_BATT.equals(action)) {
             enqueueCmd("BATT_QUERY");
+        } else if (ACTION_SHOW_CURVE_PANEL.equals(action)) {
+            if (curveOverlayHost != null) curveOverlayHost.show();
+            enqueueCmd("PANEL_GET");
+        } else if (ACTION_HIDE_CURVE_PANEL.equals(action)) {
+            if (curveOverlayHost != null) curveOverlayHost.hide();
+        } else if (ACTION_PANEL_GET.equals(action)) {
+            enqueueCmd("PANEL_GET");
+        } else if (ACTION_PANEL_SET.equals(action) && intent != null) {
+            int s = intent.getIntExtra(EXTRA_PANEL_STRENGTH, 85);
+            float a = intent.getFloatExtra(EXTRA_PANEL_ASPECT, PanelState.ASPECT_16_10);
+            float ss = intent.getFloatExtra(EXTRA_PANEL_SS, 2.0f);
+            enqueueCmd(PanelState.buildPanelSetCmd(s, a, ss));
+        } else if (ACTION_PANEL_OV.equals(action) && intent != null) {
+            String k = intent.getStringExtra(EXTRA_PANEL_OV_KEY);
+            int v = intent.getIntExtra(EXTRA_PANEL_OV_VAL, -1);
+            if (k != null && !k.isEmpty()) {
+                enqueueCmd(PanelState.buildPanelOvCmd(k, v));
+            }
         }
         return START_STICKY;
     }
@@ -260,8 +350,10 @@ public class AuraService extends Service implements SensorEventListener {
     @Override
     public void onDestroy() {
         isRunning = false;
+        if (activeInstance == this) activeInstance = null;
         isDaemonConnected = false;
         alive.set(false);
+        if (curveOverlayHost != null) curveOverlayHost.hide();
         AuraAccessibilityService.onConnectionChanged = null;
         try {
             if (inputPointerObserver != null) {
@@ -832,6 +924,7 @@ public class AuraService extends Service implements SensorEventListener {
                     notifyUi();
                     pushAllConfigToDaemon();
                     enqueueCmd("RECENTER_CURSOR");
+                    enqueueCmd("PANEL_GET");
                     if (cfgHandDisabled) {
                         enqueueCmd("HAND 1");
                     }
@@ -950,6 +1043,32 @@ public class AuraService extends Service implements SensorEventListener {
         } else if (line.startsWith("HZ_STATE ")) {
             activeHzMode = line.substring(9).trim();
             notifyUi();
+        } else if (line.startsWith("PANEL_")) {
+            if (line.startsWith("PANEL_ACK ")) {
+                try {
+                    PanelState updated = latestPanelState.copy();
+                    updated.version = Integer.parseInt(line.substring(10).trim());
+                    latestPanelState = updated;
+                } catch (Throwable ignored) {}
+                notifyPanelListeners();
+            } else {
+                PanelState completed = panelStream.feedLine(line);
+                if (completed != null) {
+                    latestPanelState = completed;
+                    Prefs.putInt(this, Prefs.KEY_CURVE_STRENGTH, completed.strengthPct);
+                    Prefs.putFloat(this, Prefs.KEY_CURVE_MIN_ASPECT, completed.minAspect);
+                    Prefs.putFloat(this, Prefs.KEY_PANEL_SUPERSAMPLE, completed.supersample);
+                    notifyPanelListeners();
+                    CurvedPanelTileService.requestRefresh(this);
+                    notifyUi();
+                }
+            }
+        }
+    }
+
+    private void notifyPanelListeners() {
+        for (Runnable r : panelListeners) {
+            mainHandler.post(r);
         }
     }
 

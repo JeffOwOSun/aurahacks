@@ -34,6 +34,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -42,6 +43,8 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/system_properties.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -460,14 +463,19 @@ static void update_grabs(void) {
     }
 }
 
+static pthread_mutex_t g_cli_mu = PTHREAD_MUTEX_INITIALIZER;
+
 static void send_client_line(const char *line) {
-    if (g_cli_fd < 0) return;
-    size_t len = strlen(line);
-    ssize_t w = send(g_cli_fd, line, len, MSG_NOSIGNAL | MSG_DONTWAIT);
-    if (w < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
-        close(g_cli_fd);
-        g_cli_fd = -1;
+    pthread_mutex_lock(&g_cli_mu);
+    if (g_cli_fd >= 0) {
+        size_t len = strlen(line);
+        ssize_t w = send(g_cli_fd, line, len, MSG_NOSIGNAL | MSG_DONTWAIT);
+        if (w < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+            close(g_cli_fd);
+            g_cli_fd = -1;
+        }
     }
+    pthread_mutex_unlock(&g_cli_mu);
 }
 
 static void send_gesture_event(int gest_id, const char *label) {
@@ -1313,6 +1321,371 @@ static void apply_bypass_charging(int enable, int end_pct) {
     send_battery_status();
 }
 
+// ---------------- SpaceFlinger v2.0 Panel Curvature & Per-Window Override Engine ----------------
+
+#define PANEL_CONF_DIR  "/data/adb/aurahacks"
+#define PANEL_CONF_FILE "/data/adb/aurahacks/panel.conf"
+#define PANEL_OV_FILE   "/data/adb/aurahacks/panel_overrides.conf"
+#define MAX_PANEL_RULES 48
+#define MAX_PANEL_TASKS 32
+
+typedef struct {
+    char key[128]; // package name or "task:<id>"
+    int strength;  // 0 = force flat, 1..150 = custom wrap %
+} PanelRule;
+
+typedef struct {
+    int task_id;
+    int focused;
+    int visible;
+    int w;
+    int h;
+    int override_val; // -1 = auto, 0 = flat, 1..150 = custom
+    char pkg[128];
+} PanelTaskInfo;
+
+static pthread_mutex_t g_panel_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_panel_cv = PTHREAD_COND_INITIALIZER;
+static bool g_panel_need_send = false;
+static bool g_panel_need_sync = false;
+static bool g_panel_force_bump = false;
+static char g_last_ov1[96] = "";
+static char g_last_ov2[96] = "";
+
+static int panel_prop_get(const char *key, char *buf, size_t cap) {
+    char tmp[PROP_VALUE_MAX];
+    int n = __system_property_get(key, tmp);
+    if (n <= 0) {
+        if (cap > 0) buf[0] = '\0';
+        return 0;
+    }
+    snprintf(buf, cap, "%s", tmp);
+    return n;
+}
+
+static void panel_prop_set(const char *key, const char *val) {
+    if (__system_property_set(key, val) != 0) {
+        // Fallback if property service transiently busy
+        char cmd[256];
+        snprintf(cmd, sizeof(cmd), "setprop '%s' '%s'", key, val);
+        run_shell_bg(cmd);
+    }
+}
+
+static unsigned int panel_bump_ver(void) {
+    char buf[32];
+    unsigned int v = 1;
+    if (panel_prop_get("debug.aurahacks.panel_ver", buf, sizeof(buf)) > 0) {
+        unsigned long parsed = strtoul(buf, NULL, 10);
+        if (parsed > 0 && parsed < 0x7fffffffUL) v = (unsigned int)parsed;
+    }
+    v++;
+    snprintf(buf, sizeof(buf), "%u", v);
+    panel_prop_set("debug.aurahacks.panel_ver", buf);
+    return v;
+}
+
+static int load_panel_rules(PanelRule *rules, int max_rules) {
+    FILE *fp = fopen(PANEL_OV_FILE, "r");
+    if (!fp) return 0;
+    int count = 0;
+    char line[256];
+    while (count < max_rules && fgets(line, sizeof(line), fp)) {
+        char *eq = strchr(line, '=');
+        if (!eq) continue;
+        *eq = '\0';
+        char *k = line;
+        char *v = eq + 1;
+        while (*k == ' ' || *k == '\t') k++;
+        size_t kl = strlen(k);
+        while (kl > 0 && (k[kl - 1] == ' ' || k[kl - 1] == '\r' || k[kl - 1] == '\n')) k[--kl] = '\0';
+        if (kl == 0 || k[0] == '#') continue;
+        int sval = atoi(v);
+        if (sval < 0) sval = 0;
+        if (sval > 150) sval = 150;
+        snprintf(rules[count].key, sizeof(rules[count].key), "%s", k);
+        rules[count].strength = sval;
+        count++;
+    }
+    fclose(fp);
+    return count;
+}
+
+static int find_rule_strength(const PanelRule *rules, int count, const char *pkg, int task_id) {
+    if (pkg && pkg[0]) {
+        for (int i = 0; i < count; i++) {
+            if (strcmp(rules[i].key, pkg) == 0) return rules[i].strength;
+        }
+    }
+    if (task_id > 0) {
+        char tkey[32];
+        snprintf(tkey, sizeof(tkey), "task:%d", task_id);
+        for (int i = 0; i < count; i++) {
+            if (strcmp(rules[i].key, tkey) == 0) return rules[i].strength;
+        }
+    }
+    return -1;
+}
+
+static bool save_panel_rule_change(const char *key, const char *mode) {
+    if (!key || !key[0]) return false;
+    // Sanitize key: allow alphanumeric, '.', '_', '-', ':' only
+    for (const char *p = key; *p; p++) {
+        char c = *p;
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' || c == ':')) {
+            return false;
+        }
+    }
+    mkdir(PANEL_CONF_DIR, 0755);
+    PanelRule rules[MAX_PANEL_RULES];
+    int count = load_panel_rules(rules, MAX_PANEL_RULES);
+
+    bool remove_rule = (strcmp(mode, "auto") == 0 || strcmp(mode, "clear") == 0 || strcmp(mode, "-1") == 0);
+    int new_val = 0;
+    if (!remove_rule) {
+        if (strcmp(mode, "flat") == 0 || strcmp(mode, "off") == 0) {
+            new_val = 0;
+        } else {
+            new_val = atoi(mode);
+            if (new_val < 0) new_val = 0;
+            if (new_val > 150) new_val = 150;
+        }
+    }
+
+    int out_count = 0;
+    PanelRule out[MAX_PANEL_RULES];
+    bool replaced = false;
+    for (int i = 0; i < count; i++) {
+        if (strcmp(rules[i].key, key) == 0) {
+            if (!remove_rule && !replaced && out_count < MAX_PANEL_RULES) {
+                snprintf(out[out_count].key, sizeof(out[out_count].key), "%s", key);
+                out[out_count].strength = new_val;
+                out_count++;
+                replaced = true;
+            }
+        } else if (out_count < MAX_PANEL_RULES) {
+            out[out_count++] = rules[i];
+        }
+    }
+    if (!remove_rule && !replaced && out_count < MAX_PANEL_RULES) {
+        snprintf(out[out_count].key, sizeof(out[out_count].key), "%s", key);
+        out[out_count].strength = new_val;
+        out_count++;
+    }
+
+    char tmp_path[128];
+    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", PANEL_OV_FILE);
+    FILE *fp = fopen(tmp_path, "w");
+    if (!fp) return false;
+    for (int i = 0; i < out_count; i++) {
+        fprintf(fp, "%s=%d\n", out[i].key, out[i].strength);
+    }
+    fclose(fp);
+    rename(tmp_path, PANEL_OV_FILE);
+    return true;
+}
+
+static void save_panel_global_conf(int strength, float min_aspect, float supersample) {
+    mkdir(PANEL_CONF_DIR, 0755);
+    char tmp_path[128];
+    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", PANEL_CONF_FILE);
+    FILE *fp = fopen(tmp_path, "w");
+    if (!fp) return;
+    fprintf(fp, "strength=%d\nmin_aspect=%.2f\nsupersample=%.2f\n",
+            strength, min_aspect, supersample);
+    fclose(fp);
+    rename(tmp_path, PANEL_CONF_FILE);
+}
+
+static void restore_panel_global_conf_on_boot(void) {
+    char buf[32];
+    if (panel_prop_get("debug.aurahacks.panel_ver", buf, sizeof(buf)) > 0) {
+        return; // Already restored by KernelSU post-fs-data.sh
+    }
+    int strength = 85;
+    float min_aspect = 1.50f;
+    float supersample = 2.0f;
+    FILE *fp = fopen(PANEL_CONF_FILE, "r");
+    if (fp) {
+        char line[128];
+        while (fgets(line, sizeof(line), fp)) {
+            if (strncmp(line, "strength=", 9) == 0) strength = atoi(line + 9);
+            else if (strncmp(line, "min_aspect=", 11) == 0) min_aspect = (float)atof(line + 11);
+            else if (strncmp(line, "supersample=", 12) == 0) supersample = (float)atof(line + 12);
+        }
+        fclose(fp);
+    }
+    if (strength < 0) strength = 0;
+    if (strength > 150) strength = 150;
+    if (min_aspect < 0.0f) min_aspect = 0.0f;
+    if (supersample < 1.0f) supersample = 1.0f;
+    if (supersample > 3.0f) supersample = 3.0f;
+
+    char s1[16], s2[16], s3[16];
+    snprintf(s1, sizeof(s1), "%d", strength);
+    snprintf(s2, sizeof(s2), "%.2f", min_aspect);
+    snprintf(s3, sizeof(s3), "%.2f", supersample);
+    panel_prop_set("debug.aurahacks.curve_str", s1);
+    panel_prop_set("debug.aurahacks.curve_asp", s2);
+    panel_prop_set("debug.aurahacks.panel_ss", s3);
+    panel_prop_set("debug.aurahacks.panel_ver", "1");
+}
+
+static int query_home_space_tasks(PanelTaskInfo *tasks, int max_tasks,
+                                  const PanelRule *rules, int rule_count) {
+    FILE *fp = popen("am stack list 2>/dev/null", "r");
+    if (!fp) return 0;
+    int count = 0;
+    bool cur_is_home_space = false;
+    bool first_visible_assigned = false;
+    char line[1024];
+
+    while (fgets(line, sizeof(line), fp)) {
+        if (strstr(line, "RootTask id=") != NULL) {
+            cur_is_home_space = false;
+        }
+        if (strstr(line, "mComputedXrDesktopMode=home space") != NULL) {
+            cur_is_home_space = true;
+        }
+        char *tp = strstr(line, "taskId=");
+        if (tp && count < max_tasks) {
+            int tid = 0;
+            char pkg[128] = "";
+            if (sscanf(tp, "taskId=%d: %127[^/ \t\r\n]", &tid, pkg) == 2 && tid > 0) {
+                if (strcmp(pkg, "com.android.systemui") == 0) continue;
+                int l = 0, t = 0, r = 0, b = 0;
+                char *bp = strstr(tp, "bounds=[");
+                if (bp) sscanf(bp, "bounds=[%d,%d][%d,%d]", &l, &t, &r, &b);
+                int vis = (strstr(tp, "visible=true") != NULL) ? 1 : 0;
+                if (!cur_is_home_space && !vis) continue;
+
+                PanelTaskInfo *ti = &tasks[count++];
+                memset(ti, 0, sizeof(*ti));
+                ti->task_id = tid;
+                ti->visible = vis;
+                ti->focused = (vis && !first_visible_assigned) ? 1 : 0;
+                if (ti->focused) first_visible_assigned = true;
+                ti->w = (r > l) ? (r - l) : 0;
+                ti->h = (b > t) ? (b - t) : 0;
+                snprintf(ti->pkg, sizeof(ti->pkg), "%s", pkg);
+                ti->override_val = find_rule_strength(rules, rule_count, pkg, tid);
+            }
+        }
+    }
+    pclose(fp);
+    return count;
+}
+
+static void sync_and_maybe_send_panel_state(bool send_to_client, bool force_bump) {
+    PanelRule rules[MAX_PANEL_RULES];
+    int rule_count = load_panel_rules(rules, MAX_PANEL_RULES);
+    PanelTaskInfo tasks[MAX_PANEL_TASKS];
+    int task_count = query_home_space_tasks(tasks, MAX_PANEL_TASKS, rules, rule_count);
+
+    char ov1[96] = "";
+    char ov2[96] = "";
+    for (int i = 0; i < task_count; i++) {
+        if (tasks[i].override_val < 0) continue;
+        char pair[32];
+        snprintf(pair, sizeof(pair), "%d:%d", tasks[i].task_id, tasks[i].override_val);
+        size_t plen = strlen(pair);
+        if (ov1[0] == '\0') {
+            snprintf(ov1, sizeof(ov1), "%s", pair);
+        } else if (strlen(ov1) + 1 + plen <= 90) {
+            strcat(ov1, ",");
+            strcat(ov1, pair);
+        } else if (ov2[0] == '\0') {
+            snprintf(ov2, sizeof(ov2), "%s", pair);
+        } else if (strlen(ov2) + 1 + plen <= 90) {
+            strcat(ov2, ",");
+            strcat(ov2, pair);
+        }
+    }
+
+    bool changed = (strcmp(ov1, g_last_ov1) != 0) || (strcmp(ov2, g_last_ov2) != 0);
+    if (changed || force_bump) {
+        snprintf(g_last_ov1, sizeof(g_last_ov1), "%s", ov1);
+        snprintf(g_last_ov2, sizeof(g_last_ov2), "%s", ov2);
+        panel_prop_set("debug.aurahacks.curve_ov", ov1);
+        panel_prop_set("debug.aurahacks.curve_ov2", ov2);
+        panel_bump_ver();
+    }
+
+    if (send_to_client) {
+        char ver[32] = "1", str_s[32] = "85", asp_s[32] = "1.50", ss_s[32] = "2.0";
+        panel_prop_get("debug.aurahacks.panel_ver", ver, sizeof(ver));
+        panel_prop_get("debug.aurahacks.curve_str", str_s, sizeof(str_s));
+        panel_prop_get("debug.aurahacks.curve_asp", asp_s, sizeof(asp_s));
+        panel_prop_get("debug.aurahacks.panel_ss", ss_s, sizeof(ss_s));
+        if (!ver[0]) snprintf(ver, sizeof(ver), "1");
+        if (!str_s[0]) snprintf(str_s, sizeof(str_s), "85");
+        if (!asp_s[0]) snprintf(asp_s, sizeof(asp_s), "1.50");
+        if (!ss_s[0]) snprintf(ss_s, sizeof(ss_s), "2.0");
+
+        char line[320];
+        snprintf(line, sizeof(line), "PANEL_BEGIN %s %s %s %s\n", ver, str_s, asp_s, ss_s);
+        send_client_line(line);
+
+        for (int i = 0; i < rule_count; i++) {
+            snprintf(line, sizeof(line), "PANEL_RULE %s %d\n", rules[i].key, rules[i].strength);
+            send_client_line(line);
+        }
+        for (int i = 0; i < task_count; i++) {
+            snprintf(line, sizeof(line), "PANEL_TASK %d %d %d %d %d %d %s\n",
+                     tasks[i].task_id, tasks[i].focused, tasks[i].visible,
+                     tasks[i].w, tasks[i].h, tasks[i].override_val, tasks[i].pkg);
+            send_client_line(line);
+        }
+        send_client_line("PANEL_END\n");
+    }
+}
+
+static void trigger_panel_worker(bool send_to_client, bool force_bump) {
+    pthread_mutex_lock(&g_panel_mu);
+    if (send_to_client) g_panel_need_send = true;
+    if (force_bump) g_panel_force_bump = true;
+    g_panel_need_sync = true;
+    pthread_cond_signal(&g_panel_cv);
+    pthread_mutex_unlock(&g_panel_mu);
+}
+
+static void *panel_worker_main(void *arg) {
+    (void)arg;
+    restore_panel_global_conf_on_boot();
+    sync_and_maybe_send_panel_state(false, false);
+
+    while (g_running) {
+        pthread_mutex_lock(&g_panel_mu);
+        if (!g_panel_need_sync) {
+            struct timespec ts;
+            clock_gettime(CLOCK_REALTIME, &ts);
+            ts.tv_sec += 3;
+            pthread_cond_timedwait(&g_panel_cv, &g_panel_mu, &ts);
+        }
+        bool do_send = g_panel_need_send;
+        bool do_sync = g_panel_need_sync;
+        bool do_bump = g_panel_force_bump;
+        g_panel_need_send = false;
+        g_panel_need_sync = false;
+        g_panel_force_bump = false;
+        pthread_mutex_unlock(&g_panel_mu);
+
+        if (!g_running) break;
+
+        if (do_send || do_sync) {
+            sync_and_maybe_send_panel_state(do_send, do_bump);
+        } else {
+            // Periodic auto-sync ONLY when saved per-window rules exist (zero idle overhead otherwise)
+            struct stat st;
+            if (stat(PANEL_OV_FILE, &st) == 0 && st.st_size > 0) {
+                sync_and_maybe_send_panel_state(false, false);
+            }
+        }
+    }
+    return NULL;
+}
+
 static void handle_client_command(const char *line) {
     // High-frequency Air Mouse gyro delta: "M <dx> <dy>"
     if (line[0] == 'M' && line[1] == ' ') {
@@ -1438,6 +1811,51 @@ static void handle_client_command(const char *line) {
 
     if (strncmp(line, "BATT_QUERY", 10) == 0) {
         send_battery_status();
+        return;
+    }
+
+    // SpaceFlinger v2.0 live panel controls (zero-fork property updates + async task sync)
+    if (strncmp(line, "PANEL_GET", 9) == 0) {
+        trigger_panel_worker(true, false);
+        return;
+    }
+    if (strncmp(line, "PANEL_SYNC", 10) == 0) {
+        trigger_panel_worker(false, false);
+        return;
+    }
+    if (strncmp(line, "PANEL_SET ", 10) == 0) {
+        int str_pct = 85;
+        float min_asp = 1.50f, ss = 2.0f;
+        if (sscanf(line + 10, "%d %f %f", &str_pct, &min_asp, &ss) == 3) {
+            if (str_pct < 0) str_pct = 0;
+            if (str_pct > 150) str_pct = 150;
+            if (min_asp < 0.0f) min_asp = 0.0f;
+            if (min_asp > 5.0f) min_asp = 5.0f;
+            if (ss < 1.0f) ss = 1.0f;
+            if (ss > 3.0f) ss = 3.0f;
+            char s1[16], s2[16], s3[16];
+            snprintf(s1, sizeof(s1), "%d", str_pct);
+            snprintf(s2, sizeof(s2), "%.2f", min_asp);
+            snprintf(s3, sizeof(s3), "%.2f", ss);
+            panel_prop_set("debug.aurahacks.curve_str", s1);
+            panel_prop_set("debug.aurahacks.curve_asp", s2);
+            panel_prop_set("debug.aurahacks.panel_ss", s3);
+            unsigned int v = panel_bump_ver();
+            save_panel_global_conf(str_pct, min_asp, ss);
+            char ack[48];
+            snprintf(ack, sizeof(ack), "PANEL_ACK %u\n", v);
+            send_client_line(ack);
+        }
+        return;
+    }
+    if (strncmp(line, "PANEL_OV ", 9) == 0) {
+        char key[128] = "", mode[32] = "";
+        if (sscanf(line + 9, "%127s %31s", key, mode) == 2) {
+            if (save_panel_rule_change(key, mode)) {
+                fprintf(stderr, "[aura_inputd] PANEL_OV %s -> %s\n", key, mode);
+                trigger_panel_worker(true, true);
+            }
+        }
         return;
     }
 
@@ -1591,6 +2009,11 @@ int main(void) {
 
     fprintf(stderr, "[aura_inputd] Ready on 127.0.0.1:%d (tp_fd=%d, kb_fd=%d, gpio_fd=%d, volup_fd=%d)\n",
             SERVER_PORT, g_tp_fd, g_kb_fd, g_puck_gpio_fd, g_puck_volup_fd);
+
+    pthread_t panel_tid;
+    if (pthread_create(&panel_tid, NULL, panel_worker_main, NULL) == 0) {
+        pthread_detach(panel_tid);
+    }
 
     int64_t last_rescan = now_ms();
 

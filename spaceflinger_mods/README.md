@@ -1,40 +1,63 @@
-# SpaceFlinger 4K Panel Supersampling & Native Curved Ultrawide Panels (`xreal_spaceflinger_mods`)
+# XREAL Aura SpaceFlinger v2.0: Adaptive Curved Panels, Per-Window Overrides & 4K Supersampling
 
-Fixes Android XR Home Space's blurry 2D panel precomposition (the well-known Project Moohan / XREAL Aura low-res 2D UI mosaic issue) **and** unlocks **native cylindrical curved ultrawide panels right inside Home Space** — preserving full multi-window support and pixel-accurate curved raycast hit-testing.
+Zero-brick KernelSU module (`xreal_spaceflinger_mods` v2.0) that patches `/system_ext/lib64/libspaceflinger_jni_vulkan.so` **in-place via bind-mount** (no `/system_ext` flashing, no AVB tampering, zero vendor binaries committed to this repo).
 
-> **Zero Proprietary Blobs & Zero-Brick**: No Google/XREAL `.so` binaries are redistributed here. `build_spaceflinger_mods.py` pulls your own Puck's stock `/system_ext/lib64/libspaceflinger_jni_vulkan.so`, injects the 1,010-byte freestanding ARM64 hook cave compiled from [`sf_hooks.c`](sf_hooks.c) into the unused zero-padded RX page tail (`0x4cd9a30..0x4cda000`), and packages a KernelSU bind-mount module with instant rollback.
+## Features
 
----
+1. **Adaptive Distance & Size Curvature Engine (`0% ~ 150%` Wrap Strength)**
+   - Reverse-engineered from `libspaceflinger_jni_vulkan.so` and live `dumpsys spf_cpm`: Android XR Home Space moves windows via `space-transform-task-<id>` (`NodeDistanceScaler`), applying **both** 3D translation ($D = \|P_{\text{panel}} - P_{\text{eye}}\|$) and uniform `Node` scale $S$. `PanelRenderer` lives on `window-task-<id>` (local meters $w_m, h_m$), while `PanelCollider` lives on child surfaces whose `worldScale` holds world half-extents $(W_{\text{world}}/2,\; H_{\text{world}}/2,\; 0.5 S)$.
+   - Intuitive **Wrap Strength (`0% ~ 150%`)**:
+     - `0%` = flat (stock `CreateSplitPanelMesh`)
+     - `100%` = eye-centered equidistant cylinder ($R_{\text{world}} \approx D$)
+     - `>100%` (up to `150%`) = tighter immersive wrap ($R_{\text{world}} \approx D / 1.5$)
+   - Smoothstep width fade-in across $W_{\text{world}} \in [0.40\text{m}, 1.05\text{m}]$ so small captions/dialogs stay flat, automatic max total wrap angle clamp ($\le 135^\circ$) to prevent over-curling, and **bit-exact synchronization** between `PanelRenderer` (`R_local = R_world / S`) and `PanelCollider` (`curvature = 1 / R_world`).
 
-## What It Fixes (Disassembly-Verified)
+2. **Per-Window Independent Overrides & Live Hot-Reload**
+   - Resolves `TaskId` directly from Impress `Node` names (`window-task-<id>` at `NodeImpl + 0x50`) in both `PanelRenderer` and `PanelCollider` (walking parent chain and excluding `Caption` bars).
+   - Supports per-window `Auto` (follow global), `Force Flat` (`0%`), or `Custom` (`1% ~ 150%`, bypassing global aspect ratio filter).
+   - Hook 4 (`PanelRenderer::Update` @ `0x495b6d4`) polls SELinux-readable `debug.aurahacks.*` properties (`u:object_r:debug_prop:s0`) and rebuilds only changed panels live at runtime — **zero SystemUI restart, zero window resize hack**.
+   - Persisted across reboots via `/data/adb/aurahacks/panel.conf` and `/data/adb/aurahacks/panel_overrides.conf` (restored by `post-fs-data.sh` before SystemUI boots and auto-synced onto newly launched tasks by `aura_inputd`).
 
-1. **Why Home Space Panels Looked Blurry (`PrecompositedPanelController::Update` @ `0x486dd10`)**:
-   - Stock Android XR pre-composites every 2D app window (including high-res `SurfaceView` layers like `WiredMirrorGen3`'s `3440×1440` / `4K` stream or 4K YouTube video) into a flat 2D offscreen texture sized strictly to `root2DSurfaceBoundsInPixels` (e.g. `1892×792` by default — discarding ~70% of `3440×1440` pixels before 3D rendering!). Even when you lean closer to the window, you are magnifying that downsampled 2D bitmap.
-   - **Fix**: `aurahacks_calc_precomp_size` multiplies `CpmPanelCompositor`'s offscreen composition buffer (`outputBufferSize`) by `persist.aurahacks.panel_supersample` (default `2.0×`, clamped cleanly to `4096×4096` preserving aspect ratio) while keeping logical Android layout bounds (`rootSurfaceSize`) untouched. Default small `WiredMirrorGen3` (`1892×792`) renders into a **`3784×1584`** texture (100% native `3440×1440` pixels even without enlarging!), and 4K / YouTube / Chrome windows stay razor-sharp up close.
-2. **Native Cylindrical Curved Ultrawide Panels in Home Space (Route 1)**:
-   - **`PanelRenderer::UpdateMesh(int)` @ `0x495cc20`**: Replaces flat `CreateSplitPanelMesh` with Impress's built-in 100-segment cylindrical mesh generator `imp::MeshFactory::CreatePanel` (radius `R = persist.aurahacks.curve_radius`, default `1.8m` = 1800R) for wide Home Space panels (`aspect >= 1.85` & `width >= 0.65m`, so `21:9` / `32:9` ultrawide monitors curve automatically while regular `16:9` / `4:3` windows stay flat unless you set `xr-panel aspect all`).
-   - **`PanelCollider::HasIntersection` @ `0x48eefe8`**: Injects the exact matching curvature (`1.0f / R`) into `android::hasRayInputIntersection`, so gaze, hand-pinch, touchpad, and Air Mouse raycasts track the exact curved surface with zero offset.
+3. **2×–4K Panel Precomposition Supersampling**
+   - Hooks `PrecompositedPanelController::Update` @ `0x486dd10` with runtime tunable `1.0× ~ 3.0×` multiplier (clamped to `4096×4096`) to eliminate blurry 2D Home Space UI and ultrawide DP-In mirroring.
 
----
+4. **Android XR SystemUI Quick Settings Control Center (`曲面与锐度`)**
+   - Integrated via `CurvedPanelTileService` in `com.xreal.aurahacks` (placed at the front of `sysui_qs_tiles` alongside Wi-Fi / Bluetooth / Recenter).
+   - Tap opens a translucent frosted-glass floating sheet without leaving your active Home Space windows, offering live `0% ~ 150%` wrap slider + presets, aspect ratio scope (`仅超宽 / 含 16:10 / 全部`), active window Per-Window Override controls, and `1.0× ~ 3.0×` supersampling slider.
 
-## Build, Install & Runtime Tuning
+## Binary Patch Layout (`axrpuck` Android XR 14 `UXP4.261012.001.O5`)
+
+- **RW `.bss` extension**: Extends stock `PT_LOAD[4]` (`vaddr=0x4d37330`) `p_memsz` `0x11818 -> 0x12cd0` for 5 KB zero-init state at `0x4d48c00..0x4d4a000`.
+- **Appended RX segment**: Repurposes duplicate `PT_NOTE` (`0x318`, mirrored by `GNU_PROPERTY`) into a sorted 16 KB `PF_R|PF_X` `PT_LOAD[5]` at `vaddr=0x4d4a000`, `offset=align_up(eof, 0x1000)`.
+- **4 Hook Sites**:
+  - `0x486dd10` (`PrecompositedPanelController::Update`) -> `aurahacks_calc_precomp_size` (`0x4d4a000`)
+  - `0x495cc20` (`PanelRenderer::UpdateMesh(int)`) -> `aurahacks_panel_update_mesh` (`0x4d4a0a8`)
+  - `0x48eefe8` (`PanelCollider::HasIntersection`) -> `aurahacks_ray_intersect` (`0x4d4a0c0`)
+  - `0x495b6d4` (`PanelRenderer::Update`) -> `aurahacks_panel_update_hook` (`0x4d4a100`)
+
+## Build, Test & Install
 
 ```bash
-cd spaceflinger_mods
-python3 build_spaceflinger_mods.py --pull --install
-adb reboot
+# Run offline unit tests (zero vendor binaries needed)
+python3 -m unittest discover -s spaceflinger_mods -p "test_*.py" -v
+
+# Pull stock .so from your own rooted Puck, patch locally, and install via KernelSU
+python3 spaceflinger_mods/build_spaceflinger_mods.py --pull --install --serial <PUCK_SERIAL>
+
+# Optional: recompile sf_hooks.c from source with Android NDK clang + lld
+python3 spaceflinger_mods/build_spaceflinger_mods.py --ndk-bin <NDK_LLVM_BIN> --pull --install --serial <PUCK_SERIAL>
 ```
 
-Tune live at any time via **`xr-panel`** (no reboot required):
-```bash
-adb shell 'su -c "xr-panel status"'
-adb shell 'su -c "xr-panel supersample 2.0"'   # 1.0..3.0 or off (stock 1x)
-adb shell 'su -c "xr-panel curve 1.8"'         # 1800R curve (1.5 = tighter, 2.2 = gentler, off = flat)
-adb shell 'su -c "xr-panel aspect uw"'         # auto-curve 21:9/32:9 only (default 1.85)
-adb shell 'su -c "xr-panel aspect all"'        # curve all wide windows (including 16:9 4K & 16:10)
-```
+## CLI Usage (`xr-panel`)
 
-### Instant 1-Command Stock Recovery
 ```bash
-adb shell 'su -c "xr-panel restore-stock"'
+xr-panel status
+xr-panel strength 100                                       # 0..150% or off
+xr-panel aspect 16:10                                       # uw (1.85) | 16:10 (1.50) | all (0)
+xr-panel supersample 2.0                                    # 1.0..3.0x or off
+xr-panel override com.google.android.apps.vr.wiredmirror 130 # auto | flat | 0..150
+xr-panel override com.xreal.aurahacks flat
+xr-panel tasks
+xr-panel sync-tasks
+xr-panel restore-stock                                      # Instant revert to stock
 ```

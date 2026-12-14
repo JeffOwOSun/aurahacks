@@ -116,10 +116,11 @@ fi
 "${ADB[@]}" shell "settings put secure accessibility_enabled 1"
 echo "Enabled head-following HUD layer: $A11Y_SVC"
 
-# Prepend our two Quick Settings tiles if not already present
+# Prepend our Quick Settings tiles if not already present (alongside Wi-Fi / BT / Recenter)
 CUR_TILES="$("${ADB[@]}" shell settings get secure sysui_qs_tiles | tr -d '\r\n')"
 HAND_TILE="custom(${PKG}/.HandGestureTileService)"
 AIR_TILE="custom(${PKG}/.AirMouseTileService)"
+CURVE_TILE="custom(${PKG}/.CurvedPanelTileService)"
 NEW_TILES="$CUR_TILES"
 if [[ "$NEW_TILES" != *"$AIR_TILE"* ]]; then
   NEW_TILES="${AIR_TILE},${NEW_TILES}"
@@ -127,9 +128,12 @@ fi
 if [[ "$NEW_TILES" != *"$HAND_TILE"* ]]; then
   NEW_TILES="${HAND_TILE},${NEW_TILES}"
 fi
+if [[ "$NEW_TILES" != *"$CURVE_TILE"* ]]; then
+  NEW_TILES="${CURVE_TILE},${NEW_TILES}"
+fi
 if [[ "$NEW_TILES" != "$CUR_TILES" ]]; then
   "${ADB[@]}" shell "settings put secure sysui_qs_tiles '$NEW_TILES'"
-  echo "Added Quick Settings tiles: 手势开关, 空鼠增强"
+  echo "Added Quick Settings tiles: 曲面与锐度, 手势开关, 空鼠增强"
 fi
 
 echo "=== [5/6] Installing KernelSU Root auto-start service (/data/adb/service.d/99_aurahacks.sh) ==="

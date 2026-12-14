@@ -1,18 +1,46 @@
 /*
- * AuraHacks SpaceFlinger Native Hooks (ARM64, freestanding code cave @ 0x4cd9a30)
+ * AuraHacks SpaceFlinger Native Hooks v2.0 (ARM64 freestanding ELF64 extension)
  *
- * Linked directly at VA 0x4cd9a30 inside the unused RX page tail (0x4cd9a28..0x4cda000,
- * 1,496 zero bytes) of /system_ext/lib64/libspaceflinger_jni_vulkan.so (and libspaceflinger_jni.so).
+ * Linked directly into appended 16 KB RX PT_LOAD @ VA 0x4d4a000 with 5 KB zero-init
+ * RW .bss @ VA 0x4d48c00 (extending stock PT_LOAD[4] p_memsz) in
+ * /system_ext/lib64/libspaceflinger_jni_vulkan.so.
  *
- * Runtime Android system properties (instant toggle via `setprop`, no reboot needed):
- *   persist.aurahacks.panel_supersample  (default "2.0"): 2D precomposition resolution multiplier
- *                                        (1.0 = stock, 2.0 = 2x up to 4096x4096, fixes blurry 2D UI & 3440x1440/4K!)
- *   persist.aurahacks.curve_radius       (default "1.8"): cylindrical curve radius in meters (0 = flat/off, 1.5 = 1500R, 1.8 = 1800R)
- *   persist.aurahacks.curve_min_aspect   (default "1.85"): minimum panel width/height aspect to auto-curve
- *                                        (1.85 curves 21:9 & 32:9 ultrawide only; 0 curves all wide Home Space panels)
+ * Runtime Android system properties in `debug.aurahacks.*` (u:object_r:debug_prop:s0,
+ * natively readable by com.android.systemui `platform_app` under Enforcing SELinux;
+ * persisted across reboots via /data/adb/aurahacks/panel.conf + KernelSU boot restore):
+ *   debug.aurahacks.panel_ver   (int)   : monotonic config generation counter (bumped on every change)
+ *   debug.aurahacks.panel_ss    (float) : 2D precomposition supersampling multiplier (1.0..3.0, default 2.0, max 4096x4096)
+ *   debug.aurahacks.curve_str   (float) : global wrap strength % (0 = flat, 100 = eye-centered R == D, up to 150)
+ *   debug.aurahacks.curve_asp   (float) : minimum aspect ratio for Auto mode (1.85 = ultrawide, 1.50 = 16:10+, 0 = all)
+ *   debug.aurahacks.curve_ov    (str)   : per-window overrides "taskId:strength,taskId:strength,..." (0 = force flat)
+ *   debug.aurahacks.curve_ov2   (str)   : optional overflow per-window overrides
  */
 
 #include <stdint.h>
+
+#define MAX_OVERRIDES      32
+#define MAX_TRACKED_PANELS 32
+
+#define CLOCK_MONOTONIC    1
+#define ANDROID_LOG_INFO   4
+
+/* Adaptive curvature geometry constants */
+#define MIN_WORLD_W_M      0.40f
+#define FULL_WORLD_W_M     1.05f
+#define MIN_WORLD_H_M      0.14f
+#define MIN_DIST_M         0.45f
+#define MAX_DIST_M         6.00f
+#define DEFAULT_DIST_M     1.50f
+#define MIN_RADIUS_M       0.35f
+#define MAX_RADIUS_M       35.0f
+/* Max total horizontal arc angle = 135 deg = 2.3561945 rad -> R_min = W / 2.3561945 */
+#define MAX_ARC_RAD        2.3561945f
+
+#define POLL_INTERVAL_MS        50ULL
+#define DEPTH_CHECK_INTERVAL_MS 120ULL
+
+#define TASK_ID_UNKNOWN   (-1)
+#define TASK_ID_CAPTION   (-2)
 
 typedef struct {
     float x, y;
@@ -21,6 +49,23 @@ typedef struct {
 typedef struct {
     float x, y, z;
 } vec3f;
+
+typedef struct {
+    uint64_t entity;
+    void *node_impl;
+} NodeHandle;
+
+typedef struct {
+    uint64_t entity;
+    void *pool;
+    void *comp_ptr;
+    uint64_t gen;
+} CompHandle32;
+
+typedef struct {
+    int64_t tv_sec;
+    int64_t tv_nsec;
+} Timespec64;
 
 typedef struct {
     float w_m;
@@ -33,8 +78,7 @@ typedef struct {
     float corner_v;
 } SplitPanelMeshConfig;
 
-/* Exact imp::CreateQuadSettings layout verified from OpenXRSurfaceRenderer::UpdateMesh(int)
- * (0x4890c38..0x4890cf0) and imp::MeshFactory::CreatePanel (libImpress-jni-vulkan.so 0x14b124c). */
+/* Exact imp::CreateQuadSettings layout verified from OpenXRSurfaceRenderer::UpdateMesh(int) */
 typedef struct {
     float size_x;          /* +0x00 */
     float size_y;          /* +0x04 */
@@ -50,11 +94,41 @@ typedef struct {
     uint8_t has_corner;    /* +0x24 */
     uint8_t pad25[11];     /* +0x25..0x2f */
     uint32_t resolution;   /* +0x30 */
-    uint8_t rest[0x3c];    /* +0x34..0x6f (total 0x70 bytes, all zero) */
+    uint8_t rest[0x3c];    /* +0x34..0x6f (total 0x70 bytes) */
 } CreateQuadSettings;
 _Static_assert(sizeof(CreateQuadSettings) == 0x70, "CreateQuadSettings must be 0x70 bytes");
 
-/* External PLT symbols in libspaceflinger_jni[_vulkan].so (resolved via linker --defsym) */
+typedef struct {
+    int32_t task_id;
+    float strength_pct; /* 0.0 = force flat, 1..150 = custom wrap % */
+} OverrideEntry;
+
+typedef struct {
+    uint32_t entity_id;
+    int32_t task_id;
+    float built_r_local;
+    float built_r_world;
+    float w_world;
+    float h_world;
+    uint32_t last_ver;
+    uint8_t valid;
+    uint8_t pad[3];
+    uint64_t last_check_ms;
+} PanelCacheEntry;
+
+/* Zero-initialized RW state in extended PT_LOAD[4] .bss @ 0x4d48c00 */
+static uint8_t g_cfg_loaded;
+static uint32_t g_cfg_ver;
+static float g_supersample;
+static float g_strength_pct;
+static float g_min_aspect;
+static uint64_t g_last_poll_ms;
+static int32_t g_override_count;
+static OverrideEntry g_overrides[MAX_OVERRIDES];
+static PanelCacheEntry g_panels[MAX_TRACKED_PANELS];
+static uint32_t g_panel_evict_cursor;
+
+/* External PLT & local .text symbols resolved via ld.lld --defsym */
 extern int plt_property_get(const char *key, char *val);
 extern double plt_atof(const char *s);
 extern void plt_create_split_panel_mesh(void *factory, const SplitPanelMeshConfig *cfg);
@@ -64,6 +138,35 @@ extern int plt_has_ray_input_intersection(const void *ray, const void *world_tr,
                                           const vec3f *scale, float curvature,
                                           int arg3, float *out_u, float *out_v,
                                           void *out_pos, void *out_norm);
+extern NodeHandle plt_node_get_parent(const NodeHandle *nh);
+extern int plt_node_is_valid(const NodeHandle *nh);
+extern vec3f plt_node_get_world_pos(const NodeHandle *nh);
+extern vec3f plt_node_get_world_scale(const NodeHandle *nh);
+extern CompHandle32 plt_camera_mgr_get_camera(void *cam_mgr);
+extern uint64_t plt_mesh_get_prim_count(void *mesh_renderer);
+extern int plt_clock_gettime(int clk_id, Timespec64 *tp);
+extern int plt_log_print(int prio, const char *tag, const char *fmt, ...);
+extern void fn_panel_update_mesh_all(void *panel_renderer);
+
+static inline float fabsf_inline(float v) {
+    return v < 0.0f ? -v : v;
+}
+
+static inline float sqrtf_inline(float v) {
+    float out;
+    __asm__("fsqrt %s0, %s1" : "=w"(out) : "w"(v));
+    return out;
+}
+
+static uint64_t now_monotonic_ms(void) {
+    Timespec64 ts;
+    ts.tv_sec = 0;
+    ts.tv_nsec = 0;
+    if (plt_clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return 0;
+    }
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000LL);
+}
 
 static float read_prop_float(const char *key, float def_val) {
     char buf[96];
@@ -74,37 +177,381 @@ static float read_prop_float(const char *key, float def_val) {
     return (float)plt_atof(buf);
 }
 
-static float get_curve_radius(float w_m, float h_m) {
-    if (w_m < 0.65f || h_m < 0.15f) {
+static uint32_t read_prop_uint(const char *key, uint32_t def_val) {
+    char buf[96];
+    int n = plt_property_get(key, buf);
+    if (n <= 0 || buf[0] == '\0') {
+        return def_val;
+    }
+    uint32_t v = 0;
+    int has_digit = 0;
+    for (int i = 0; i < n && buf[i] != '\0'; ++i) {
+        char c = buf[i];
+        if (c >= '0' && c <= '9') {
+            v = v * 10u + (uint32_t)(c - '0');
+            has_digit = 1;
+        } else {
+            break;
+        }
+    }
+    return has_digit ? v : def_val;
+}
+
+static void parse_overrides_str(const char *s) {
+    if (!s || !s[0]) return;
+    int i = 0;
+    while (s[i] != '\0' && g_override_count < MAX_OVERRIDES) {
+        while (s[i] == ',' || s[i] == ';' || s[i] == ' ') ++i;
+        if (s[i] == '\0') break;
+
+        int32_t tid = 0;
+        int has_tid = 0;
+        while (s[i] >= '0' && s[i] <= '9') {
+            tid = tid * 10 + (int32_t)(s[i] - '0');
+            has_tid = 1;
+            ++i;
+        }
+        if (!has_tid || (s[i] != ':' && s[i] != '=')) {
+            while (s[i] != '\0' && s[i] != ',' && s[i] != ';') ++i;
+            continue;
+        }
+        ++i; /* skip ':' or '=' */
+
+        float val = 0.0f;
+        int has_val = 0;
+        while (s[i] >= '0' && s[i] <= '9') {
+            val = val * 10.0f + (float)(s[i] - '0');
+            has_val = 1;
+            ++i;
+        }
+        if (s[i] == '.') {
+            ++i;
+            float frac = 0.1f;
+            while (s[i] >= '0' && s[i] <= '9') {
+                val += (float)(s[i] - '0') * frac;
+                frac *= 0.1f;
+                has_val = 1;
+                ++i;
+            }
+        }
+        if (has_val && tid > 0) {
+            if (val < 0.0f) val = 0.0f;
+            if (val > 150.0f) val = 150.0f;
+            /* Update existing entry or append */
+            int updated = 0;
+            for (int k = 0; k < g_override_count; ++k) {
+                if (g_overrides[k].task_id == tid) {
+                    g_overrides[k].strength_pct = val;
+                    updated = 1;
+                    break;
+                }
+            }
+            if (!updated && g_override_count < MAX_OVERRIDES) {
+                g_overrides[g_override_count].task_id = tid;
+                g_overrides[g_override_count].strength_pct = val;
+                g_override_count++;
+            }
+        }
+        while (s[i] != '\0' && s[i] != ',' && s[i] != ';') ++i;
+    }
+}
+
+static void reload_config_now(uint32_t ver) {
+    float ss = read_prop_float("debug.aurahacks.panel_ss", 2.0f);
+    if (ss < 1.0f) ss = 1.0f;
+    if (ss > 3.0f) ss = 3.0f;
+
+    float str = read_prop_float("debug.aurahacks.curve_str", 85.0f);
+    if (str < 0.0f) str = 0.0f;
+    if (str > 150.0f) str = 150.0f;
+
+    float asp = read_prop_float("debug.aurahacks.curve_asp", 1.50f);
+    if (asp < 0.0f) asp = 0.0f;
+    if (asp > 5.0f) asp = 5.0f;
+
+    g_supersample = ss;
+    g_strength_pct = str;
+    g_min_aspect = asp;
+    g_override_count = 0;
+
+    char ov1[96];
+    if (plt_property_get("debug.aurahacks.curve_ov", ov1) > 0) {
+        parse_overrides_str(ov1);
+    }
+    char ov2[96];
+    if (plt_property_get("debug.aurahacks.curve_ov2", ov2) > 0) {
+        parse_overrides_str(ov2);
+    }
+
+    g_cfg_ver = ver;
+    g_cfg_loaded = 1;
+
+    plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                  "cfg v%u: str=%.0f%% asp=%.2f ss=%.2fx ov=%d",
+                  ver, (double)str, (double)asp, (double)ss, g_override_count);
+}
+
+static void ensure_config_fresh(uint64_t now_ms) {
+    if (!g_cfg_loaded) {
+        uint32_t ver = read_prop_uint("debug.aurahacks.panel_ver", 1u);
+        g_last_poll_ms = now_ms;
+        reload_config_now(ver);
+        return;
+    }
+    if (now_ms > 0 && (now_ms - g_last_poll_ms) < POLL_INTERVAL_MS) {
+        return;
+    }
+    g_last_poll_ms = now_ms;
+    uint32_t ver = read_prop_uint("debug.aurahacks.panel_ver", 1u);
+    if (ver != g_cfg_ver) {
+        reload_config_now(ver);
+    }
+}
+
+/* Read libc++ std::string at imp::NodeImpl + 0x50 (verified from PanelRenderer::Update @ 0x495b1b4) */
+static const char *node_get_name(const NodeHandle *nh, uint64_t *out_len) {
+    if (!nh || !nh->node_impl) {
+        *out_len = 0;
+        return 0;
+    }
+    const uint8_t *s = (const uint8_t *)nh->node_impl + 0x50;
+    uint8_t b0 = s[0];
+    if ((b0 & 1u) == 0u) {
+        *out_len = (uint64_t)(b0 >> 1);
+        return (const char *)(s + 1);
+    }
+    *out_len = *(const uint64_t *)(s + 8);
+    return *(const char *const *)(s + 16);
+}
+
+static int starts_with(const char *s, uint64_t len, const char *prefix, uint64_t plen) {
+    if (!s || len < plen) return 0;
+    for (uint64_t i = 0; i < plen; ++i) {
+        if (s[i] != prefix[i]) return 0;
+    }
+    return 1;
+}
+
+static int32_t parse_decimal_suffix(const char *s, uint64_t len, uint64_t off) {
+    if (!s || off >= len) return TASK_ID_UNKNOWN;
+    int32_t v = 0;
+    int has = 0;
+    for (uint64_t i = off; i < len; ++i) {
+        char c = s[i];
+        if (c >= '0' && c <= '9') {
+            v = v * 10 + (int32_t)(c - '0');
+            has = 1;
+        } else {
+            break;
+        }
+    }
+    return (has && v > 0) ? v : TASK_ID_UNKNOWN;
+}
+
+static int32_t parse_task_id_from_name(const char *name, uint64_t len) {
+    if (!name || len == 0) return TASK_ID_UNKNOWN;
+    if (starts_with(name, len, "Caption", 7)) {
+        return TASK_ID_CAPTION;
+    }
+    if (starts_with(name, len, "window-task-", 12)) {
+        return parse_decimal_suffix(name, len, 12);
+    }
+    if (starts_with(name, len, "space-transform-task-", 21)) {
+        return parse_decimal_suffix(name, len, 21);
+    }
+    if (starts_with(name, len, "space-root-task-", 16)) {
+        return parse_decimal_suffix(name, len, 16);
+    }
+    return TASK_ID_UNKNOWN;
+}
+
+static int32_t resolve_task_id(const NodeHandle *start_nh) {
+    if (!start_nh || !start_nh->node_impl) return TASK_ID_UNKNOWN;
+    NodeHandle cur = *start_nh;
+    for (int hop = 0; hop < 6; ++hop) {
+        uint64_t nlen = 0;
+        const char *name = node_get_name(&cur, &nlen);
+        int32_t tid = parse_task_id_from_name(name, nlen);
+        if (tid == TASK_ID_CAPTION && hop == 0) {
+            return TASK_ID_CAPTION;
+        }
+        if (tid > 0) {
+            return tid;
+        }
+        NodeHandle parent = plt_node_get_parent(&cur);
+        if (!parent.node_impl || !plt_node_is_valid(&parent)) {
+            break;
+        }
+        cur = parent;
+    }
+    return TASK_ID_UNKNOWN;
+}
+
+static int get_eye_world_pos(const NodeHandle *nh, vec3f *out_eye) {
+    if (!nh || !nh->node_impl) return 0;
+    void *base_view = *(void *const *)nh->node_impl;
+    if (!base_view) return 0;
+    void *const *vtable = *(void *const *const *)base_view;
+    if (!vtable) return 0;
+    typedef void *(*GetCamMgrFn)(void *);
+    GetCamMgrFn get_cm = (GetCamMgrFn)vtable[0x70 / 8];
+    if (!get_cm) return 0;
+    void *cam_mgr = get_cm(base_view);
+    if (!cam_mgr) return 0;
+    CompHandle32 cam_h = plt_camera_mgr_get_camera(cam_mgr);
+    if (!cam_h.comp_ptr) return 0;
+    NodeHandle cam_nh = *(const NodeHandle *)cam_h.comp_ptr;
+    if (!cam_nh.node_impl) return 0;
+    *out_eye = plt_node_get_world_pos(&cam_nh);
+    return 1;
+}
+
+static float compute_view_distance(const NodeHandle *nh) {
+    if (!nh || !nh->node_impl) return DEFAULT_DIST_M;
+    vec3f p = plt_node_get_world_pos(nh);
+    vec3f e;
+    if (!get_eye_world_pos(nh, &e)) {
+        return DEFAULT_DIST_M;
+    }
+    float dx = p.x - e.x;
+    float dy = p.y - e.y;
+    float dz = p.z - e.z;
+    float d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 < 0.01f) {
+        return DEFAULT_DIST_M;
+    }
+    float d = sqrtf_inline(d2);
+    if (d < MIN_DIST_M) d = MIN_DIST_M;
+    if (d > MAX_DIST_M) d = MAX_DIST_M;
+    return d;
+}
+
+static int lookup_override(int32_t task_id, float *out_strength) {
+    if (task_id <= 0) return 0;
+    for (int i = 0; i < g_override_count; ++i) {
+        if (g_overrides[i].task_id == task_id) {
+            *out_strength = g_overrides[i].strength_pct;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
+ * Adaptive curvature model (World Space):
+ *   strength_pct in [0, 150]:
+ *     0%   -> flat (returns 0.0f)
+ *     100% -> equidistant wrap centered at viewer's eyes (R_world == D)
+ *     150% -> strong immersive wrap (R_world == D / 1.5)
+ *   Smoothstep width fade-in across W_world in [0.40m, 1.05m] so narrow dialogs stay gentle/flat.
+ *   Max total horizontal wrap angle clamped at 135 deg (R_world >= W_world / 2.356).
+ */
+static float compute_world_radius(int32_t task_id, float w_world, float h_world, float dist_m) {
+    if (task_id == TASK_ID_CAPTION) {
         return 0.0f;
     }
-    float radius = read_prop_float("persist.aurahacks.curve_radius", 1.8f);
-    if (radius < 0.35f) {
+    if (w_world < MIN_WORLD_W_M || h_world < MIN_WORLD_H_M) {
         return 0.0f;
     }
-    float min_aspect = read_prop_float("persist.aurahacks.curve_min_aspect", 1.85f);
-    if (min_aspect > 0.0f && (w_m / h_m) < min_aspect) {
+
+    float strength = g_strength_pct;
+    int is_override = lookup_override(task_id, &strength);
+    if (is_override) {
+        if (strength <= 0.5f) {
+            return 0.0f; /* Force Flat override */
+        }
+    } else {
+        if (strength <= 0.5f) {
+            return 0.0f;
+        }
+        if (g_min_aspect > 0.0f && (w_world / h_world) < g_min_aspect) {
+            return 0.0f;
+        }
+    }
+
+    if (dist_m < MIN_DIST_M) dist_m = MIN_DIST_M;
+    if (dist_m > MAX_DIST_M) dist_m = MAX_DIST_M;
+
+    /* Smoothstep fade-in by physical world width */
+    float t = (w_world - MIN_WORLD_W_M) / (FULL_WORLD_W_M - MIN_WORLD_W_M);
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+    float fw = t * t * (3.0f - 2.0f * t);
+    if (is_override) {
+        /* Explicit per-window custom curve stays responsive even on medium-narrow windows */
+        fw = 0.35f + 0.65f * fw;
+    }
+
+    float eff = (strength * 0.01f) * fw;
+    if (eff < 0.01f) {
         return 0.0f;
     }
-    /* Clamp radius >= w_m / 2.2 so arc angle never exceeds ~126 deg */
-    float min_r = w_m * 0.46f;
-    if (radius < min_r) {
-        radius = min_r;
+
+    float r_world = dist_m / eff;
+    float r_min = w_world / MAX_ARC_RAD;
+    if (r_min < MIN_RADIUS_M) r_min = MIN_RADIUS_M;
+    if (r_world < r_min) {
+        r_world = r_min;
     }
-    return radius;
+    if (r_world > MAX_RADIUS_M) {
+        return 0.0f;
+    }
+    return r_world;
+}
+
+static PanelCacheEntry *find_or_alloc_panel_slot(uint32_t entity_id) {
+    for (int i = 0; i < MAX_TRACKED_PANELS; ++i) {
+        if (g_panels[i].valid && g_panels[i].entity_id == entity_id) {
+            return &g_panels[i];
+        }
+    }
+    for (int i = 0; i < MAX_TRACKED_PANELS; ++i) {
+        if (!g_panels[i].valid) {
+            g_panels[i].entity_id = entity_id;
+            return &g_panels[i];
+        }
+    }
+    uint32_t idx = g_panel_evict_cursor++ % MAX_TRACKED_PANELS;
+    g_panels[idx].valid = 0;
+    g_panels[idx].entity_id = entity_id;
+    return &g_panels[idx];
+}
+
+static float compute_panel_radii(const void *panel_renderer, float w_m, float h_m,
+                                 int32_t *out_task_id, float *out_w_world, float *out_h_world,
+                                 float *out_dist_m, float *out_scale, float *out_r_world) {
+    NodeHandle nh = *(const NodeHandle *)panel_renderer;
+    int32_t tid = resolve_task_id(&nh);
+    vec3f sc = plt_node_get_world_scale(&nh);
+    float s = fabsf_inline(sc.x);
+    if (s < 0.05f || s > 20.0f) s = 1.0f;
+
+    float w_world = w_m * s;
+    float h_world = h_m * s;
+    float dist_m = compute_view_distance(&nh);
+    float r_world = compute_world_radius(tid, w_world, h_world, dist_m);
+    float r_local = (r_world > 0.0f) ? (r_world / s) : 0.0f;
+
+    if (out_task_id) *out_task_id = tid;
+    if (out_w_world) *out_w_world = w_world;
+    if (out_h_world) *out_h_world = h_world;
+    if (out_dist_m) *out_dist_m = dist_m;
+    if (out_scale) *out_scale = s;
+    if (out_r_world) *out_r_world = r_world;
+    return r_local;
 }
 
 /*
  * HOOK 1: PrecompositedPanelController::Update @ 0x486dd10
  * Computes supersampled precomposition output buffer size (clamped to 4096x4096).
- * Returns packed (uint64_t)out_w | ((uint64_t)out_h << 32).
  */
 __attribute__((section(".text.entry_precomp"), used))
 uint64_t aurahacks_calc_precomp_size(int w, int h) {
     if (w <= 0 || h <= 0) {
         return 0;
     }
-    float mult = read_prop_float("persist.aurahacks.panel_supersample", 2.0f);
+    ensure_config_fresh(now_monotonic_ms());
+    float mult = g_supersample;
     if (mult < 1.0f) mult = 1.0f;
     if (mult > 3.0f) mult = 3.0f;
 
@@ -124,10 +571,10 @@ uint64_t aurahacks_calc_precomp_size(int w, int h) {
 
 /*
  * HOOK 2: PanelRenderer::UpdateMesh(int) @ 0x495cc20 (replaces `bl CreateSplitPanelMesh@plt`)
- * Naked entry shim moves ARM64 indirect return register x8 into x2 so Clang saves it cleanly
- * in a callee-saved register across all helper calls.
+ * Live caller regs at 0x495cc20: x0=factory, x1=cfg, x8=indirect_ret, x20=PanelRenderer* this, w19=submesh_idx.
  */
-static void aurahacks_panel_update_mesh_impl(void *factory, const SplitPanelMeshConfig *cfg, void *saved_x8)
+static void aurahacks_panel_update_mesh_impl(void *factory, const SplitPanelMeshConfig *cfg,
+                                             void *saved_x8, void *panel_renderer, int submesh_idx)
     __attribute__((used, noinline));
 
 __attribute__((section(".text.entry_mesh"), naked, used))
@@ -135,13 +582,44 @@ void aurahacks_panel_update_mesh(void) {
     __asm__ volatile(
         "bti c\n"
         "mov x2, x8\n"
+        "mov x3, x20\n"
+        "mov w4, w19\n"
         "b aurahacks_panel_update_mesh_impl\n"
     );
 }
 
-static void aurahacks_panel_update_mesh_impl(void *factory, const SplitPanelMeshConfig *cfg, void *saved_x8) {
-    float R = get_curve_radius(cfg->w_m, cfg->h_m);
-    if (R <= 0.0f) {
+static void aurahacks_panel_update_mesh_impl(void *factory, const SplitPanelMeshConfig *cfg,
+                                             void *saved_x8, void *panel_renderer, int submesh_idx) {
+    uint64_t now_ms = now_monotonic_ms();
+    ensure_config_fresh(now_ms);
+
+    int32_t tid = TASK_ID_UNKNOWN;
+    float w_world = 0.0f, h_world = 0.0f, dist_m = DEFAULT_DIST_M, scale = 1.0f, r_world = 0.0f;
+    float r_local = compute_panel_radii(panel_renderer, cfg->w_m, cfg->h_m,
+                                        &tid, &w_world, &h_world, &dist_m, &scale, &r_world);
+
+    if (submesh_idx == 0 && panel_renderer) {
+        uint32_t eid = *(const uint32_t *)panel_renderer;
+        PanelCacheEntry *slot = find_or_alloc_panel_slot(eid);
+        float prev_rw = slot->valid ? slot->built_r_world : -1.0f;
+        slot->task_id = tid;
+        slot->built_r_local = r_local;
+        slot->built_r_world = r_world;
+        slot->w_world = w_world;
+        slot->h_world = h_world;
+        slot->last_ver = g_cfg_ver;
+        slot->last_check_ms = now_ms;
+        slot->valid = 1;
+
+        if (fabsf_inline(prev_rw - r_world) > 0.03f && w_world >= MIN_WORLD_W_M) {
+            plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                          "mesh task=%d W=%.2fm H=%.2fm D=%.2fm S=%.2f -> Rw=%.2fm Rl=%.2fm",
+                          tid, (double)w_world, (double)h_world, (double)dist_m,
+                          (double)scale, (double)r_world, (double)r_local);
+        }
+    }
+
+    if (r_local <= 0.0f) {
         __asm__ volatile(
             "mov x8, %0\n"
             "mov x0, %1\n"
@@ -167,7 +645,7 @@ static void aurahacks_panel_update_mesh_impl(void *factory, const SplitPanelMesh
         qs.size_x = cfg->w_m;
         qs.size_y = cfg->h_m;
         qs.flip_uv = 1;
-        qs.radius = R;
+        qs.radius = r_local;
         qs.has_radius = 1;
         qs.resolution = 100;
     } else {
@@ -197,22 +675,162 @@ static void aurahacks_panel_update_mesh_impl(void *factory, const SplitPanelMesh
 
 /*
  * HOOK 3: PanelCollider::HasIntersection @ 0x48eefe8 (replaces `bl hasRayInputIntersection@plt`)
- * Injects matching curvature = 1.0f / R into ray-cylinder hit-testing whenever curvature == 0.
+ * Live caller reg x23 = PanelCollider* this; x0..x7 + s0 = args to hasRayInputIntersection.
+ * Preserves all 8 integer args verbatim and tail-calls plt_has_ray_input_intersection with exact curvature = 1/R_world.
  */
-__attribute__((section(".text.entry_collider"), used))
-int aurahacks_ray_intersect(const void *ray, const void *world_tr,
-                            const vec3f *scale, float curvature, int arg3,
-                            float *out_u, float *out_v,
-                            void *out_pos, void *out_norm) {
-    /* ARM64 AAPCS64 passes pointers/int in x0..x7 and float curvature in s0! */
-    if (curvature == 0.0f && scale != 0) {
-        float w_m = scale->x < 0.0f ? -scale->x : scale->x;
-        float h_m = scale->y < 0.0f ? -scale->y : scale->y;
-        float R = get_curve_radius(w_m, h_m);
-        if (R > 0.0f) {
-            curvature = 1.0f / R;
+static float aurahacks_collider_curvature(const void *collider, const vec3f *scale, float curvature)
+    __attribute__((used, noinline));
+
+__attribute__((section(".text.entry_collider"), naked, used))
+void aurahacks_ray_intersect(void) {
+    __asm__ volatile(
+        "bti c\n"
+        "stp x29, x30, [sp, #-0x50]!\n"
+        "stp x0, x1, [sp, #0x10]\n"
+        "stp x2, x3, [sp, #0x20]\n"
+        "stp x4, x5, [sp, #0x30]\n"
+        "stp x6, x7, [sp, #0x40]\n"
+        "mov x0, x23\n"
+        "mov x1, x2\n"
+        "bl aurahacks_collider_curvature\n"
+        "ldp x6, x7, [sp, #0x40]\n"
+        "ldp x4, x5, [sp, #0x30]\n"
+        "ldp x2, x3, [sp, #0x20]\n"
+        "ldp x0, x1, [sp, #0x10]\n"
+        "ldp x29, x30, [sp], #0x50\n"
+        "b plt_has_ray_input_intersection\n"
+    );
+}
+
+static float aurahacks_collider_curvature(const void *collider, const vec3f *scale, float curvature) {
+    if (curvature != 0.0f || !scale || !collider) {
+        return curvature;
+    }
+
+    /* PanelCollider's node worldScale is HALF-EXTENTS (W_world/2, H_world/2, 0.5*S) */
+    float w_world = 2.0f * fabsf_inline(scale->x);
+    float h_world = 2.0f * fabsf_inline(scale->y);
+    if (w_world < MIN_WORLD_W_M || h_world < MIN_WORLD_H_M) {
+        return 0.0f;
+    }
+
+    ensure_config_fresh(now_monotonic_ms());
+
+    NodeHandle nh = *(const NodeHandle *)collider;
+    int32_t tid = resolve_task_id(&nh);
+    if (tid == TASK_ID_CAPTION) {
+        return 0.0f;
+    }
+
+    /* Prefer bit-exact R_world cached by PanelRenderer::UpdateMesh for this Task */
+    if (tid > 0) {
+        for (int i = 0; i < MAX_TRACKED_PANELS; ++i) {
+            if (g_panels[i].valid && g_panels[i].task_id == tid) {
+                float cw = g_panels[i].w_world;
+                float max_w = (cw > w_world) ? cw : w_world;
+                if (max_w > 0.01f && fabsf_inline(cw - w_world) <= 0.22f * max_w) {
+                    float rw = g_panels[i].built_r_world;
+                    return (rw > 0.0f) ? (1.0f / rw) : 0.0f;
+                }
+            }
         }
     }
-    return plt_has_ray_input_intersection(ray, world_tr, scale, curvature, arg3,
-                                          out_u, out_v, out_pos, out_norm);
+
+    /* Fallback: compute directly using identical world-space adaptive model */
+    float dist_m = compute_view_distance(&nh);
+    float r_world = compute_world_radius(tid, w_world, h_world, dist_m);
+    return (r_world > 0.0f) ? (1.0f / r_world) : 0.0f;
+}
+
+/*
+ * HOOK 4: PanelRenderer::Update(const FrameTime&) @ 0x495b6d4
+ * Replaces `bl MeshRenderer::GetPrimitiveCount@plt` (x0 = MeshRenderer*, x19 = PanelRenderer* this).
+ * Live hot-reloads any panel whose config version changed or whose adaptive depth/scale drifted > 2.5%.
+ */
+static uint64_t aurahacks_panel_update_impl(void *mesh_renderer, void *panel_renderer)
+    __attribute__((used, noinline));
+
+__attribute__((section(".text.entry_update"), naked, used))
+void aurahacks_panel_update_hook(void) {
+    __asm__ volatile(
+        "bti c\n"
+        "mov x1, x19\n"
+        "b aurahacks_panel_update_impl\n"
+    );
+}
+
+static uint64_t aurahacks_panel_update_impl(void *mesh_renderer, void *panel_renderer) {
+    if (!mesh_renderer) {
+        return 0;
+    }
+    uint64_t prims = plt_mesh_get_prim_count(mesh_renderer);
+    if (prims == 0 || !panel_renderer) {
+        return prims;
+    }
+
+    uint64_t now_ms = now_monotonic_ms();
+    ensure_config_fresh(now_ms);
+
+    float w_m = *(const float *)((const uint8_t *)panel_renderer + 0x1b4);
+    float h_m = *(const float *)((const uint8_t *)panel_renderer + 0x1b8);
+    if (w_m < 0.20f || h_m < 0.10f) {
+        return prims;
+    }
+
+    uint32_t eid = *(const uint32_t *)panel_renderer;
+    PanelCacheEntry *slot = find_or_alloc_panel_slot(eid);
+    int ver_changed = (!slot->valid) || (slot->last_ver != g_cfg_ver);
+    int depth_due = (now_ms == 0) || ((now_ms - slot->last_check_ms) >= DEPTH_CHECK_INTERVAL_MS);
+
+    if (!ver_changed && !depth_due) {
+        return prims;
+    }
+
+    int32_t tid = TASK_ID_UNKNOWN;
+    float w_world = 0.0f, h_world = 0.0f, dist_m = DEFAULT_DIST_M, scale = 1.0f, r_world = 0.0f;
+    float r_local = compute_panel_radii(panel_renderer, w_m, h_m,
+                                        &tid, &w_world, &h_world, &dist_m, &scale, &r_world);
+
+    int need_rebuild = 0;
+    if (!slot->valid) {
+        if (r_local > 0.0f) {
+            need_rebuild = 1;
+        } else {
+            slot->task_id = tid;
+            slot->built_r_local = 0.0f;
+            slot->built_r_world = 0.0f;
+            slot->w_world = w_world;
+            slot->h_world = h_world;
+            slot->last_ver = g_cfg_ver;
+            slot->last_check_ms = now_ms;
+            slot->valid = 1;
+        }
+    } else {
+        int was_curved = (slot->built_r_local > 0.0f);
+        int now_curved = (r_local > 0.0f);
+        if (was_curved != now_curved) {
+            need_rebuild = 1;
+        } else if (now_curved) {
+            float max_r = (r_local > slot->built_r_local) ? r_local : slot->built_r_local;
+            float rel = fabsf_inline(r_local - slot->built_r_local) / max_r;
+            float thresh = ver_changed ? 0.005f : 0.025f;
+            if (rel > thresh) {
+                need_rebuild = 1;
+            }
+        }
+        slot->last_ver = g_cfg_ver;
+        slot->last_check_ms = now_ms;
+        slot->task_id = tid;
+        slot->w_world = w_world;
+        slot->h_world = h_world;
+        if (!need_rebuild) {
+            slot->built_r_world = (slot->built_r_local > 0.0f) ? (slot->built_r_local * scale) : 0.0f;
+        }
+    }
+
+    if (need_rebuild) {
+        fn_panel_update_mesh_all(panel_renderer);
+    }
+
+    return prims;
 }
