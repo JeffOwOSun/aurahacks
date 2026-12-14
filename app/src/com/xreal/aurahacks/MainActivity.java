@@ -304,8 +304,8 @@ public class MainActivity extends Activity {
                 });
         overviewWalkSwitch = addSwitch(toggleCard,
                 "遛狗 / 竖持自动休眠锁定",
-                "Puck 垂在身侧 (>55°) 或放入口袋 0.3s 锁死空鼠与触控，抬手自动唤醒回中",
-                Prefs.getBool(this, Prefs.KEY_WALK_SLEEP, true),
+                "Puck 垂在身侧 (>55°) 或放入口袋 0.3s 锁死空鼠与触控，抬手自动唤醒回中（默认关闭）",
+                Prefs.getBool(this, Prefs.KEY_WALK_SLEEP, false),
                 (v, checked) -> {
                     if (suppressSwitchEvents) return;
                     Prefs.putBool(this, Prefs.KEY_WALK_SLEEP, checked);
@@ -345,18 +345,18 @@ public class MainActivity extends Activity {
                     refreshStatus();
                 });
         addSwitch(cardLaser,
-                "绝对 3DoF 激光指向模式（告别相对速度漂移）",
-                "读取 Puck 硬件融合 GameRotationVector 四元数：俯仰永久锁定重力、偏航 1:1 绝对腕角指向，手腕归位光标必回原点",
-                Prefs.getBool(this, Prefs.KEY_LASER_MODE, true),
+                "绝对 3DoF 激光指向模式（实验性 · 默认关闭）",
+                "当前固件鼠标射线由系统 CPM XRMouseDevice 驱动，建议保持关闭以使用稳定的 200Hz 相对陀螺仪空鼠",
+                Prefs.getBool(this, Prefs.KEY_LASER_MODE, false),
                 (v, checked) -> {
                     Prefs.putBool(this, Prefs.KEY_LASER_MODE, checked);
                     syncService();
                     refreshStatus();
                 });
         addSwitch(cardLaser,
-                "显示 3D 空间激光束（SpaceFlinger v3.1 Vulkan 渲染 · Root）",
-                "从虚拟握持手位向命中窗口投射实体 3D 激光束（悬停青色 / 拖动紫红 / 重压琥珀）",
-                Prefs.getBool(this, Prefs.KEY_LASER_BEAM, true),
+                "显示 3D 空间激光束（实验性 · Root）",
+                "配合绝对 3DoF 激光模式渲染 3D 光束（默认关闭）",
+                Prefs.getBool(this, Prefs.KEY_LASER_BEAM, false),
                 (v, checked) -> {
                     Prefs.putBool(this, Prefs.KEY_LASER_BEAM, checked);
                     syncService();
@@ -371,9 +371,9 @@ public class MainActivity extends Activity {
 
         LinearLayout cardFov = makeCard(page, "真实光学视野软边界 & 遛狗自动休眠");
         addSwitch(cardFov,
-                "SpaceFlinger 真实光学 FOV 软边界（零死区过冲自校准 · Root）",
-                "视野内 100% 世界锁定抗头动抖动；甩过视野边缘即刻丢弃过冲并微震，反向回拉瞬间即等价回中",
-                Prefs.getBool(this, Prefs.KEY_SF_FOV_CLAMP, true),
+                "SpaceFlinger 真实光学 FOV 软边界（实验性 · 默认关闭）",
+                "仅当固件走 SpaceFlinger 鼠标管线时生效；平时保持关闭",
+                Prefs.getBool(this, Prefs.KEY_SF_FOV_CLAMP, false),
                 (v, checked) -> {
                     Prefs.putBool(this, Prefs.KEY_SF_FOV_CLAMP, checked);
                     syncService();
@@ -386,9 +386,9 @@ public class MainActivity extends Activity {
                     syncService();
                 });
         walkSleepSwitch = addSwitch(cardFov,
-                "遛狗 / 竖持自动休眠锁定（空鼠 + 触控双锁）",
+                "遛狗 / 竖持自动休眠锁定（空鼠 + 触控双锁 · 默认关闭）",
                 "Puck 垂在身侧 (>55°) 或放入口袋 0.3s 锁死输入并轻震；抬手放平 0.2s 唤醒并居中",
-                Prefs.getBool(this, Prefs.KEY_WALK_SLEEP, true),
+                Prefs.getBool(this, Prefs.KEY_WALK_SLEEP, false),
                 (v, checked) -> {
                     if (suppressSwitchEvents) return;
                     Prefs.putBool(this, Prefs.KEY_WALK_SLEEP, checked);
@@ -604,11 +604,17 @@ public class MainActivity extends Activity {
                     applyHandToggle(checked);
                 });
 
-        LinearLayout fullCard = makeCard(page, "Root + SpaceFlinger v3.1 满血版：3D 双手拍手静音 + 浮窗提示");
+        LinearLayout fullCard = makeCard(page, "Root + SpaceFlinger v3.1：3D 双手拍手静音开关");
+        addSwitch(fullCard,
+                "启用 3D 双手拍手切换手势静音（默认关闭 · 键盘打字易误触）",
+                "按双手掌心 3D 距离 (<7.8cm ↔ >17.5cm) 判定双击掌；打字时双手靠近分开容易误触发，建议保持关闭并改用控制中心磁贴或上方开关",
+                Prefs.getBool(this, Prefs.KEY_CLAP_TOGGLE, false),
+                (v, checked) -> {
+                    Prefs.putBool(this, Prefs.KEY_CLAP_TOGGLE, checked);
+                    syncService();
+                });
         addInfoText(fullCard,
-                "• 在已安装 KernelSU Root 与 SpaceFlinger v3.1 的设备上：\n"
-                        + "• 双手在 3D 空间内清脆拍手两下（Strict 3D Double-Clap v2.3），即可随时静音/恢复手势射线、捏合、3D 绿光网格与翻掌 Home/Back 图标，并在视野中弹出空间 HUD Toast 提示。\n"
-                        + "• 命令行控制：adb shell 'su -c \"xr-panel hand off\"' / 'xr-panel clap on'。",
+                "• 命令行也可随时控制：xr-panel hand off / xr-panel hand on / xr-panel clap off。",
                 12.3f, Color.rgb(185, 220, 245));
         addRootJumpRow(fullCard, "查看 KernelSU Root 与 SpaceFlinger 配置指南 →");
 
@@ -1009,8 +1015,8 @@ public class MainActivity extends Activity {
         boolean daemonOk = AuraService.isDaemonConnected;
         boolean handOff = HandGestureHelper.isHandGesturesDisabled(this);
         boolean airOn = Prefs.getBool(this, Prefs.KEY_AIR_MOUSE, true);
-        boolean laserOn = Prefs.getBool(this, Prefs.KEY_LASER_MODE, true);
-        boolean walkOn = Prefs.getBool(this, Prefs.KEY_WALK_SLEEP, true);
+        boolean laserOn = Prefs.getBool(this, Prefs.KEY_LASER_MODE, false);
+        boolean walkOn = Prefs.getBool(this, Prefs.KEY_WALK_SLEEP, false);
 
         syncSwitchQuiet(handDisableSwitch, handOff);
         syncSwitchQuiet(overviewHandSwitch, handOff);

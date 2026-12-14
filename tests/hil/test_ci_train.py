@@ -216,6 +216,26 @@ class TestVerdictWorkflowAndEventPubSub(unittest.TestCase):
         self.assertIn('hil_json.get("live_verified") is True', wf)
         self.assertIn("verified_artifacts", wf)
 
+    def test_input_pipeline_invariant_gate_catches_dead_laser_and_clap_storms(self):
+        # Healthy default state: laser_mode=0, hand_muted=0, 0 clap toggles -> PASS
+        ok, st, _ = run_hil.evaluate_input_pipeline_state(0, 0, 0, 0)
+        self.assertTrue(ok)
+        self.assertEqual(st, "PASS")
+        # Dead Hook 11 regression: laser_mode=1 while UDP 19839 is NOT bound -> FAIL!
+        ok, st, det = run_hil.evaluate_input_pipeline_state(1, 0, 0, 0)
+        self.assertFalse(ok)
+        self.assertEqual(st, "FAIL")
+        self.assertIn("19839", det)
+        # Clap false-trigger storm while idle -> FAIL!
+        ok, st, det = run_hil.evaluate_input_pipeline_state(0, 0, 0, 2)
+        self.assertFalse(ok)
+        self.assertEqual(st, "FAIL")
+        self.assertIn("clap_toggle", det)
+        # Active laser_mode=1 WITH UDP 19839 properly bound -> PASS
+        ok, st, _ = run_hil.evaluate_input_pipeline_state(1, 1, 0, 0)
+        self.assertTrue(ok)
+        self.assertEqual(st, "PASS")
+
 
 if __name__ == "__main__":
     unittest.main()

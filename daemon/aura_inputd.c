@@ -190,10 +190,10 @@ static Config g_cfg = {
     .force_abs_thresh = 3200,
     .force_ratio = 1.55f,
     .roll_zoom_enabled = 1,
-    .sf_fov_clamp = 1,
+    .sf_fov_clamp = 0,
     .sf_fov_scale = 88,
-    .laser_mode = 1,
-    .laser_beam = 1,
+    .laser_mode = 0,
+    .laser_beam = 0,
     .laser_sens = 1.0f,
 };
 
@@ -2038,8 +2038,10 @@ static int   g_wm_hid_enabled = 0;   // 1 = forward WiredMirror raycast/mouse to
 static int   g_wm_hid_mode    = 0;   // 0 = Absolute (exact air-tap/click), 1 = Relative
 static int   g_wm_task_id     = 0;   // live WiredMirrorGen3 taskId (0 = not visible)
 static int   g_wm_last_prop_tid = -1;
-static float g_wm_ox = 960.0f, g_wm_oy = 32.0f, g_wm_w = 1920.0f, g_wm_h = 1080.0f;
+static float g_wm_ox = 0.0f, g_wm_oy = 32.0f, g_wm_w = 1920.0f, g_wm_h = 1080.0f;
 static float g_wm_rx0 = 0.0f, g_wm_ry0 = 0.0f, g_wm_rx1 = 1.0f, g_wm_ry1 = 1.0f;
+static float g_wm_last_log_w = 0.0f, g_wm_last_log_h = 0.0f;
+static bool  g_wm_logged_pkt = false;
 
 // Pure-Puck zero-host-software optical display auto-calibration state
 #define WM_CAL_IDLE       0
@@ -2245,10 +2247,11 @@ static void handle_wm_udp_packet(const WmInputPacket *pkt, int64_t now) {
 
     if (!en || ww < 10.0f || wh < 10.0f) return;
 
-    // Auto-lock to the exact screen displayed inside WiredMirrorGen3 on first hover/click
-    // if not yet calibrated (e.g. right after user clicks "Allow" on macOS USB prompt).
-    if (mode == 0 && (cal_st == WM_CAL_IDLE || cal_st == WM_CAL_NEED_RETRY) &&
-        (now - g_wm_last_cal_try_ms) >= 6000) {
+    // Auto-lock to the exact screen displayed inside WiredMirrorGen3 on hover if not yet
+    // calibrated, but NEVER interrupt active clicking/dragging and back off retries to 45s.
+    bool is_clicking = ((pkt->buttons & 7u) != 0u) || ((pkt->flags & 1u) != 0u);
+    if (!is_clicking && mode == 0 && (cal_st == WM_CAL_IDLE || cal_st == WM_CAL_NEED_RETRY) &&
+        (now - g_wm_last_cal_try_ms) >= 45000) {
         g_wm_last_cal_try_ms = now;
         trigger_wm_hid_calibrate(false);
     }
@@ -2293,6 +2296,11 @@ static void handle_wm_udp_packet(const WmInputPacket *pkt, int64_t now) {
         rep[7] = (uint8_t)(int8_t)sh;
         g_wm_last_ax = ax;
         g_wm_last_ay = ay;
+        if (!g_wm_logged_pkt) {
+            g_wm_logged_pkt = true;
+            fprintf(stderr, "[aura_inputd] WM_HID first pkt: hit=(%.1f,%.1f) frame=(%.0f,%.0f %.0fx%.0f) uv=(%.3f,%.3f) hid=(%.3f,%.3f) btn=0x%x\n",
+                    pkt->hit_x, pkt->hit_y, ox, oy, ww, wh, u, v, mx, my, btns);
+        }
     } else {
         // Relative Mouse (Report ID 2) — works on arbitrary multi-monitor layouts without calibration
         int16_t dx = 0, dy = 0;
@@ -2638,14 +2646,15 @@ static void sync_and_maybe_send_panel_state(bool send_to_client, bool force_bump
         panel_bump_ver();
     }
 
-    // Track live WiredMirrorGen3 taskId & Display-0 frame for SpaceFlinger USB HID forwarding
+    // Track live WiredMirrorGen3 taskId & Display-0 frame for SpaceFlinger USB HID forwarding.
+    // InputFlingerProxy::addPointer passes Display-0 coordinates inside task bounds [left..right, top..bottom].
     int wm_tid = 0;
-    float wm_ox = 960.0f, wm_oy = 32.0f, wm_w = 1920.0f, wm_h = 1080.0f;
+    float wm_ox = 0.0f, wm_oy = 32.0f, wm_w = 1920.0f, wm_h = 1080.0f;
     for (int i = 0; i < task_count; i++) {
         if (tasks[i].visible && strcmp(tasks[i].pkg, "com.google.android.apps.vr.wiredmirror") == 0 &&
             tasks[i].w > 0 && tasks[i].h > 0) {
             wm_tid = tasks[i].task_id;
-            wm_ox = 960.0f + (float)tasks[i].left;
+            wm_ox = (float)tasks[i].left;
             wm_oy = (float)tasks[i].top;
             wm_w = (float)tasks[i].w;
             wm_h = (float)tasks[i].h;
@@ -2673,11 +2682,17 @@ static void sync_and_maybe_send_panel_state(bool send_to_client, bool force_bump
     }
     int want_prop_tid = (g_wm_hid_enabled && wm_tid > 0) ? wm_tid : 0;
     pthread_mutex_unlock(&g_wm_mu);
-    if (want_prop_tid != g_wm_last_prop_tid) {
-        g_wm_last_prop_tid = want_prop_tid;
-        char tbuf[16];
-        snprintf(tbuf, sizeof(tbuf), "%d", want_prop_tid);
-        panel_prop_set("debug.aurahacks.wm_task", tbuf);
+    bool frame_resized = (want_prop_tid > 0) &&
+                         (fabsf(wm_w - g_wm_last_log_w) > 10.0f || fabsf(wm_h - g_wm_last_log_h) > 10.0f);
+    if (want_prop_tid != g_wm_last_prop_tid || frame_resized) {
+        if (want_prop_tid != g_wm_last_prop_tid) {
+            g_wm_last_prop_tid = want_prop_tid;
+            char tbuf[16];
+            snprintf(tbuf, sizeof(tbuf), "%d", want_prop_tid);
+            panel_prop_set("debug.aurahacks.wm_task", tbuf);
+        }
+        g_wm_last_log_w = wm_w;
+        g_wm_last_log_h = wm_h;
         fprintf(stderr, "[aura_inputd] WiredMirror HID target task=%d frame=(%.0f,%.0f %.0fx%.0f)\n",
                 want_prop_tid, wm_ox, wm_oy, wm_w, wm_h);
     }
@@ -2840,9 +2855,10 @@ static bool wm_cal_capture_luma(uint8_t *luma, int cap_w, int cap_h, int *out_w,
     return true;
 }
 
-static bool wm_cal_detect_cursor_mid(const uint8_t *f_prev, const uint8_t *f_mid, const uint8_t *f_next,
-                                     int w, int h, const WmCalMask *mask,
-                                     float *out_px, float *out_py, int *out_score) {
+static bool wm_cal_detect_cursor_mid_thresh(const uint8_t *f_prev, const uint8_t *f_mid, const uint8_t *f_next,
+                                            int w, int h, const WmCalMask *mask,
+                                            int min_score, int min_hits,
+                                            float *out_px, float *out_py, int *out_score) {
     int gw = w / 2;
     int gh = h / 2;
     int32_t *sat = (int32_t *)calloc((size_t)(gw + 1) * (size_t)(gh + 1), sizeof(int32_t));
@@ -2897,7 +2913,7 @@ static bool wm_cal_detect_cursor_mid(const uint8_t *f_prev, const uint8_t *f_mid
 
     // Check second-best peak > 64px away to ensure clean single cursor silhouette (not screen flicker)
     int second_cnt = 0;
-    if (best_cnt >= 16) {
+    if (best_cnt >= min_score) {
         for (int gy = 0; gy <= gh - box; gy += 4) {
             const int32_t *r0 = sat + (size_t)gy * (size_t)stride;
             const int32_t *r1 = sat + (size_t)(gy + box) * (size_t)stride;
@@ -2911,7 +2927,7 @@ static bool wm_cal_detect_cursor_mid(const uint8_t *f_prev, const uint8_t *f_mid
     free(sat);
 
     if (out_score) *out_score = best_cnt;
-    if (best_cnt < 16 || best_cnt < (second_cnt * 2 + 6)) {
+    if (best_cnt < min_score || best_cnt < (second_cnt * 2 + 5)) {
         return false;
     }
 
@@ -2943,13 +2959,20 @@ static bool wm_cal_detect_cursor_mid(const uint8_t *f_prev, const uint8_t *f_mid
             }
         }
     }
-    if (hits < 14 || (max_x - min_x) > 56 || (max_y - min_y) > 56) {
+    if (hits < min_hits || (max_x - min_x) > 56 || (max_y - min_y) > 56) {
         return false;
     }
     // Arrow hotspot sits at top-left tip (+2px inside antialiased outline)
     *out_px = (float)min_x + 2.0f;
     *out_py = (float)min_y + 2.0f;
     return true;
+}
+
+static bool wm_cal_detect_cursor_mid(const uint8_t *f_prev, const uint8_t *f_mid, const uint8_t *f_next,
+                                     int w, int h, const WmCalMask *mask,
+                                     float *out_px, float *out_py, int *out_score) {
+    return wm_cal_detect_cursor_mid_thresh(f_prev, f_mid, f_next, w, h, mask, 16, 14,
+                                           out_px, out_py, out_score);
 }
 
 static bool wm_cal_build_mask(WmCalMask *m) {
@@ -3097,38 +3120,77 @@ static bool run_wm_hid_auto_calibrate(void) {
     }
 
     if (found_a && g_running) {
-        // Choose Point B offset toward center of visible unobstructed region
+        // Try up to 6 distinct Point B offsets toward unobstructed visible area using a fast
+        // sliding 3-frame ring buffer so a single I-beam/dark region never stalls calibration!
         float vis_cx = 0.5f * (float)(mask.vis.x0 + mask.vis.x1);
         float vis_cy = 0.5f * (float)(mask.vis.y0 + mask.vis.y1);
-        float dx_step = (px_a < vis_cx) ? 0.11f : -0.11f;
-        float dy_step = (py_a < vis_cy) ? 0.14f : -0.14f;
-        float hx_b = hx_a + dx_step;
-        float hy_b = hy_a + dy_step;
-        if (hx_b < 0.04f) hx_b = hx_a + 0.11f;
-        if (hx_b > 0.96f) hx_b = hx_a - 0.11f;
-        if (hy_b < 0.04f) hy_b = hy_a + 0.14f;
-        if (hy_b > 0.96f) hy_b = hy_a - 0.14f;
+        float sx_dir = (px_a < vis_cx) ? 1.0f : -1.0f;
+        float sy_dir = (py_a < vis_cy) ? 1.0f : -1.0f;
+        static const float kBRel[][2] = {
+            { 0.14f,  0.12f},
+            { 0.20f, -0.10f},
+            { 0.28f,  0.08f},
+            {-0.12f,  0.14f},
+            { 0.12f, -0.16f},
+            { 0.24f,  0.18f},
+        };
+        float cand_b[6][2];
+        int n_cand_b = 0;
+        for (int k = 0; k < 6; k++) {
+            float bx = hx_a + sx_dir * kBRel[k][0];
+            float by = hy_a + sy_dir * kBRel[k][1];
+            if (bx < 0.04f || bx > 0.96f) bx = hx_a - sx_dir * kBRel[k][0];
+            if (by < 0.04f || by > 0.96f) by = hy_a - sy_dir * kBRel[k][1];
+            if (bx < 0.04f || bx > 0.96f || by < 0.04f || by > 0.96f) continue;
+            if (fabsf(bx - hx_a) < 0.06f || fabsf(by - hy_a) < 0.06f) continue;
+            cand_b[n_cand_b][0] = bx;
+            cand_b[n_cand_b][1] = by;
+            n_cand_b++;
+        }
 
-        // Clean 3-frame bracket around Point B: Park -> B -> Park
         bool found_b = false;
+        float hx_b = 0.0f, hy_b = 0.0f;
         float px_b = 0.0f, py_b = 0.0f;
-        if (wm_cal_send_abs(park_x, park_y)) {
+        if (n_cand_b > 0 && wm_cal_send_abs(park_x, park_y)) {
             usleep(55000);
-            if (wm_cal_capture_luma(frames[0], CAP_W, CAP_H, &fw, &fh) &&
-                wm_cal_send_abs(hx_b, hy_b)) {
-                usleep(55000);
-                if (wm_cal_capture_luma(frames[1], CAP_W, CAP_H, &fw, &fh) &&
-                    wm_cal_send_abs(park_x, park_y)) {
+            if (wm_cal_capture_luma(frames[0], CAP_W, CAP_H, &fw, &fh)) {
+                int cur_idx = 1;
+                int prev_idx = 0;
+                int mid_idx = 0;
+                bool have_mid = false;
+                float mid_hx = 0.0f, mid_hy = 0.0f;
+
+                for (int i = 0; i <= n_cand_b && g_running; i++) {
+                    float tx = (i < n_cand_b) ? cand_b[i][0] : park_x;
+                    float ty = (i < n_cand_b) ? cand_b[i][1] : park_y;
+                    if (!wm_cal_send_abs(tx, ty)) break;
                     usleep(55000);
-                    if (wm_cal_capture_luma(frames[2], CAP_W, CAP_H, &fw, &fh)) {
+                    if (!wm_cal_capture_luma(frames[cur_idx], CAP_W, CAP_H, &fw, &fh)) break;
+
+                    if (have_mid) {
                         int sc_b = 0;
-                        if (wm_cal_detect_cursor_mid(frames[0], frames[1], frames[2],
-                                                     fw, fh, &mask, &px_b, &py_b, &sc_b)) {
-                            found_b = true;
-                            fprintf(stderr, "[aura_inputd] WM_CAL hit B: hid=(%.3f,%.3f) -> px=(%.1f,%.1f) score=%d\n",
-                                    hx_b, hy_b, px_b, py_b, sc_b);
+                        float dx = 0.0f, dy = 0.0f;
+                        if (wm_cal_detect_cursor_mid_thresh(frames[prev_idx], frames[mid_idx], frames[cur_idx],
+                                                            fw, fh, &mask, 10, 8, &dx, &dy, &sc_b)) {
+                            float du_chk = (dx - px_a) / (float)mask.wm_w;
+                            float dv_chk = (dy - py_a) / (float)mask.wm_h;
+                            if (fabsf(du_chk) >= 0.03f && fabsf(dv_chk) >= 0.03f) {
+                                hx_b = mid_hx; hy_b = mid_hy;
+                                px_b = dx; py_b = dy;
+                                found_b = true;
+                                fprintf(stderr, "[aura_inputd] WM_CAL hit B: hid=(%.3f,%.3f) -> px=(%.1f,%.1f) score=%d\n",
+                                        hx_b, hy_b, px_b, py_b, sc_b);
+                                break;
+                            }
                         }
+                        prev_idx = mid_idx;
                     }
+                    mid_idx = cur_idx;
+                    mid_hx = tx;
+                    mid_hy = ty;
+                    have_mid = true;
+                    cur_idx = (cur_idx + 1) % 3;
+                    if (cur_idx == prev_idx) cur_idx = (cur_idx + 1) % 3;
                 }
             }
         }
@@ -3160,29 +3222,33 @@ static bool run_wm_hid_auto_calibrate(void) {
                     float v_v = 0.5f * (v_a + v_b);
                     float hx_v = rx0 + u_v * (rx1 - rx0);
                     float hy_v = ry0 + v_v * (ry1 - ry0);
-                    if (wm_cal_send_abs(hx_v, hy_v)) {
+                    if (wm_cal_send_abs(park_x, park_y)) {
                         usleep(55000);
-                        if (wm_cal_capture_luma(frames[1], CAP_W, CAP_H, &fw, &fh) &&
-                            wm_cal_send_abs(park_x, park_y)) {
+                        if (wm_cal_capture_luma(frames[2], CAP_W, CAP_H, &fw, &fh) &&
+                            wm_cal_send_abs(hx_v, hy_v)) {
                             usleep(55000);
-                            if (wm_cal_capture_luma(frames[0], CAP_W, CAP_H, &fw, &fh)) {
-                                float px_v = 0.0f, py_v = 0.0f;
-                                if (wm_cal_detect_cursor_mid(frames[2], frames[1], frames[0],
-                                                             fw, fh, &mask, &px_v, &py_v, NULL)) {
-                                    float u_got = (px_v - (float)mask.wm_l) / (float)mask.wm_w;
-                                    float v_got = (py_v - (float)mask.wm_t) / (float)mask.wm_h;
-                                    float err_u = u_v - u_got;
-                                    float err_v = v_v - v_got;
-                                    if (fabsf(err_u) < 0.05f && fabsf(err_v) < 0.05f) {
-                                        float shift_x = err_u * (rx1 - rx0);
-                                        float shift_y = err_v * (ry1 - ry0);
-                                        rx0 += shift_x; rx1 += shift_x;
-                                        ry0 += shift_y; ry1 += shift_y;
-                                        if (rx0 < 0.0f) rx0 = 0.0f;
-                                        if (ry0 < 0.0f) ry0 = 0.0f;
-                                        if (rx1 > 1.0f) rx1 = 1.0f;
-                                        if (ry1 > 1.0f) ry1 = 1.0f;
-                                        calibrated = true;
+                            if (wm_cal_capture_luma(frames[1], CAP_W, CAP_H, &fw, &fh) &&
+                                wm_cal_send_abs(park_x, park_y)) {
+                                usleep(55000);
+                                if (wm_cal_capture_luma(frames[0], CAP_W, CAP_H, &fw, &fh)) {
+                                    float px_v = 0.0f, py_v = 0.0f;
+                                    if (wm_cal_detect_cursor_mid_thresh(frames[2], frames[1], frames[0],
+                                                                        fw, fh, &mask, 10, 8, &px_v, &py_v, NULL)) {
+                                        float u_got = (px_v - (float)mask.wm_l) / (float)mask.wm_w;
+                                        float v_got = (py_v - (float)mask.wm_t) / (float)mask.wm_h;
+                                        float err_u = u_v - u_got;
+                                        float err_v = v_v - v_got;
+                                        if (fabsf(err_u) < 0.05f && fabsf(err_v) < 0.05f) {
+                                            float shift_x = err_u * (rx1 - rx0);
+                                            float shift_y = err_v * (ry1 - ry0);
+                                            rx0 += shift_x; rx1 += shift_x;
+                                            ry0 += shift_y; ry1 += shift_y;
+                                            if (rx0 < 0.0f) rx0 = 0.0f;
+                                            if (ry0 < 0.0f) ry0 = 0.0f;
+                                            if (rx1 > 1.0f) rx1 = 1.0f;
+                                            if (ry1 > 1.0f) ry1 = 1.0f;
+                                            calibrated = true;
+                                        }
                                     }
                                 }
                             }
@@ -3419,8 +3485,19 @@ static void send_laser_pose_udp(float yaw_rad, float pitch_rad, bool active, boo
     ssize_t r = sendto(g_laser_udp_fd, &pkt, sizeof(pkt), MSG_DONTWAIT,
                        (struct sockaddr *)&dst, sizeof(dst));
     (void)r;
-    if (wake_mouse && active) {
-        // Zero-net alternating +1/-1 pulse keeps SpaceFlinger MouseDevice::updateState ticking at 90Hz
+    static bool s_have_prev_laser = false;
+    static float s_prev_laser_yaw = 0.0f, s_prev_laser_pitch = 0.0f;
+    bool laser_moved = (!s_have_prev_laser) ||
+                       (fabsf(yaw_rad - s_prev_laser_yaw) > 0.0025f) ||
+                       (fabsf(pitch_rad - s_prev_laser_pitch) > 0.0025f);
+    if (laser_moved) {
+        s_have_prev_laser = true;
+        s_prev_laser_yaw = yaw_rad;
+        s_prev_laser_pitch = pitch_rad;
+    }
+    if (wake_mouse && active && laser_moved && g_cfg.laser_mode) {
+        // Only wake MouseDevice when wrist actually moved — NEVER emit idle +1/-1 jitter
+        // that would lock Android XR out of RAYCAST_HANDS while the Puck sits still!
         g_laser_wake_sign = -g_laser_wake_sign;
         uinput_emit(g_umouse_fd, EV_REL, REL_X, g_laser_wake_sign);
         uinput_sync(g_umouse_fd);
@@ -3897,6 +3974,18 @@ static void handle_client_command(const char *line) {
             } else if (strcmp(key, "laser_sens") == 0) {
                 if (val >= 0.40f && val <= 2.50f) g_cfg.laser_sens = val;
                 sync_sf_fov_props();
+            } else if (strcmp(key, "clap_toggle") == 0) {
+                int ct = ((int)val != 0) ? 1 : 0;
+                panel_prop_set("debug.aurahacks.clap_toggle", ct ? "1" : "0");
+                char hm[16] = "0";
+                panel_prop_get("debug.aurahacks.hand_muted", hm, sizeof(hm));
+                int hm_i = (hm[0] == '1') ? 1 : 0;
+                mkdir(PANEL_CONF_DIR, 0755);
+                FILE *hf = fopen("/data/adb/aurahacks/hand.conf", "w");
+                if (hf) {
+                    fprintf(hf, "hand_muted=%d\nclap_toggle=%d\n", hm_i, ct);
+                    fclose(hf);
+                }
             } else if (strcmp(key, "haptics_enabled") == 0) {
                 g_cfg.haptics_enabled = (int)val != 0 ? 1 : 0;
             } else if (strcmp(key, "haptics_strength") == 0) {

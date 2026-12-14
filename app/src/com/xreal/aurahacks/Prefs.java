@@ -65,6 +65,7 @@ public final class Prefs {
     public static final String KEY_SF_FOV_SCALE = "sf_fov_clamp_scale";
     public static final String KEY_LASER_MODE = "laser_pointer_absolute_mode";
     public static final String KEY_LASER_BEAM = "laser_pointer_3d_beam";
+    public static final String KEY_CLAP_TOGGLE = "sf_clap_toggle";
 
     private static SharedPreferences sp(Context c) {
         return c.getSharedPreferences(NAME, Context.MODE_PRIVATE);
