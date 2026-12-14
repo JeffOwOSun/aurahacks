@@ -20,18 +20,24 @@ public class TempleHudView extends View {
     public static final int MODE_DIMMING = 1;
     public static final int MODE_VOLUME = 2;
 
+    private static final int DEFAULT_BORDER_COLOR = Color.argb(170, 79, 195, 247);
+
     private int activeMode = MODE_BRIGHTNESS;
     private int brightnessPct = 55;
     private int volumePct = 50;
     private int dimmingIndex = 0;
     private int dimmingLevels = 5;
     private String overrideBanner = "";
+    private String overrideSubtitle = "";
+    private int bannerAccentColor = DEFAULT_BORDER_COLOR;
 
     private boolean visibleState = false;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable hideRunnable = () -> {
         visibleState = false;
         overrideBanner = "";
+        overrideSubtitle = "";
+        bannerAccentColor = DEFAULT_BORDER_COLOR;
         animate().alpha(0f).setDuration(260).start();
     };
 
@@ -39,6 +45,8 @@ public class TempleHudView extends View {
     private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint titlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint subtitlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint accentBarPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint valPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint barBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint barFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -50,8 +58,8 @@ public class TempleHudView extends View {
         super(context);
         dp = context.getResources().getDisplayMetrics().density;
 
-        bgPaint.setColor(Color.argb(228, 12, 18, 28));
-        borderPaint.setColor(Color.argb(170, 79, 195, 247));
+        bgPaint.setColor(Color.argb(232, 12, 18, 28));
+        borderPaint.setColor(DEFAULT_BORDER_COLOR);
         borderPaint.setStyle(Paint.Style.STROKE);
         borderPaint.setStrokeWidth(1.6f * dp);
 
@@ -60,6 +68,12 @@ public class TempleHudView extends View {
         titlePaint.setTextAlign(Paint.Align.CENTER);
         titlePaint.setTextSize(13f * dp);
         titlePaint.setFakeBoldText(true);
+
+        subtitlePaint.setTextAlign(Paint.Align.CENTER);
+        subtitlePaint.setTextSize(11.5f * dp);
+        subtitlePaint.setColor(Color.argb(215, 212, 228, 242));
+
+        accentBarPaint.setColor(DEFAULT_BORDER_COLOR);
 
         valPaint.setTextAlign(Paint.Align.CENTER);
         valPaint.setTextSize(11.5f * dp);
@@ -89,20 +103,28 @@ public class TempleHudView extends View {
         this.dimmingLevels = Math.max(2, dimLvls);
         this.volumePct = Math.max(0, Math.min(100, volPct));
         this.overrideBanner = "";
-        reveal();
+        this.overrideSubtitle = "";
+        this.bannerAccentColor = DEFAULT_BORDER_COLOR;
+        reveal(3200L);
     }
 
     public void showBanner(String msg) {
-        this.overrideBanner = msg;
-        reveal();
+        showBanner(msg, "", DEFAULT_BORDER_COLOR, 1800L);
     }
 
-    private void reveal() {
+    public void showBanner(String title, String subtitle, int accentColor, long durationMs) {
+        this.overrideBanner = (title != null) ? title : "";
+        this.overrideSubtitle = (subtitle != null) ? subtitle : "";
+        this.bannerAccentColor = accentColor;
+        reveal(Math.max(800L, durationMs));
+    }
+
+    private void reveal(long durationMs) {
         visibleState = true;
         animate().cancel();
         setAlpha(1f);
         handler.removeCallbacks(hideRunnable);
-        handler.postDelayed(hideRunnable, 3200);
+        handler.postDelayed(hideRunnable, durationMs);
         invalidate();
     }
 
@@ -114,20 +136,36 @@ public class TempleHudView extends View {
         if (w <= 0 || h <= 0) return;
 
         // Draw cleanly near the TOP center of the full-FOV (1920x1200) transparent canvas
-        // so temple button adjustments never block the center of vision.
+        // so temple button adjustments & toasts never block the center of vision.
+        boolean isBanner = !overrideBanner.isEmpty();
+        boolean hasSub = isBanner && !overrideSubtitle.isEmpty();
+        float targetH = isBanner ? (hasSub ? 82f * dp : 62f * dp) : 114f * dp;
         float boxW = Math.min(w - 16f * dp, 430f * dp);
-        float boxH = Math.min(h - 16f * dp, 114f * dp);
+        float boxH = Math.min(h - 16f * dp, targetH);
         float left = (w - boxW) * 0.5f;
         float top = Math.min(44f * dp, Math.max(4f * dp, h - boxH - 4f * dp));
         rect.set(left, top, left + boxW, top + boxH);
         float rad = 18f * dp;
+
+        borderPaint.setColor(isBanner ? bannerAccentColor : DEFAULT_BORDER_COLOR);
         canvas.drawRoundRect(rect, rad, rad, bgPaint);
         canvas.drawRoundRect(rect, rad, rad, borderPaint);
 
-        if (!overrideBanner.isEmpty()) {
+        if (isBanner) {
+            accentBarPaint.setColor(bannerAccentColor);
+            float barL = rect.left + 12f * dp;
+            float barT = rect.top + 14f * dp;
+            float barB = rect.bottom - 14f * dp;
+            canvas.drawRoundRect(barL, barT, barL + 4f * dp, barB, 2f * dp, 2f * dp, accentBarPaint);
+
             titlePaint.setColor(Color.WHITE);
-            titlePaint.setTextSize(15f * dp);
-            canvas.drawText(overrideBanner, rect.centerX(), rect.centerY() + 5f * dp, titlePaint);
+            titlePaint.setTextSize(15.5f * dp);
+            if (hasSub) {
+                canvas.drawText(overrideBanner, rect.centerX() + 4f * dp, rect.top + 34f * dp, titlePaint);
+                canvas.drawText(overrideSubtitle, rect.centerX() + 4f * dp, rect.top + 59f * dp, subtitlePaint);
+            } else {
+                canvas.drawText(overrideBanner, rect.centerX() + 4f * dp, rect.centerY() + 5.5f * dp, titlePaint);
+            }
             return;
         }
 
