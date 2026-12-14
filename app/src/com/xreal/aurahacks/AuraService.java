@@ -63,6 +63,7 @@ public class AuraService extends Service implements SensorEventListener {
     public static final String ACTION_SET_HZ = "com.xreal.aurahacks.SET_HZ";
     public static final String EXTRA_HZ_MODE = "hz_mode";
     public static final String ACTION_QUERY_BATT = "com.xreal.aurahacks.QUERY_BATT";
+    public static final String ACTION_CAL_WM_HID = "com.xreal.aurahacks.CAL_WM_HID";
     public static final String ACTION_SHOW_CURVE_PANEL = "com.xreal.aurahacks.SHOW_CURVE_PANEL";
     public static final String ACTION_HIDE_CURVE_PANEL = "com.xreal.aurahacks.HIDE_CURVE_PANEL";
     public static final String ACTION_PANEL_GET = "com.xreal.aurahacks.PANEL_GET";
@@ -376,9 +377,11 @@ public class AuraService extends Service implements SensorEventListener {
             }
         } else if (ACTION_QUERY_BATT.equals(action)) {
             enqueueCmd("BATT_QUERY");
-        enqueueCmd("WM_HID " + (Prefs.getBool(this, Prefs.KEY_WM_HID_ENABLED, false) ? 1 : 0));
-        enqueueCmd("WM_HID_MODE " + Prefs.getInt(this, Prefs.KEY_WM_HID_MODE, 0));
-        enqueueCmd("WM_HID_QUERY");
+            enqueueCmd("WM_HID " + (Prefs.getBool(this, Prefs.KEY_WM_HID_ENABLED, false) ? 1 : 0));
+            enqueueCmd("WM_HID_MODE " + Prefs.getInt(this, Prefs.KEY_WM_HID_MODE, 0));
+            enqueueCmd("WM_HID_QUERY");
+        } else if (ACTION_CAL_WM_HID.equals(action)) {
+            enqueueCmd("WM_HID_CAL");
         } else if (ACTION_SHOW_CURVE_PANEL.equals(action)) {
             if (curveOverlayHost != null) curveOverlayHost.show();
             enqueueCmd("PANEL_GET");
@@ -1345,15 +1348,30 @@ public class AuraService extends Service implements SensorEventListener {
                     boolean hidg = "1".equals(p[2]);
                     int tid = Integer.parseInt(p[3]);
                     int mode = Integer.parseInt(p[4]);
-                    String mStr = (mode == 0) ? "绝对定位(隔空指哪点哪)" : "相对鼠标";
+                    int calSt = (p.length >= 10) ? Integer.parseInt(p[9]) : 0;
+                    String mStr = (mode == 0) ? "绝对定位" : "相对鼠标";
+                    String calStr;
+                    if (mode != 0) {
+                        calStr = "相对模式免校准";
+                    } else if (calSt == 1) {
+                        calStr = "正在自动锁定当前投屏屏幕…";
+                    } else if (calSt == 2) {
+                        calStr = "已自动锁定当前屏 ✓ [" + p[5] + ".." + p[7] + "]";
+                    } else if (calSt == 3) {
+                        calStr = "已手动锁定 ✓ [" + p[5] + ".." + p[7] + "]";
+                    } else if (calSt == 4) {
+                        calStr = "等待电脑「允许」USB 配件或注视投屏窗口自动校准";
+                    } else {
+                        calStr = "待自动锁定（指向投屏窗口即自动校准）";
+                    }
                     if (!en) {
-                        wmHidTelemetry = "已关闭 · 开启后用隔空捏合或 Puck 鼠标点 WiredMirror 即可直控电脑";
+                        wmHidTelemetry = "已关闭 · 开启后用隔空捏合或 Puck 鼠标点 WiredMirror 即可直控当前投屏屏幕";
                     } else if (!hidg) {
                         wmHidTelemetry = "等待 USB-C 连接到电脑（/dev/hidg0 未挂载）";
                     } else if (tid <= 0) {
                         wmHidTelemetry = "USB HID 已挂载 ✓ · 模式: " + mStr + " · 请打开有线投屏窗口";
                     } else {
-                        wmHidTelemetry = "已激活 ✓ (WiredMirror Task #" + tid + ") · " + mStr + " · 映射[" + p[5] + ".." + p[7] + "]";
+                        wmHidTelemetry = "已激活 ✓ (Task #" + tid + ") · " + mStr + " · " + calStr;
                     }
                     notifyUi();
                 } catch (Throwable ignored) {}
@@ -1429,6 +1447,10 @@ public class AuraService extends Service implements SensorEventListener {
         }
         if ("RECENTER".equals(cmd)) {
             overlayManager.showTempleBanner("⌖ 已居中 Recenter");
+            return;
+        }
+        if (cmd.startsWith("BANNER ")) {
+            overlayManager.showTempleBanner(cmd.substring(7));
             return;
         }
         if ("CYCLE".equals(cmd)) {

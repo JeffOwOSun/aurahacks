@@ -44,8 +44,8 @@ The XREAL Aura hardware is genuinely impressive—4-lane MIPI CSI-2 DP-In silico
 | Stock XREAL Aura Pain Point | With AuraHacks | Root Required? |
 |---|---|---|
 | Wired USB-C DP-In stuck at **`1920×1080 @ 60/72 Hz`** (2-lane DP) | **Preset C v2.0.1 (4-Lane HBR2 + 6-Mode CamX)**: Native **`2560×1600@60`** & **`1920×1200@90/60`** (16:10), **`3440×1440@90/60`** (21:9), **`3840×2160@60/30`** (4K + macOS HiDPI), **`3840×1080@60`** (32:9), and **`1080p@90/60`** directly in stock `WiredMirrorGen3` — **zero host software** (+ optional [`tools/aura-display`](tools/aura-display) CLI) | Root (KernelSU) |
-| Home Space 2D windows look blurry up close & flat only | **SpaceFlinger v2.2 (`xr-panel`)**: `2×–4K` offscreen supersampling (up to `4096×4096`) + **Panel-Anchored Adaptive Curved Panels (`0–150%`)** with zero 6DoF Z-translation stutter, per-window overrides, Android XR Quick Settings tile (`曲面与锐度`), and exact curved raycast hit-testing | Root (KernelSU) |
-| Can't click your Mac/PC inside `WiredMirrorGen3` via air-tap or Puck | **WiredMirror Native USB HID Control (Section 5B)**: Air-tap pinch/drag and Puck clicks/scroll on the curved mirroring panel drive your Mac/Windows/Linux cursor directly over the same DP-In USB-C cable — **zero host software** (+ `aura-display sync-hid` for extended multi-monitor) | Root (KernelSU) |
+| Home Space 2D windows look blurry up close & flat only | **SpaceFlinger v3.1 (`xr-panel`)**: `2×–4K` offscreen supersampling (up to `4096×4096`) + **Panel-Anchored Adaptive Curved Panels (`0–150%`)** with zero 6DoF Z-translation stutter, **native curved resize handles & `CurvedQuadCollider`** (zero occlusion), 3DoF absolute laser beam, per-window overrides, Android XR Quick Settings tile (`曲面与锐度`), and exact curved raycast hit-testing | Root (KernelSU) |
+| Can't click your Mac/PC inside `WiredMirrorGen3` via air-tap or Puck | **WiredMirror Native USB HID Control**: Air-tap pinch/drag and Puck clicks/scroll on the curved mirroring panel drive your Mac/Windows/Linux cursor directly over the same DP-In USB-C cable — **zero host software**, with **pure-Puck automatic optical screen lock** onto the exact displayed monitor even in extended multi-monitor setups | Root (KernelSU) |
 | Battery heats up / fast-charges continuously when plugged in | **True Hardware Bypass Charging** via Qualcomm PMIC (`charge_control_en` + 50–95% cap + 0.5A cool trickle): halts battery charging while USB-C powers the Puck directly | Root (KernelSU) |
 | Locked to 72 Hz display refresh | Reproducible Docker ARM64 **KernelSU v3.3.1 + 60/72/90 Hz** unlock (`xr-hz` 1-tap switcher in app) | Root (KernelSU) |
 | Hand gestures randomly hijack video playback | **3D Two-Hand Double-Clap Mute/Unmute** (SpaceFlinger v2.2, hides 3D glow & palm icon cleanly) + **Non-Root Hand-Gesture Kill-Switch** (Mouse-Lock, never breaks into head-gaze cursor) | Both (No Root & Root) |
@@ -73,7 +73,7 @@ flowchart LR
         LT["LT7911UXC Bridge<br/>4-Lane HBR2 + 6-Mode EDID + I2C-SPI Recovery"]
         CAM["Qualcomm CamX Camera 5<br/>KernelSU Bind-Mount 6-Mode sensormodule"]
         WM["Stock WiredMirrorGen3<br/>Curved 4K-Supersampled Panel + Audio"]
-        SF["SpaceFlinger v2.2 (10 Hooks)<br/>Adaptive Curve · 4K SS · Double-Clap · WM Raycast"]
+        SF["SpaceFlinger v3.1 (13 Hooks)<br/>Adaptive Curve · Curved Handles · 3D Beam · 4K SS · Strict Clap · WM Raycast"]
         DAEMON["aura_inputd (C · ARM64)<br/>uinput · evdev · ConfigFS HID · PMIC · 5-Lv Dim · xr-hz"]
         APP["AuraHacks App (Java)<br/>200Hz IMU · Spatial HUD · QS Curve Sheet · MediaCodec"]
     end
