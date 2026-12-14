@@ -887,22 +887,43 @@ static uint64_t aurahacks_panel_update_impl(void *mesh_renderer, void *panel_ren
 }
 
 /* ============================================================================
- * 3D Two-Hand Double-Clap Hand Tracking Mute/Unmute Toggle (Hooks 5..8)
+ * 3D Two-Hand Strict Double/Triple-Clap Hand Tracking Mute/Unmute (Hooks 5..8)
  * ============================================================================ */
+
+#define CLAP_PKT_MAGIC 0x434C4150u /* "CLAP" */
+
+typedef struct {
+    uint32_t magic;      /* CLAP_PKT_MAGIC */
+    uint32_t hand_muted; /* 0=ON, 1=MUTED */
+    uint32_t dt_ms;      /* inter-clap interval ms (0 for prop/CLI) */
+    uint32_t source;     /* 1=clap gesture, 2=prop/CLI */
+} ClapEventPacket;
+
+static void wm_send_udp_raw(const void *buf, uint32_t len);
+
+static void emit_clap_event(uint8_t hand_muted, uint32_t dt_ms, uint32_t source) {
+    ClapEventPacket ev;
+    ev.magic = CLAP_PKT_MAGIC;
+    ev.hand_muted = (uint32_t)(hand_muted ? 1u : 0u);
+    ev.dt_ms = dt_ms;
+    ev.source = source;
+    wm_send_udp_raw(&ev, (uint32_t)sizeof(ev));
+}
 
 typedef struct {
     uint32_t last_far_ms;
-    uint32_t clap1_ms;
+    uint32_t last_open_ms;
+    uint32_t clap_ms;
     uint32_t cooldown_until_ms;
     uint32_t last_prop_ms;
-    uint8_t stage;           /* 0=need_far, 1=armed, 2=clap1_close, 3=clap1_open */
+    uint8_t stage;           /* 0=need_far, 1=armed, 2=in_clap, 3=opened */
+    uint8_t clap_count;      /* completed crisp claps in current sequence */
+    uint8_t need_claps;      /* 0=off, 2=strict double-clap (default), 3=triple-clap */
     uint8_t hand_muted;      /* 0=hands ON, 1=hands MUTED (Puck MOUSE/AirMouse only) */
     uint8_t just_unmuted;    /* 1=force immediate switch back to RAYCAST_HANDS (legacy ITM) */
     uint8_t prop_inited;     /* 0=uninitialized (.bss zero), 1=initialized */
     uint8_t prev_prop_tag;   /* last seen debug.aurahacks.hand_muted (buf[0]^buf[1]) */
-    uint8_t clap_disabled;   /* 0=enabled (default), 1=disabled */
     uint8_t seen_axrif;      /* 1=logged startup banner once */
-    uint8_t pad;
 } ClapState;
 
 /* Non-static zero-init RW struct in extended PT_LOAD[4] .bss @ 0x4d48c00 */
@@ -913,12 +934,18 @@ static int clap_read_prop_raw(const char *key, char *buf) {
     return (n > 0 && buf[0] != '\0') ? n : 0;
 }
 
-static int clap_read_prop_bool(const char *key, int def_val) {
+static uint8_t clap_read_need_claps(void) {
     char buf[96];
-    if (!clap_read_prop_raw(key, buf)) {
-        return def_val;
+    if (!clap_read_prop_raw("debug.aurahacks.clap_toggle", buf)) {
+        return 2u; /* Default: strict 2-clap */
     }
-    return (buf[0] == '1' || buf[0] == 't' || buf[0] == 'T') ? 1 : 0;
+    if (buf[0] == '0' || buf[0] == 'f' || buf[0] == 'F') {
+        return 0u; /* Disabled */
+    }
+    if (buf[0] == '2' || buf[0] == '3') {
+        return 3u; /* Ultra-strict triple-clap */
+    }
+    return 2u;
 }
 
 static void sync_hand_props(ClapState *s, uint32_t now) {
@@ -933,7 +960,7 @@ static void sync_hand_props(ClapState *s, uint32_t now) {
         pm = (mbuf[0] == '1' || mbuf[0] == 't' || mbuf[0] == 'T') ? 1u : 0u;
         tag = (uint8_t)(mbuf[0] ^ mbuf[1]);
     }
-    s->clap_disabled = (uint8_t)(clap_read_prop_bool("debug.aurahacks.clap_toggle", 1) == 0);
+    s->need_claps = clap_read_need_claps();
     if (!s->prop_inited) {
         s->prop_inited = 1;
         s->prev_prop_tag = tag;
@@ -944,8 +971,9 @@ static void sync_hand_props(ClapState *s, uint32_t now) {
             s->just_unmuted = 1;
         }
         s->hand_muted = pm;
-        plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF", "hand prop -> muted=%d clap=%d",
-                      (int)pm, (int)(!s->clap_disabled));
+        plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF", "hand prop -> muted=%d need_claps=%d",
+                      (int)pm, (int)s->need_claps);
+        emit_clap_event(pm, 0u, 2u);
     }
 }
 
@@ -967,11 +995,11 @@ void aurahacks_axrif_update_hands(void *axrif_ctx, uint8_t *hands) {
     if (!s->seen_axrif) {
         s->seen_axrif = 1;
         plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
-                      "AXRIF hands hook active (muted=%d clap=%d)",
-                      (int)s->hand_muted, (int)(!s->clap_disabled));
+                      "AXRIF hands hook active (muted=%d need_claps=%d)",
+                      (int)s->hand_muted, (int)s->need_claps);
     }
 
-    if (!s->clap_disabled && hands && hands[0] && hands[0x04] && hands[0xF0]) {
+    if (s->need_claps >= 2u && hands && hands[0] && hands[0x04] && hands[0xF0]) {
         const float *lp = (const float *)(hands + 0x80);
         const float *rp = (const float *)(hands + 0x16C);
         float l2 = lp[0] * lp[0] + lp[1] * lp[1] + lp[2] * lp[2];
@@ -980,58 +1008,95 @@ void aurahacks_axrif_update_hands(void *axrif_ctx, uint8_t *hands) {
         if (l2 > 1e-6f && r2 > 1e-6f) {
             if ((int32_t)(now - s->cooldown_until_ms) < 0) {
                 s->stage = 0;
+                s->clap_count = 0;
             } else {
                 float dx = lp[0] - rp[0];
                 float dy = lp[1] - rp[1];
                 float dz = lp[2] - rp[2];
                 float d2 = dx * dx + dy * dy + dz * dz;
+                float ady = fabsf_inline(dy);
 
-                const float CLOSE_D2 = 0.011025f; /* (0.105 m)^2 = 10.5 cm */
-                const float OPEN_D2  = 0.018225f; /* (0.135 m)^2 = 13.5 cm */
-                const float FAR_D2   = 0.021025f; /* (0.145 m)^2 = 14.5 cm */
+                /* Strict physical clap thresholds (10cm rebound hysteresis + fast closing stroke
+                 * + vertical palm alignment) to prevent typing, Puck-holding, and folding triggers. */
+                const float CLOSE_D2 = 0.006084f; /* (0.078 m)^2 = 7.8 cm */
+                const float OPEN_D2  = 0.030625f; /* (0.175 m)^2 = 17.5 cm */
+                const float FAR_D2   = 0.040000f; /* (0.200 m)^2 = 20.0 cm */
+                const float MAX_DY   = 0.070f;    /* 7.0 cm max vertical offset at impact */
 
                 if (d2 > FAR_D2) {
                     s->last_far_ms = now;
                 }
 
                 uint8_t st = s->stage;
-                uint32_t dt = now - s->clap1_ms;
-                if (st >= 2 && dt > 900u) {
-                    st = (d2 > FAR_D2) ? 1 : 0;
+                uint32_t dt = now - s->clap_ms;
+                if (st >= 2u && dt > 650u) {
+                    s->clap_count = 0;
+                    st = (d2 > FAR_D2) ? 1u : 0u;
                 }
 
-                if (st == 0) {
-                    if (d2 > FAR_D2) st = 1;
-                } else if (st == 1) {
+                if (st == 0u) {
+                    if (d2 > FAR_D2) {
+                        st = 1u;
+                        s->clap_count = 0;
+                    }
+                } else if (st == 1u) {
                     if (d2 < CLOSE_D2) {
-                        if ((uint32_t)(now - s->last_far_ms) <= 450u) {
-                            s->clap1_ms = now;
-                            st = 2;
+                        if (ady < MAX_DY && (uint32_t)(now - s->last_far_ms) <= 300u) {
+                            s->clap_ms = now;
+                            s->clap_count = 1u;
+                            st = 2u;
                             plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
-                                          "Clap1 armed (muted=%d)", (int)s->hand_muted);
+                                          "Clap 1/%d armed (muted=%d)",
+                                          (int)s->need_claps, (int)s->hand_muted);
                         } else {
-                            st = 0;
+                            st = 0u;
+                            s->clap_count = 0;
                         }
                     }
-                } else if (st == 2) {
-                    if (d2 > OPEN_D2) st = 3;
-                } else if (st == 3 && d2 < CLOSE_D2) {
-                    if (dt >= 130u && dt <= 900u) {
-                        uint8_t next = (uint8_t)(s->hand_muted ^ 1u);
-                        s->hand_muted = next;
-                        if (!next) s->just_unmuted = 1;
-                        s->cooldown_until_ms = now + 1500u;
-                        plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
-                                      "Clap toggle -> hand_muted=%d dt=%ums",
-                                      (int)next, (unsigned)dt);
+                } else if (st == 2u) {
+                    if (d2 > OPEN_D2) {
+                        s->last_open_ms = now;
+                        st = 3u;
                     }
-                    st = 0;
+                } else if (st == 3u) {
+                    if (d2 > OPEN_D2) {
+                        s->last_open_ms = now;
+                    } else if (d2 < CLOSE_D2) {
+                        uint32_t close_ms = now - s->last_open_ms;
+                        if (dt >= 180u && dt <= 650u && close_ms <= 300u && ady < MAX_DY) {
+                            uint8_t cnt = (uint8_t)(s->clap_count + 1u);
+                            s->clap_count = cnt;
+                            s->clap_ms = now;
+                            if (cnt >= s->need_claps) {
+                                uint8_t next = (uint8_t)(s->hand_muted ^ 1u);
+                                s->hand_muted = next;
+                                if (!next) s->just_unmuted = 1;
+                                s->cooldown_until_ms = now + 2000u;
+                                st = 0u;
+                                s->clap_count = 0;
+                                plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                                              "Clap toggle (%d/%d) -> hand_muted=%d dt=%ums close=%ums",
+                                              (int)cnt, (int)s->need_claps, (int)next,
+                                              (unsigned)dt, (unsigned)close_ms);
+                                emit_clap_event(next, dt, 1u);
+                            } else {
+                                st = 2u;
+                                plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                                              "Clap %d/%d armed (dt=%ums)",
+                                              (int)cnt, (int)s->need_claps, (unsigned)dt);
+                            }
+                        } else {
+                            st = 0u;
+                            s->clap_count = 0;
+                        }
+                    }
                 }
                 s->stage = st;
             }
         }
-    } else if (s->stage >= 2 && (uint32_t)(now - s->clap1_ms) > 900u) {
+    } else if (s->stage >= 2u && (uint32_t)(now - s->clap_ms) > 650u) {
         s->stage = 0;
+        s->clap_count = 0;
     }
 
     /* When muted, suppress all hand ray/pinch/poke/gaze-pinch/surface-touch inputs into AXRIF.
@@ -1154,7 +1219,7 @@ static void sync_wm_task_prop(uint64_t now_ms) {
     g_wm_task_id = (int32_t)read_prop_uint("debug.aurahacks.wm_task", 0u);
 }
 
-static void wm_send_udp(const WmInputPacket *pkt) {
+static void wm_send_udp_raw(const void *buf, uint32_t len) {
     int fd = g_wm_udp_fd_plus1 - 1;
     if (fd < 0) {
         fd = plt_socket(WM_AF_INET, WM_SOCK_DGRAM | WM_SOCK_NONBLOCK | WM_SOCK_CLOEXEC, 0);
@@ -1170,7 +1235,15 @@ static void wm_send_udp(const WmInputPacket *pkt) {
         }
         g_wm_udp_fd_plus1 = fd + 1;
     }
-    (void)plt_write(fd, pkt, sizeof(*pkt));
+    if (plt_write(fd, buf, (uint64_t)len) < 0) {
+        /* Connected UDP sockets report stale ICMP ECONNREFUSED after daemon restarts;
+         * the first write clears sk_err so one immediate retry guarantees delivery. */
+        (void)plt_write(fd, buf, (uint64_t)len);
+    }
+}
+
+static void wm_send_udp(const WmInputPacket *pkt) {
+    wm_send_udp_raw(pkt, (uint32_t)sizeof(*pkt));
 }
 
 static void aurahacks_forward_wm_input(const NodeHandle *nh, uint32_t device_type,
