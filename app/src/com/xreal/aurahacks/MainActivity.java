@@ -93,6 +93,7 @@ public class MainActivity extends Activity {
     private Switch overviewWalkSwitch;
     private Switch handDisableSwitch;
     private Switch airMouseSwitch;
+    private Switch laserModeSwitch;
     private Switch walkSleepSwitch;
     private Button headFollowBtn;
     private Button stabilityBtn;
@@ -344,11 +345,12 @@ public class MainActivity extends Activity {
                     syncService();
                     refreshStatus();
                 });
-        addSwitch(cardLaser,
+        laserModeSwitch = addSwitch(cardLaser,
                 "绝对 3DoF 激光指向模式（实验性 · 默认关闭）",
-                "当前固件鼠标射线由系统 CPM XRMouseDevice 驱动，建议保持关闭以使用稳定的 200Hz 相对陀螺仪空鼠",
+                "当前固件鼠标射线由系统 CPM XRMouseDevice 驱动，开启时会自动检测并回退至稳定 200Hz 相对陀螺仪空鼠",
                 Prefs.getBool(this, Prefs.KEY_LASER_MODE, false),
                 (v, checked) -> {
+                    if (suppressSwitchEvents) return;
                     Prefs.putBool(this, Prefs.KEY_LASER_MODE, checked);
                     syncService();
                     refreshStatus();
@@ -1021,6 +1023,7 @@ public class MainActivity extends Activity {
         syncSwitchQuiet(handDisableSwitch, handOff);
         syncSwitchQuiet(overviewHandSwitch, handOff);
         syncSwitchQuiet(airMouseSwitch, airOn);
+        syncSwitchQuiet(laserModeSwitch, laserOn);
         syncSwitchQuiet(overviewAirSwitch, airOn);
         syncSwitchQuiet(walkSleepSwitch, walkOn);
         syncSwitchQuiet(overviewWalkSwitch, walkOn);

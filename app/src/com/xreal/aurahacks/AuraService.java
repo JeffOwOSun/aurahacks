@@ -1293,6 +1293,16 @@ public class AuraService extends Service implements SensorEventListener {
             Prefs.putBool(this, Prefs.KEY_AIR_MOUSE, airOn);
             overlayManager.updateAirMouseVisual(airOn);
             notifyUi();
+        } else if (line.startsWith("LASER_UNAVAIL")) {
+            cfgLaserMode = false;
+            Prefs.putBool(this, Prefs.KEY_LASER_MODE, false);
+            Prefs.putBool(this, Prefs.KEY_LASER_BEAM, false);
+            mainHandler.post(() -> {
+                if (overlayManager != null) {
+                    overlayManager.showTempleBanner("ℹ 当前固件走 CPM 鼠标管线，已自动切回 200Hz 相对空鼠");
+                }
+                notifyUi();
+            });
         } else if (line.startsWith("G ")) {
             // Format: G <gest_id> <label>
             int sp1 = line.indexOf(' ');

@@ -374,6 +374,22 @@ static void *haptic_worker_main(void *arg) {
     return NULL;
 }
 
+static bool detect_sf_laser_udp_bound(void) {
+    FILE *fp = fopen("/proc/net/udp", "r");
+    if (!fp) return false;
+    char line[256];
+    bool found = false;
+    while (fgets(line, sizeof(line), fp)) {
+        // Local address column ends with ":4D7F" (19839)
+        if (strstr(line, ":4D7F ") != NULL) {
+            found = true;
+            break;
+        }
+    }
+    fclose(fp);
+    return found;
+}
+
 static bool detect_sf_fov_hook_active(void) {
     bool mounted = false;
     FILE *fp = fopen("/proc/mounts", "r");
@@ -3965,9 +3981,19 @@ static void handle_client_command(const char *line) {
                 sync_sf_fov_props();
                 send_touch_overlay_frame(now_ms(), true);
             } else if (strcmp(key, "laser_mode") == 0) {
-                g_cfg.laser_mode = (int)val != 0 ? 1 : 0;
-                if (!g_cfg.laser_mode) send_laser_pose_udp(0.0f, 0.0f, false, false);
-                sync_sf_fov_props();
+                int req = (int)val != 0 ? 1 : 0;
+                if (req && !detect_sf_laser_udp_bound()) {
+                    fprintf(stderr, "[aura_inputd] laser_mode requested but UDP 19839 unbound (CPM XRMouseDevice active) -> forcing relative gyro Air Mouse\n");
+                    g_cfg.laser_mode = 0;
+                    g_cfg.laser_beam = 0;
+                    send_laser_pose_udp(0.0f, 0.0f, false, false);
+                    sync_sf_fov_props();
+                    send_client_line("LASER_UNAVAIL\n");
+                } else {
+                    g_cfg.laser_mode = req;
+                    if (!g_cfg.laser_mode) send_laser_pose_udp(0.0f, 0.0f, false, false);
+                    sync_sf_fov_props();
+                }
             } else if (strcmp(key, "laser_beam") == 0) {
                 g_cfg.laser_beam = (int)val != 0 ? 1 : 0;
                 sync_sf_fov_props();
