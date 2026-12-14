@@ -1,6 +1,6 @@
-# XREAL Aura SpaceFlinger v2.2: Adaptive Curved Panels, 4K Supersampling, Double-Clap Hand Toggle & WiredMirror USB HID
+# XREAL Aura SpaceFlinger v2.3: Adaptive Curved Panels, 4K Supersampling, Strict Clap Toggle & WiredMirror USB HID
 
-Zero-brick KernelSU module (`xreal_spaceflinger_mods` v2.2) that patches `/system_ext/lib64/libspaceflinger_jni_vulkan.so` **in-place via bind-mount** (no `/system_ext` flashing, no AVB tampering, zero vendor binaries committed to this repo).
+Zero-brick KernelSU module (`xreal_spaceflinger_mods` v2.3) that patches `/system_ext/lib64/libspaceflinger_jni_vulkan.so` **in-place via bind-mount** (no `/system_ext` flashing, no AVB tampering, zero vendor binaries committed to this repo).
 
 ## Features
 
@@ -26,10 +26,11 @@ Zero-brick KernelSU module (`xreal_spaceflinger_mods` v2.2) that patches `/syste
    - Integrated via `CurvedPanelTileService` in `com.xreal.aurahacks` (placed at the front of `sysui_qs_tiles` alongside Wi-Fi / Bluetooth / Recenter).
    - Tap opens a translucent frosted-glass floating sheet without leaving your active Home Space windows, offering live `0% ~ 150%` wrap slider + presets, aspect ratio scope (`仅超宽 / 含 16:10 / 全部`), active window Per-Window Override controls, and `1.0× ~ 3.0×` supersampling slider.
 
-5. **3D Two-Hand Double-Clap Hand Tracking Mute/Unmute Toggle**
-   - Intercepts `AxrifInputManager::updateSourceStates()` (`0x48af638`, `Axrif_UpdateHandsSourceState`) every frame, reading live 3D OpenXR left & right palm poses (`Axrif_HandsSourceState` `+0x80` / `+0x16c`) for a false-positive-resistant double-clap state machine (`>14.5 cm → <10.5 cm → >13.5 cm → <10.5 cm` within `130–900 ms`, `1.5 s` cooldown) — works even while muted because `populateHandsSourceState` stays live!
+5. **Strict 3D Two-Hand Double/Triple-Clap Hand Tracking Mute/Unmute Toggle + XR HUD Toast**
+   - Intercepts `AxrifInputManager::updateSourceStates()` (`0x48af638`, `Axrif_UpdateHandsSourceState`) every frame, reading live 3D OpenXR left & right palm poses (`Axrif_HandsSourceState` `+0x80` / `+0x16c`) through a strict false-positive-resistant clap state machine (`>20.0 cm → <7.8 cm → >17.5 cm → <7.8 cm`, `<=300 ms` closing stroke on every clap, `|Δy| < 7.0 cm` palm alignment, `180–650 ms` inter-clap rhythm, `2.0 s` refractory cooldown) — works even while muted because `populateHandsSourceState` stays live!
+   - On every mute/unmute transition (clap or `xr-panel hand`), emits a non-blocking 16-byte loopback UDP `CLAP` packet (`0x434C4150`) to `aura_inputd` (`127.0.0.1:19838`), which immediately shows a head-following floating XR HUD toast + Puck haptic click via `AuraService` / `OverlayManager`.
    - When muted, suppresses all hand ray/pinch/poke/gaze-pinch/surface-touch inputs into AXRIF (keeping Puck Touchpad / Air Mouse uninterrupted and never falling back to `HMD_FALLBACK` head-gaze cursor), hides 3D hand wireframe/glow (`Hand::Update` @ `0x4aa91f0`), and suppresses the palm-facing Home/Back gesture navigation icon & pinch (`GestureNavigationInput::updateState` @ `0x4900928`).
-   - Instant CLI control via `xr-panel hand <on|off>` and `xr-panel clap <on|off>` (SELinux-clean `debug.aurahacks.*` + persisted in `/data/adb/aurahacks/hand.conf`).
+   - Instant CLI control via `xr-panel hand <on|off>` and `xr-panel clap <on|triple|off>` (SELinux-clean `debug.aurahacks.*` + persisted in `/data/adb/aurahacks/hand.conf`).
 
 6. **WiredMirror Air-Tap & Puck Mouse Desktop Control (Hooks 9 & 10)**
    - Intercepts `InputFlingerProxy::addPointer` at both ongoing (`0x48c13a8`) and hover/down (`0x48c1930`) dispatch sites.
@@ -46,11 +47,11 @@ Zero-brick KernelSU module (`xreal_spaceflinger_mods` v2.2) that patches `/syste
   - `0x48eefe8` (`PanelCollider::HasIntersection`) -> `aurahacks_ray_intersect` (`0x4d4a0c0`)
   - `0x495b6d4` (`PanelRenderer::Update`) -> `aurahacks_panel_update_hook` (`0x4d4a100`)
   - `0x48af638` (`AxrifInputManager::updateSourceStates`) -> `aurahacks_axrif_update_hands` (`0x4d4a110`)
-  - `0x48de6b8` (`InputTransitionManager::Update`) -> `aurahacks_handle_input_mode` (`0x4d4a3b4`)
-  - `0x4aa91f0` (`Hand::Update`) -> `aurahacks_hand_set_draw_mode` (`0x4d4a438`)
-  - `0x4900928` (`GestureNavigationInput::updateState`) -> `aurahacks_is_gnav_displayed` (`0x4d4a450`)
-  - `0x48c13a8` (`InputFlingerProxy::addPointer` ongoing) -> `aurahacks_wm_ongoing_hook` (`0x4d4a46c`)
-  - `0x48c1930` (`InputFlingerProxy::addPointer` hover/down) -> `aurahacks_wm_hover_hook` (`0x4d4a4a8`)
+  - `0x48de6b8` (`InputTransitionManager::Update`) -> `aurahacks_handle_input_mode` (`0x4d4a4e4`)
+  - `0x4aa91f0` (`Hand::Update`) -> `aurahacks_hand_set_draw_mode` (`0x4d4a568`)
+  - `0x4900928` (`GestureNavigationInput::updateState`) -> `aurahacks_is_gnav_displayed` (`0x4d4a580`)
+  - `0x48c13a8` (`InputFlingerProxy::addPointer` ongoing) -> `aurahacks_wm_input_ongoing` (`0x4d4a59c`)
+  - `0x48c1930` (`InputFlingerProxy::addPointer` hover/down) -> `aurahacks_wm_input_hover` (`0x4d4a5d8`)
 
 ## Build, Test & Install
 
@@ -78,6 +79,8 @@ xr-panel tasks
 xr-panel sync-tasks
 xr-panel hand off                                           # Mute hands + 3D glow + palm gnav (locks MOUSE)
 xr-panel hand on                                            # Restore RAYCAST_HANDS immediately
-xr-panel clap on                                            # Enable/disable 3D double-clap toggle (default: on)
+xr-panel clap on                                            # Strict 3D double-clap toggle (default)
+xr-panel clap triple                                        # Ultra-strict 3-clap toggle
+xr-panel clap off                                           # Disable clap toggle
 xr-panel restore-stock                                      # Instant revert to stock
 ```

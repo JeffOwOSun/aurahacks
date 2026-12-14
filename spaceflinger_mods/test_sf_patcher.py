@@ -45,6 +45,81 @@ def ref_compute_world_radius(strength_pct, min_aspect, w_world, h_world, dist_m,
     return r_world
 
 
+class RefStrictClapDetector:
+    """Reference Python mirror of sf_hooks.c v2.3 strict 3D clap state machine."""
+
+    CLOSE_D2 = 0.006084  # (0.078 m)^2
+    OPEN_D2 = 0.030625   # (0.175 m)^2
+    FAR_D2 = 0.040000    # (0.200 m)^2
+    MAX_DY = 0.070
+
+    def __init__(self, need_claps=2):
+        self.need_claps = need_claps
+        self.stage = 0
+        self.clap_count = 0
+        self.last_far_ms = 0
+        self.last_open_ms = 0
+        self.clap_ms = 0
+        self.cooldown_until_ms = 0
+        self.hand_muted = 0
+        self.events = []
+
+    def step(self, now_ms, dist_m, dy_m=0.0):
+        d2 = dist_m * dist_m
+        ady = abs(dy_m)
+        if now_ms < self.cooldown_until_ms:
+            self.stage = 0
+            self.clap_count = 0
+            return False
+        if d2 > self.FAR_D2:
+            self.last_far_ms = now_ms
+        st = self.stage
+        dt = now_ms - self.clap_ms
+        if st >= 2 and dt > 650:
+            self.clap_count = 0
+            st = 1 if d2 > self.FAR_D2 else 0
+        toggled = False
+        if st == 0:
+            if d2 > self.FAR_D2:
+                st = 1
+                self.clap_count = 0
+        elif st == 1:
+            if d2 < self.CLOSE_D2:
+                if ady < self.MAX_DY and (now_ms - self.last_far_ms) <= 300:
+                    self.clap_ms = now_ms
+                    self.clap_count = 1
+                    st = 2
+                else:
+                    st = 0
+                    self.clap_count = 0
+        elif st == 2:
+            if d2 > self.OPEN_D2:
+                self.last_open_ms = now_ms
+                st = 3
+        elif st == 3:
+            if d2 > self.OPEN_D2:
+                self.last_open_ms = now_ms
+            elif d2 < self.CLOSE_D2:
+                close_ms = now_ms - self.last_open_ms
+                if 180 <= dt <= 650 and close_ms <= 300 and ady < self.MAX_DY:
+                    self.clap_count += 1
+                    self.clap_ms = now_ms
+                    if self.clap_count >= self.need_claps:
+                        self.hand_muted ^= 1
+                        self.cooldown_until_ms = now_ms + 2000
+                        st = 0
+                        self.clap_count = 0
+                        self.events.append((now_ms, self.hand_muted, dt, close_ms))
+                        toggled = True
+                    else:
+                        st = 2
+                else:
+                    st = 0
+                    self.clap_count = 0
+        self.stage = st
+        return toggled
+
+
 def make_synthetic_spaceflinger_so(path):
     """Create a sparse synthetic ELF64 file with matching stock PHDRs and all 8 hook instructions."""
     total_size = mod.HOOK_HANDDRAW_VA + 0x100
@@ -225,6 +300,71 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
             patched_path = os.path.join(out_dir, "libspaceflinger_jni_vulkan_patched.so")
             with self.assertRaises(AssertionError):
                 mod.patch_spaceflinger_so(patched_path, os.path.join(td, "double.so"))
+
+    def test_strict_clap_state_machine(self):
+        # 1. Deliberate crisp double-clap triggers cleanly
+        det = RefStrictClapDetector(need_claps=2)
+        det.step(1000, 0.25)
+        det.step(1120, 0.06)  # Clap 1 (close=120ms <= 300ms)
+        det.step(1260, 0.20)  # Rebound > 17.5cm
+        self.assertTrue(det.step(1400, 0.06))  # Clap 2 (dt=280ms, close=140ms)
+        self.assertEqual(det.hand_muted, 1)
+        self.assertEqual(len(det.events), 1)
+
+        # 2. Refractory cooldown (2000ms) blocks immediate re-trigger
+        det.step(2000, 0.25)
+        det.step(2100, 0.06)
+        det.step(2250, 0.20)
+        self.assertFalse(det.step(2400, 0.06))
+        self.assertEqual(det.hand_muted, 1)
+
+        # 3. After cooldown, second crisp double-clap unmutes cleanly
+        det.step(3600, 0.25)
+        det.step(3720, 0.06)
+        det.step(3880, 0.20)
+        self.assertTrue(det.step(4040, 0.06))
+        self.assertEqual(det.hand_muted, 0)
+
+        # 4. Typing / holding Puck oscillation (9.5cm <-> 15.0cm) NEVER triggers
+        det_type = RefStrictClapDetector(need_claps=2)
+        for i in range(20):
+            t = 1000 + i * 160
+            self.assertFalse(det_type.step(t, 0.095 if i % 2 else 0.15))
+        self.assertEqual(det_type.hand_muted, 0)
+
+        # 5. Tracking bounce too fast (dt=134ms < 180ms) is rejected
+        det_fast = RefStrictClapDetector(need_claps=2)
+        det_fast.step(1000, 0.25)
+        det_fast.step(1100, 0.06)
+        det_fast.step(1160, 0.19)
+        self.assertFalse(det_fast.step(1234, 0.06))
+        self.assertEqual(det_fast.hand_muted, 0)
+
+        # 6. Slow laundry-folding approach (>300ms closing stroke) is rejected
+        det_slow = RefStrictClapDetector(need_claps=2)
+        det_slow.step(1000, 0.25)
+        det_slow.step(1400, 0.06)  # 400ms slow close -> rejected
+        det_slow.step(1550, 0.20)
+        self.assertFalse(det_slow.step(1700, 0.06))
+        self.assertEqual(det_slow.hand_muted, 0)
+
+        # 7. Vertically misaligned palms crossing (|dy|=10cm >= 7cm) is rejected
+        det_dy = RefStrictClapDetector(need_claps=2)
+        det_dy.step(1000, 0.25, dy_m=0.0)
+        det_dy.step(1120, 0.06, dy_m=0.10)
+        det_dy.step(1260, 0.20, dy_m=0.0)
+        self.assertFalse(det_dy.step(1400, 0.06, dy_m=0.10))
+        self.assertEqual(det_dy.hand_muted, 0)
+
+        # 8. Triple-clap mode ignores 2 claps and triggers on 3rd crisp clap
+        det3 = RefStrictClapDetector(need_claps=3)
+        det3.step(1000, 0.25)
+        det3.step(1120, 0.06)
+        det3.step(1260, 0.20)
+        self.assertFalse(det3.step(1400, 0.06))  # 2/3 armed, not yet toggled
+        det3.step(1540, 0.20)
+        self.assertTrue(det3.step(1680, 0.06))   # 3/3 -> toggled!
+        self.assertEqual(det3.hand_muted, 1)
 
 
 if __name__ == "__main__":
