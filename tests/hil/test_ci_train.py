@@ -236,6 +236,21 @@ class TestVerdictWorkflowAndEventPubSub(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(st, "PASS")
 
+    def test_uinput_silence_catches_synthetic_plus_minus_one_spam_but_allows_human_motion(self):
+        # Quiet idle -> PASS
+        ok, _ = run_hil.classify_uinput_rel_sample([])
+        self.assertTrue(ok)
+        # Synthetic alternating +1 / -1 REL_X keepalive spam (PR #5 bug!) -> FAIL!
+        spam = [(0, 1 if i % 2 == 0 else -1) for i in range(60)]
+        ok, det = run_hil.classify_uinput_rel_sample(spam)
+        self.assertFalse(ok)
+        self.assertIn("SPAM", det)
+        # Genuine human waving Air Mouse during HIL run -> PASS!
+        human = [(0, 4), (1, -3), (0, 6), (1, -5), (0, 8), (1, -4)] * 10
+        ok, det = run_hil.classify_uinput_rel_sample(human)
+        self.assertTrue(ok)
+        self.assertIn("live user", det)
+
 
 if __name__ == "__main__":
     unittest.main()

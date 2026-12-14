@@ -891,35 +891,68 @@ def evaluate_input_pipeline_state(laser_mode, udp_19839_bound, hand_muted, clap_
     return True, "PASS", f"laser_mode={laser_mode}, udp19839={udp_19839_bound}, hand_muted=0, clap_toggles={clap_toggles_recent}"
 
 
+def classify_uinput_rel_sample(rel_events):
+    """
+    Distinguish synthetic ±1px keepalive/laser mouse spam (which locks Android XR out of
+    RAYCAST_HANDS) from genuine human Puck Air Mouse movement while the user is wearing it.
+    `rel_events` is a list of (axis_code, signed_int_value) tuples sampled over ~1.5s.
+    Returns (ok: bool, detail: str).
+    """
+    n = len(rel_events)
+    if n < 12:
+        return True, f"quiet ({n} EV_REL events in 1.5s)"
+    unit_cnt = sum(1 for _, v in rel_events if abs(v) <= 1)
+    sum_x = sum(v for c, v in rel_events if c == 0)
+    sum_y = sum(v for c, v in rel_events if c == 1)
+    net_disp = abs(sum_x) + abs(sum_y)
+    unit_ratio = unit_cnt / float(n)
+    # Synthetic ±1 jitter spam: >=85% unit-magnitude events with near-zero net displacement!
+    if unit_ratio >= 0.85 and net_disp <= max(4, n // 8):
+        return False, (
+            f"SYNTHETIC ±1 MOUSE SPAM: {n} EV_REL events in 1.5s "
+            f"({unit_cnt}/{n} unit-magnitude, net_disp={net_disp}px -> locks out hand cursor!)"
+        )
+    return True, f"live user AirMouse motion ({n} EV_REL, net_disp={net_disp}px, unit={unit_cnt}/{n})"
+
+
 def probe_uinput_idle_silence(serial):
     """
-    Sample AuraHacks virtual uinput mouse for 1.5s while idle.
-    FAILS if continuous EV_REL (0002) events are spammed (which locks Android XR in MOUSE mode
-    and hides the hand-tracking cursor even when hand_muted=0).
+    Sample AuraHacks virtual uinput mouse for 1.5s.
+    FAILS if synthetic ±1px EV_REL spam is detected (which locks Android XR in MOUSE mode
+    and hides the hand-tracking cursor even when hand_muted=0), while tolerating real
+    user Air Mouse movement if the user is actively using the Puck during HIL.
     """
     script = r"""
 DEV=$(getevent -lp 2>/dev/null | grep -B1 "AuraHacks AirMouse" | grep "add device" | head -n 1 | awk '{print $4}')
 echo "DEV=$DEV"
 if [ -n "$DEV" ] && [ -e "$DEV" ]; then
-  REL_CNT=$(timeout 1.5 getevent -t "$DEV" 2>/dev/null | grep -c " 0002 000[01] " || true)
-  echo "REL_CNT=$REL_CNT"
+  echo "=== EVENTS ==="
+  timeout 1.5 getevent "$DEV" 2>/dev/null | grep -E "^0002 000[01] " | head -n 400 || true
 else
-  echo "REL_CNT=-1"
+  echo "NO_DEV=1"
 fi
 """
     rc, out, err = adb_su(serial, script, timeout=10)
     if rc != 0:
         return False, f"getevent probe failed: {err.strip()}"
     m_d = re.search(r"DEV=(\S*)", out)
-    m_c = re.search(r"REL_CNT=(-?\d+)", out)
     dev = m_d.group(1) if m_d else ""
-    cnt = int(m_c.group(1)) if m_c else -1
-    if cnt < 0:
-        return False, f"AuraHacks Air Mouse uinput device missing ({out.strip()[:100]})"
-    # Allow <=2 isolated micro-events in case the Puck was touched; >=6 in 1.5s is a spam storm!
-    if cnt >= 6:
-        return False, f"IDLE MOUSE SPAM on {dev}: {cnt} EV_REL events in 1.5s (locks out hand cursor!)"
-    return True, f"{dev} quiet ({cnt} EV_REL events in 1.5s)"
+    if "NO_DEV=1" in out or not dev:
+        return False, f"AuraHacks AirMouse uinput device missing ({out.strip()[:100]})"
+    ev_section = out.split("=== EVENTS ===")[-1] if "=== EVENTS ===" in out else ""
+    rel_events = []
+    for line in ev_section.splitlines():
+        parts = line.strip().split()
+        if len(parts) == 3 and parts[0] == "0002" and parts[1] in ("0000", "0001"):
+            try:
+                code = int(parts[1], 16)
+                raw = int(parts[2], 16)
+                val = raw - 0x100000000 if raw >= 0x80000000 else raw
+                rel_events.append((code, val))
+            except ValueError:
+                pass
+    ok, det = classify_uinput_rel_sample(rel_events)
+    return ok, f"{dev} {det}"
 
 
 def probe_input_pipeline_invariants(serial, since_ts=""):
