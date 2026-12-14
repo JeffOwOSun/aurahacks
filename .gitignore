@@ -13,6 +13,12 @@ puck_backup/
 dpin_ultrawide/*.bin
 dpin_ultrawide/*.so
 dpin_ultrawide/*.zip
+dpin_ultrawide/camxoverridesettings_uw.txt
+spaceflinger_mods/*.so
+spaceflinger_mods/*.zip
+spaceflinger_mods/*.bin
+spaceflinger_mods/*.o
+spaceflinger_mods/*.elf
 kernel_build/xreal-aura-kernel-patches/
 
 # OS, editor & temporary files

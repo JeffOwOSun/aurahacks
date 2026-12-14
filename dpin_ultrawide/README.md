@@ -1,6 +1,6 @@
-# Zero-Brick Native USB-C DP-In Ultrawide & 1080p@90Hz (`xreal_dpin_ultrawide`)
+# Zero-Brick Native USB-C DP-In 4K60, 16:10, Ultrawide & 90 Hz (`xreal_dpin_ultrawide`)
 
-Enables native **21:9 / 32:9 ultrawide** and **1920×1080 @ 90 Hz** wired DisplayPort-In on the **XREAL Aura Android XR Puck (`axrpuck`)** — requiring **zero software on the host Mac/PC** and **zero changes to stock `WiredMirrorGen3`**.
+Enables native **4K60 (`3840×2160@60`)**, **16:10 (`2560×1600@60` & `1920×1200@90/60`)**, **21:9 (`3440×1440@60/90` or `2560×1080@60`)**, **32:9 (`3840×1080@60`)**, and **`1920×1080 @ 90 Hz`** wired DisplayPort-In on the **XREAL Aura Android XR Puck (`axrpuck`)** — requiring **zero software on the host Mac/PC** and **zero changes to stock `WiredMirrorGen3`**.
 
 > **Zero Proprietary Blobs**: This repo contains only the open-source patcher (`build_dpin_ultrawide.py`). It pulls and patches your own device's stock files on demand.
 
@@ -8,30 +8,32 @@ Enables native **21:9 / 32:9 ultrawide** and **1920×1080 @ 90 Hz** wired Displa
 
 ## Supported Presets
 
-Both presets keep stock `1920×1080 @ 60/72 Hz` fallback and unlock `1920×1080 @ 90 Hz` (pairs with `xr-dpin-watch` from `60_90_unlock` to auto-switch glasses to 90 Hz!):
+| Preset | DP Link & CamX | Included Modes |
+|---|---|---|
+| **C (Default, v2.0)** | **4-Lane HBR2** (`720 MHz`, `0x37F5..0x3816` 34B patch) + **6-Mode CamX** (`maxRAWSizes=8`) + 27" physical EDID (`60×34 cm`) for automatic **macOS Retina HiDPI** | **`3440×1440 @ 60 & 90 Hz`** (21:9), **`3840×2160 @ 60 & 30 Hz`** (4K 16:9), **`2560×1600 @ 60 Hz`** (16:10), **`1920×1200 @ 90 & 60 Hz`** (16:10), **`3840×1080 @ 60 Hz`** (32:9), **`1920×1080 @ 90 & 60 Hz`** (16:9) |
+| **B (2-Lane Safe)** | 2-Lane HBR2 (EDID-only FW) + 3-Mode CamX | `3440×1440 @ 60 Hz` + `3840×1080 @ 60 Hz` + `1920×1080 @ 90/72/60 Hz` |
+| **A (2-Lane 1:1 Tall)** | 2-Lane HBR2 (EDID-only FW) + 3-Mode CamX | `2560×1080 @ 60 Hz` + `3840×1080 @ 60 Hz` + `1920×1080 @ 90/72/60 Hz` |
 
-| Preset | Mode 0 (16:9) | Mode 1 (21:9 Ultrawide) | Mode 2 (32:9 Superwide) |
-|---|---|---|---|
-| **B (Default)** | `1920×1080 @ 60/72/90 Hz` | **`3440×1440 @ 60 Hz`** (CVT-RB, `319.90 MHz`, 88.9% DP link) | **`3840×1080 @ 60 Hz`** (CVT-RB, `266.64 MHz`, 74.1% DP link) |
-| **A (1:1 Vertical)** | `1920×1080 @ 60/72/90 Hz` | **`2560×1080 @ 60 Hz`** (CVT-RB, `181.27 MHz`, 50.4% DP link) | **`3840×1080 @ 60 Hz`** (CVT-RB, `266.64 MHz`, 74.1% DP link) |
+All Preset C timings remain strictly below LT7911UXC's **`600.000 MHz` single-port MIPI threshold** (`@0x46D6`) and `< 2500 Mbps/lane` 4-lane MIPI D-PHY budget (`3840×2160@60 CVT-RB = 533.25 MHz / 2213 Mbps/ln`, `3440×1440@90 CVT-RB = 487.00 MHz / 2028 Mbps/ln`).
 
 ---
 
 ## Why This Is Physically Unbrickable (Disassembly-Verified)
 
-Reverse engineering of `lontium-lt7911uxc.ko`, `dpin_cci_util.ko`, `lt7911_fw.bin` (14,053 8051 instructions), Qualcomm CamX `sensormodule`, and `WiredMirrorGen3.apk` established:
+Reverse engineering of `lontium-lt7911uxc.ko`, `dpin_cci_util.ko`, `lt7911_fw.bin` (14,053 8051 instructions), Qualcomm CamX `sensormodule` (QTI Parameter Parser V6.1.2), and `WiredMirrorGen3.apk` established:
 
 1. **Silicon I2C-to-SPI Bridge Recovery (`dpin_cci_util.ko`)**:
    - The Qualcomm SoC controls LT7911UXC's power rails and `reset-gpio` directly and flashes SPI via hardware I2C-to-SPI bridge registers (`FF=E0, EE=01`) with **zero dependency on the running 8051 firmware**.
    - Only `0x000000..0x00FFFF` is erased/programmed (**HDCP keys at `0x050000` are never touched**).
-   - The Linux driver automatically computes CRC-8 (`poly=0x31`) into SPI `0x00FFFF` and performs a full byte-for-byte readback `bcmp` verification.
    - Writing **`2`** to `/sys/devices/platform/soc/soc:lt7911uxc/firmware_upgrade` triggers a forced upgrade that skips chip version checks — even a blank/corrupt SPI flash is 100% recoverable from Linux!
-2. **CamX RDI `2×` Width Packing, `ParserCRC64` & CHI `TargetRange` Patch**:
-   - Stock Camera ID 5 (`vendor_qti/5`) captures LT7911UXC YUV422 8-bit (`MIPI DT=0x1E`, 2 B/px) as 8-bit `RAW8` (`format=291`), so CamX stream width = `2 × video width` (`3840×1080` stock RDI = `1920×1080` video).
-   - The KernelSU module bind-mounts a patched `com.qti.sensormodule.longxunlt7911uxc.bin` (raised `pixelArraySize`, matched CSIPHY `outputPixelClock`, `settle=22` / 110ns, preserved `frameRate=30.0` for `TEMPLATE_PREVIEW` matching, and recomputed 8-byte `ParserCRC64` trailer at `0x1e55`).
-   - It also bind-mounts a patched `com.qti.chiusecaseselector.so` (reproducibly lifts 240 ELF `.data` `ChiStreamTargetInfo` `TargetRange` `maxWidth` caps from `4096..7680` to `8192`) so `UsecaseXR` accepts `6880×1440` (`3440×1440`) and `7680×1080` (`3840×1080`) RDI streams instead of returning `-38`.
-3. **Stock `WiredMirrorGen3` Works Unmodified**:
-   - `DisplayPortInManagerService` and `WiredMirrorGen3` have no resolution whitelist and no forced 3D SbS; `clampAspectRatio` allows `[1/12, 12.0]` and Android XR Home Space supports up to `4.30:1` (`2560dp` wide), displaying both 21:9 and 32:9 natively with DP-In audio.
+2. **Safe 4-Lane HBR2 Firmware Patch (`0x37F5..0x3816`)**:
+   - The Puck's USB-C DP-In port (`PS8822` mux) already negotiates **Pin Assignment C (`MaxLaneCount = 4`)**; stock LT7911UXC firmware artificially capped `XDATA[0x03BD] = 0x02`.
+   - Stock code at `0x3802` executes `DEC A` (`0x14`) reusing `A=0x02` to write `0x01` to `XDATA[0x03B6..0x03B8]` (TPS3/Enhanced Framing/TPS4 flags). Preset C cleanly rewrites all 34 bytes `0x37F5..0x3816` to explicitly set `[0x03B6..0x03B8]=0x01`, `[0x03BC]=0x14` (HBR2), `[0x03BD]=0x04` (4 lanes), and tail-jump cleanly to `0x0AEA`.
+3. **6-Mode CamX `sensormodule` Expansion + `maxRAWSizes=8` + CHI `TargetRange`**:
+   - Stock Camera ID 5 captures LT7911UXC YUV422 8-bit (`MIPI DT=0x1E`, 2 B/px) as 8-bit `RAW8`, so CamX stream width = `2 × video width`.
+   - Preset C cleanly expands the QTI Parameter Parser V6.1.2 binary from 3 modes (`7,773 B`) to **6 modes (`11,073 B`)** (`3840×1080`, `6880×1440`, `7680×1080`, `3840×1200`, `5120×1600`, `7680×2160`), binds `/vendor/etc/camera/camxoverridesettings.txt` with `maxRAWSizes=8`, and patches 240 `TargetRange` `maxWidth` caps in `com.qti.chiusecaseselector.so` to `8192`.
+4. **Sharpness Helper (`dpin-edid sharpen`)**:
+   - Pairs with [`spaceflinger_mods/`](../spaceflinger_mods/) (2×–4K precomposition supersampling), and also provides `dpin-edid sharpen` to resize the active `WiredMirrorGen3` task bounds to 1:1 native aspect ratio up to Home Space's `3408×2364` limit.
 
 ---
 
@@ -40,17 +42,16 @@ Reverse engineering of `lontium-lt7911uxc.ko`, `dpin_cci_util.ko`, `lt7911_fw.bi
 ### 1. Build & Install the KernelSU Module
 ```bash
 cd dpin_ultrawide
-python3 build_dpin_ultrawide.py --pull --preset B --install
+python3 build_dpin_ultrawide.py --pull --preset C --install
 adb reboot
 ```
-*(Use `--preset A` if you prefer `2560×1080` instead of `3440×1440`.)*
 
-### 2. Flash LT7911UXC EDID Safely (Over Wireless ADB, USB-C Host Cable Unplugged)
-The Linux driver blocks SPI flashing while a DP-In cable is connected (`firmware upgrade not allowed while DP is connected`). Pair Wireless Debugging once, unplug the Puck↔Mac USB-C cable (keep glasses plugged in), and run:
+### 2. Flash LT7911UXC Firmware Safely (Over Wireless ADB, USB-C Host Cable Unplugged)
+Unplug the Puck↔Mac USB-C cable (keep glasses plugged in) and run over Wireless ADB:
 ```bash
 adb -s <wireless-serial> shell 'su -c "dpin-edid flash-uw"'
 ```
-Wait ~10 seconds until it reports `firmware upgrade succeeded`, `firmware version correct: 0x4020100`, and untouched HDCP keys. Plug a video-capable USB-C cable (USB 3.2 Gen2 / USB4 / TB4) into your Mac/PC — `AXR Puck UW` appears immediately with all 5 modes!
+Wait ~10 seconds until it reports `firmware upgrade succeeded`, `firmware version correct: 0x4020100`, and untouched HDCP keys. Plug your video-capable USB-C cable back in — **`AXR Puck UW`** connects on **4-lane HBR2** with all Ultrawide, 4K60, 16:10, and 90 Hz modes!
 
 ### 3. One-Command 100% Stock Recovery
 Over Wireless ADB with USB-C DP cable unplugged:

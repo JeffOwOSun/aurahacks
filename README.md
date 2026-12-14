@@ -4,7 +4,7 @@
 
 ### Unlock the Full Hardware Potential of Your **XREAL Aura + Android XR Puck**
 
-*Native Zero-Brick USB-C DP-In Ultrawide (`3440×1440` / `3840×1080` / `1080p@90Hz`) · Hardware Bypass Charging · 3DoF Air Mouse & Spatial HUD · Multi-Video Audio · Self-Compiled macOS Virtual Multi-Monitor*
+*Native Zero-Brick USB-C DP-In 4K60 / 16:10 / Ultrawide (`3440×1440@60/90` · `3840×2160@60` · `2560×1600@60` · `1920×1200@90` · `3840×1080@60`) · SpaceFlinger 4K Supersampling & Native Curved Home Space Panels · Hardware Bypass Charging · 3DoF Air Mouse & Spatial HUD · Multi-Video Audio · Self-Compiled macOS Virtual Multi-Monitor*
 
 [![CI](https://github.com/JeffOwOSun/aurahacks/actions/workflows/ci.yml/badge.svg)](https://github.com/JeffOwOSun/aurahacks/actions/workflows/ci.yml)
 [![Docs](https://github.com/JeffOwOSun/aurahacks/actions/workflows/pages.yml/badge.svg)](https://jeffowosun.github.io/aurahacks/)
@@ -24,7 +24,8 @@ The XREAL Aura hardware is genuinely impressive—4-lane MIPI CSI-2 DP-In silico
 
 | Stock XREAL Aura Pain Point | With AuraHacks | Root Required? |
 |---|---|---|
-| Wired USB-C DP-In stuck at **`1920×1080 @ 60/72 Hz`** | Native **`3440×1440@60`** (21:9), **`2560×1080@60`** (21:9), **`3840×1080@60`** (32:9) & **`1920×1080@90 Hz`** directly in stock `WiredMirrorGen3` — **zero host Mac/PC software** | Root (KernelSU) |
+| Wired USB-C DP-In stuck at **`1920×1080 @ 60/72 Hz`** (2-lane DP) | **Preset C (4-Lane HBR2 + 6-Mode CamX)**: Native **`3440×1440@60/90`**, **`3840×2160@60/30` (4K + macOS HiDPI)**, **`2560×1600@60`** & **`1920×1200@90/60`** (16:10), **`3840×1080@60`** (32:9), and **`1080p@90/60`** directly in stock `WiredMirrorGen3` — **zero host software** | Root (KernelSU) |
+| Home Space 2D windows look blurry/mosaic up close & flat only | **SpaceFlinger Panel Mods (`xr-panel`)**: 2× offscreen precomposition supersampling (up to `4096×4096`, fixes Project Moohan / Aura blurry 2D UI & keeps 3440×1440/4K sharp at any size) + **Route 1 Native Cylindrical Curved Ultrawide Panels** with exact curved raycast hit-testing | Root (KernelSU) |
 | Battery heats up / fast-charges continuously when plugged in | **True Hardware Bypass Charging** via Qualcomm PMIC (`charge_control_en` + 50–95% cap + 0.5A gentle trickle): verified `~0 mA` battery draw while USB-C powers the Puck | Root (KernelSU) |
 | Locked to 72 Hz display refresh | Reproducible Docker ARM64 **KernelSU v3.3.1 + 60/72/90 Hz** unlock (`xr-hz` 1-tap switcher in app) | Root (KernelSU) |
 | Hand gestures randomly hijack video playback | **Hand-Gesture Kill-Switch** (Mouse-Lock + zero-drift keepalive) without breaking into head-gaze cursor | Works **without root** |
@@ -87,14 +88,15 @@ Then follow the step-by-step **[Root & 90 Hz Guide](https://jeffowosun.github.io
 
 ---
 
-### Path 3 — Native Zero-Brick USB-C DP-In Ultrawide & `1080p@90Hz`
-Once rooted, unlock native **21:9** (`3440×1440@60` or `2560×1080@60`), **32:9** (`3840×1080@60`), and **`1920×1080@90 Hz`** right on the Puck's USB-C DP-In port — plug into any Mac, PC, or handheld with **zero host software**:
+### Path 3 — Native Zero-Brick USB-C DP-In 4K60, 16:10, Ultrawide & `90 Hz`
+Once rooted, unlock **4-lane HBR2 (`720 MHz`)** and **6-mode CamX (`maxRAWSizes=8`)** right on the Puck's USB-C DP-In port — **`3440×1440@60/90`**, **`3840×2160@60/30` (4K + macOS Retina HiDPI)**, **`2560×1600@60`**, **`1920×1200@90/60`**, **`3840×1080@60`**, and **`1920×1080@90/60`** with **zero host software**:
 
 ```bash
 cd dpin_ultrawide
-# Preset B (default): 3440x1440@60 + 3840x1080@60 + 1920x1080@90/72/60
-# Preset A (1:1 tall): 2560x1080@60 + 3840x1080@60 + 1920x1080@90/72/60
-python3 build_dpin_ultrawide.py --pull --preset B --install
+# Preset C (default): 4-lane HBR2 + 6-mode CamX (3440x1440@60/90 + 4K60/30 + 16:10 + 32:9 + 1080p90)
+# Preset B (2-lane EDID-only): 3440x1440@60 + 3840x1080@60 + 1920x1080@90/72/60
+# Preset A (2-lane EDID-only): 2560x1080@60 + 3840x1080@60 + 1920x1080@90/72/60
+python3 build_dpin_ultrawide.py --pull --preset C --install
 adb reboot
 ```
 Then connect over **Wireless ADB**, unplug the Puck↔Host USB-C cable (keep glasses connected), and flash safely via the hardware I2C-to-SPI bridge:
@@ -104,6 +106,23 @@ adb -s <wireless-serial> shell 'su -c "dpin-edid flash-uw"'
 adb -s <wireless-serial> shell 'su -c "dpin-edid restore-stock"'
 ```
 > **Why is this physically unbrickable?** Disassembly of `lontium-lt7911uxc.ko` and `dpin_cci_util.ko` proves flashing runs over LT7911UXC's silicon I2C-to-SPI bridge (`FF=E0, EE=01`) with host-controlled power/reset GPIOs—zero dependency on running 8051 code, HDCP keys at `0x050000` are never erased, and writing `2` to `firmware_upgrade` forces recovery even from a blank flash. See [dpin_ultrawide/README.md](dpin_ultrawide/README.md).
+
+---
+
+### Path 3b — SpaceFlinger 4K Panel Supersampling & Native Curved Ultrawide Panels
+Fix blurry Android XR Home Space 2D precomposition (2×–4K offscreen composition buffer) and bend ultrawide Home Space windows (`WiredMirrorGen3`, etc.) into a **100-segment native cylindrical curved display** with pixel-accurate curved raycast hit-testing — without losing Home Space multi-window:
+
+```bash
+cd spaceflinger_mods
+python3 build_spaceflinger_mods.py --pull --install
+adb reboot
+# Tune live anytime (no reboot):
+adb shell 'su -c "xr-panel status"'
+adb shell 'su -c "xr-panel curve 1.8"'         # 1.5, 1.8, 2.2, or off
+adb shell 'su -c "xr-panel supersample 2.0"'   # 1.0..3.0 or off
+adb shell 'su -c "xr-panel aspect uw"'         # uw (21:9/32:9 only) or all (includes 4K 16:9 & 16:10)
+```
+See [spaceflinger_mods/README.md](spaceflinger_mods/README.md).
 
 ---
 
@@ -125,7 +144,8 @@ cd mac_ultrawide
 | Directory | Purpose | Docs |
 |---|---|---|
 | [`app/`](app/) + [`daemon/`](daemon/) | `AuraHacks` Android XR app + native ARM64 C `uinput`/`evdev`/sysfs daemon | [User Guide](https://jeffowosun.github.io/aurahacks/#aurahacks-guide) |
-| [`dpin_ultrawide/`](dpin_ultrawide/) | Zero-brick LT7911UXC EDID + CamX `sensormodule` patcher & unit tests | [DP-In Deep-Dive](dpin_ultrawide/README.md) |
+| [`dpin_ultrawide/`](dpin_ultrawide/) | Zero-brick LT7911UXC 4-lane HBR2 EDID + 6-mode CamX `sensormodule` & CHI patcher | [DP-In Deep-Dive](dpin_ultrawide/README.md) |
+| [`spaceflinger_mods/`](spaceflinger_mods/) | Zero-brick SpaceFlinger 2×–4K supersampling & Route 1 native curved panel patcher (`xr-panel`) | [SpaceFlinger Guide](spaceflinger_mods/README.md) |
 | [`kernel_build/`](kernel_build/) | Automated Docker ARM64 KernelSU v3.3.1 + 60/90 Hz boot builder | [Root Guide](https://jeffowosun.github.io/aurahacks/#root-guide) |
 | [`mac_ultrawide/`](mac_ultrawide/) | `AuraDesk` self-compiled Swift virtual display & VideoToolbox streamer | [AuraDesk Guide](mac_ultrawide/README.md) |
 | [`docs/`](docs/) | Static documentation site published to GitHub Pages | [Live Site](https://jeffowosun.github.io/aurahacks/) |
