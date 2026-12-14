@@ -121,8 +121,8 @@ class RefStrictClapDetector:
 
 
 def make_synthetic_spaceflinger_so(path):
-    """Create a sparse synthetic ELF64 file with matching stock PHDRs and all 8 hook instructions."""
-    total_size = mod.HOOK_HANDDRAW_VA + 0x100
+    """Create a sparse synthetic ELF64 file with matching stock PHDRs and all 12 hook instructions."""
+    total_size = max(mod.HOOK_HANDDRAW_VA, mod.HOOK_LASER_VA) + 0x100
     with open(path, "wb") as f:
         f.truncate(total_size)
         ehdr = bytearray(64)
@@ -165,9 +165,97 @@ def make_synthetic_spaceflinger_so(path):
             (mod.HOOK_GNAV_VA, mod.HOOK_GNAV_ORIG_INSN),
             (mod.HOOK_WM_ONGOING_VA, mod.HOOK_WM_ONGOING_ORIG_INSN),
             (mod.HOOK_WM_HOVER_VA, mod.HOOK_WM_HOVER_ORIG_INSN),
+            (mod.HOOK_MOUSE_VA, mod.HOOK_MOUSE_ORIG_INSN),
+            (mod.HOOK_LASER_VA, mod.HOOK_LASER_ORIG_INSN),
         ):
             f.seek(va)
             f.write(struct.pack("<I", insn))
+
+
+def _vec_norm(v):
+    l = math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+    return (v[0] / l, v[1] / l, v[2] / l) if l > 1e-10 else (0.0, 0.0, -1.0)
+
+
+def _quat_norm(q):
+    l = math.sqrt(sum(c * c for c in q))
+    return tuple(c / l for c in q) if l > 1e-10 else (0.0, 0.0, 0.0, 1.0)
+
+
+def _quat_conj(q):
+    return (-q[0], -q[1], -q[2], q[3])
+
+
+def _quat_rot(q, v):
+    tx = 2.0 * (q[1] * v[2] - q[2] * v[1])
+    ty = 2.0 * (q[2] * v[0] - q[0] * v[2])
+    tz = 2.0 * (q[0] * v[1] - q[1] * v[0])
+    return (
+        v[0] + q[3] * tx + (q[1] * tz - q[2] * ty),
+        v[1] + q[3] * ty + (q[2] * tx - q[0] * tz),
+        v[2] + q[3] * tz + (q[0] * ty - q[1] * tx),
+    )
+
+
+def _quat_arc(a, b):
+    d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    return _quat_norm((
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+        1.0 + d,
+    ))
+
+
+class RefFovLeash:
+    """Reference Python mirror of sf_hooks.c::aurahacks_mouse_update_pointer."""
+    OPTICAL_TAN_X = 0.55843
+    OPTICAL_TAN_Y = 0.31289
+
+    def __init__(self, scale=0.88):
+        self.scale = scale
+        self.init = False
+        self.raw_prev = (0.0, 0.0, -1.0)
+        self.clamped = (0.0, 0.0, -1.0)
+
+    def step(self, d_raw, cam_q, recenter=False):
+        d_raw = _vec_norm(d_raw)
+        cam_q = _quat_norm(cam_q)
+        if recenter:
+            d_cand = _vec_norm(_quat_rot(cam_q, (0.0, 0.0, -1.0)))
+            self.init = True
+        elif not self.init:
+            d_cand = d_raw
+            self.init = True
+        else:
+            dot = sum(a * b for a, b in zip(self.raw_prev, d_raw))
+            if dot < 0.94:
+                d_cand = d_raw
+            else:
+                d_cand = _vec_norm(_quat_rot(_quat_arc(self.raw_prev, d_raw), self.clamped))
+        self.raw_prev = d_raw
+
+        d_eye = _quat_rot(_quat_conj(cam_q), d_cand)
+        lim_x = self.OPTICAL_TAN_X * self.scale
+        lim_y = self.OPTICAL_TAN_Y * self.scale
+        was_clamped = False
+        if d_eye[2] < -0.05:
+            tx = d_eye[0] / (-d_eye[2])
+            ty = d_eye[1] / (-d_eye[2])
+            if tx < -lim_x: tx, was_clamped = -lim_x, True
+            elif tx > lim_x: tx, was_clamped = lim_x, True
+            if ty < -lim_y: ty, was_clamped = -lim_y, True
+            elif ty > lim_y: ty, was_clamped = lim_y, True
+        else:
+            tx = lim_x if d_eye[0] >= 0 else -lim_x
+            ty = max(-lim_y, min(lim_y, d_eye[1] * 20.0))
+            was_clamped = True
+
+        if was_clamped:
+            self.clamped = _vec_norm(_quat_rot(cam_q, _vec_norm((tx, ty, -1.0))))
+        else:
+            self.clamped = d_cand
+        return self.clamped, was_clamped
 
 
 class TestSpaceFlingerPatcherV2(unittest.TestCase):
@@ -183,6 +271,8 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
             (mod.HOOK_GNAV_VA, mod.ENTRY_GNAV_VA),
             (mod.HOOK_WM_ONGOING_VA, mod.ENTRY_WM_ONGOING_VA),
             (mod.HOOK_WM_HOVER_VA, mod.ENTRY_WM_HOVER_VA),
+            (mod.HOOK_MOUSE_VA, mod.ENTRY_MOUSE_VA),
+            (mod.HOOK_LASER_VA, mod.ENTRY_LASER_VA),
         ):
             insn = mod.encode_bl(hook_va, entry_va)
             self.assertEqual(insn & 0xFC000000, 0x94000000)
@@ -190,6 +280,47 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
             if imm26 & 0x02000000:
                 imm26 -= 0x04000000
             self.assertEqual(hook_va + (imm26 << 2), entry_va)
+
+    def test_optical_fov_soft_leash_invariants(self):
+        id_q = (0.0, 0.0, 0.0, 1.0)
+        leash = RefFovLeash(scale=0.88)
+        lim_x = RefFovLeash.OPTICAL_TAN_X * 0.88
+
+        # 1. Inside FOV: turning head 10 deg does NOT wobble world-locked cursor!
+        d0, c0 = leash.step((0.0, 0.0, -1.0), id_q)
+        self.assertFalse(c0)
+        q_head_10 = (0.0, math.sin(math.radians(5.0)), 0.0, math.cos(math.radians(5.0)))
+        d1, c1 = leash.step((0.0, 0.0, -1.0), q_head_10)
+        self.assertFalse(c1)
+        self.assertAlmostEqual(d1[0], d0[0], places=6)
+        self.assertAlmostEqual(d1[2], d0[2], places=6)
+
+        # 2. Wrist overshoot past right edge (+30..+45 deg in 5 deg steps): clamped at +lim_x,
+        #    and reversing by just 2 deg IMMEDIATELY detaches with ZERO dead air!
+        leash2 = RefFovLeash(scale=0.88)
+        for deg in range(0, 46, 5):
+            r = math.radians(deg)
+            d, clamped = leash2.step((math.sin(r), 0.0, -math.cos(r)), id_q)
+        self.assertTrue(clamped)
+        self.assertAlmostEqual(d[0] / (-d[2]), lim_x, places=4)
+        r_back = math.radians(43)
+        d_back, clamped_back = leash2.step((math.sin(r_back), 0.0, -math.cos(r_back)), id_q)
+        self.assertFalse(clamped_back)
+        self.assertLess(d_back[0] / (-d_back[2]), lim_x - 0.01)
+
+        # 3. 1-frame eye-center recenter snaps directly to rotated camera forward!
+        q_head_40 = (0.0, math.sin(math.radians(20.0)), 0.0, math.cos(math.radians(20.0)))
+        d_rec, c_rec = leash2.step((math.sin(r_back), 0.0, -math.cos(r_back)), q_head_40, recenter=True)
+        self.assertFalse(c_rec)
+        fwd_40 = _quat_rot(q_head_40, (0.0, 0.0, -1.0))
+        self.assertAlmostEqual(d_rec[0], fwd_40[0], places=5)
+        self.assertAlmostEqual(d_rec[2], fwd_40[2], places=5)
+
+        # 4. 180 deg behind-head turn clamps cleanly to edge without NaN
+        q_180 = (0.0, 1.0, 0.0, 0.0)
+        d_beh, c_beh = leash2.step((math.sin(r_back), 0.0, -math.cos(r_back)), q_180)
+        self.assertTrue(c_beh)
+        self.assertFalse(any(math.isnan(x) for x in d_beh))
 
     def test_adaptive_curvature_invariants(self):
         # 0% is always flat
@@ -290,6 +421,8 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
                 (mod.HOOK_GNAV_VA, mod.ENTRY_GNAV_VA),
                 (mod.HOOK_WM_ONGOING_VA, mod.ENTRY_WM_ONGOING_VA),
                 (mod.HOOK_WM_HOVER_VA, mod.ENTRY_WM_HOVER_VA),
+                (mod.HOOK_MOUSE_VA, mod.ENTRY_MOUSE_VA),
+                (mod.HOOK_LASER_VA, mod.ENTRY_LASER_VA),
             ):
                 self.assertEqual(
                     struct.unpack_from("<I", patched, hook_va)[0],

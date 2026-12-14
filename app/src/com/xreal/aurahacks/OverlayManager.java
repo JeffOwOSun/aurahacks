@@ -264,6 +264,15 @@ public class OverlayManager {
         });
     }
 
+    public void updateInputV2Visual(boolean v2, boolean rightHanded, boolean walkSleeping) {
+        main.post(() -> {
+            if (touchpadView != null) {
+                touchpadView.setInputV2Config(v2, rightHanded);
+                touchpadView.setWalkSleeping(walkSleeping);
+            }
+        });
+    }
+
     public void updateViewportBounds(int cx, int cy, int vpW, int vpH, int clampMask, boolean clampOn) {
         main.post(() -> {
             if (!showBounds) return;

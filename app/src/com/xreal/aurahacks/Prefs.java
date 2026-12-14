@@ -52,6 +52,20 @@ public final class Prefs {
     public static final String KEY_WM_HID_ENABLED = "wm_hid_enabled";
     public static final String KEY_WM_HID_MODE = "wm_hid_mode"; // 0=absolute, 1=relative
 
+    // Input v2 + LRA Haptics + Real Optical FOV Soft Leash + 3DoF Absolute Laser Pointer
+    public static final String KEY_INPUT_V2 = "input_v2_enabled";
+    public static final String KEY_RIGHT_HANDED = "input_right_handed";
+    public static final String KEY_HAPTICS_ENABLED = "lra_haptics_enabled";
+    public static final String KEY_HAPTICS_STRENGTH = "lra_haptics_strength";
+    public static final String KEY_FORCE_PRESS = "force_press_enabled";
+    public static final String KEY_FORCE_THRESH = "force_press_thresh";
+    public static final String KEY_ROLL_ZOOM = "roll_zoom_enabled";
+    public static final String KEY_WALK_SLEEP = "walk_vertical_sleep";
+    public static final String KEY_SF_FOV_CLAMP = "sf_fov_clamp_enabled";
+    public static final String KEY_SF_FOV_SCALE = "sf_fov_clamp_scale";
+    public static final String KEY_LASER_MODE = "laser_pointer_absolute_mode";
+    public static final String KEY_LASER_BEAM = "laser_pointer_3d_beam";
+
     private static SharedPreferences sp(Context c) {
         return c.getSharedPreferences(NAME, Context.MODE_PRIVATE);
     }
