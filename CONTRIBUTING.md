@@ -87,7 +87,7 @@ tools/ci-train status
 ```
 
 - **Security**: Only non-fork branches owned by the repository maintainer pass the cloud `gatekeeper` job and run on the self-hosted Mac HIL runner; external fork PRs run strictly in GitHub-hosted cloud CI (`ci.yml`).
-- **Safety Tiers**: `tests/hil/run_hil.py` automatically classifies changes into Tier 0 (offline/docs), Tier 1 (userspace APK/daemon with snapshot + auto-rollback), Tier 2 (`spaceflinger_mods` patcher verification + live probe), and Tier 3 (`dpin_ultrawide` dry-run only — hardware firmware is never auto-flashed in CI).
+- **Orthogonal Live Verification & Auto-Rollback**: `tests/hil/run_hil.py` deploys each modified subsystem independently (userspace `app/`+`daemon/` AND/OR `spaceflinger_mods/` hot-swap with `com.android.systemui` reload), cryptographically verifies exact on-device SHA-256 hashes & live process mappings, enforces a strict `live_verified == true` merge gate in CI Train `finalize`, and automatically rolls back any failed deployment (while keeping `dpin_ultrawide/` hardware firmware strictly offline dry-run only). Use `tools/ci-train sync-puck` to bring a Puck into verified parity with `main`.
 
 ---
 

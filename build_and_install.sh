@@ -146,6 +146,7 @@ if "${ADB[@]}" shell 'su -c id' >/dev/null 2>&1; then
     mkdir -p /data/adb/aurahacks /data/adb/service.d
     pkill -x aura_inputd 2>/dev/null || true
     sleep 0.3
+    rm -f /data/adb/aurahacks/aura_inputd
     cp /data/local/tmp/aura_inputd /data/adb/aurahacks/aura_inputd
     chmod 755 /data/adb/aurahacks/aura_inputd
     cp -f /data/local/tmp/99_aurahacks.sh /data/adb/service.d/99_aurahacks.sh
