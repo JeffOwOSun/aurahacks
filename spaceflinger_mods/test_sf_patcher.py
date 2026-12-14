@@ -6,8 +6,10 @@ v2.0 adaptive curvature math model. Runs without any proprietary vendor binaries
 
 import math
 import os
+import re
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -788,6 +790,264 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
         z_panel_edge = r_l * (1.0 - math.cos(theta_panel))
         self.assertGreater(theta, theta_panel)
         self.assertGreater(hit_z, z_panel_edge)
+
+    def test_encode_b_roundtrip(self):
+        for pc, dst in (
+            (0x4D4A080, 0x4CB3E20),
+            (0x5200080, 0x4961BF8),
+            (0x100080, 0x100180),
+            (0x4000000, 0x0400000),
+        ):
+            insn = mod.encode_b(pc, dst)
+            self.assertEqual(insn & 0xFC000000, 0x14000000)
+            imm26 = insn & 0x03FFFFFF
+            if imm26 & 0x02000000:
+                imm26 -= 0x04000000
+            self.assertEqual(pc + (imm26 << 2), dst)
+
+    def test_sf_pic_manifest_header_sync(self):
+        manifest_path = os.path.join(mod.SCRIPT_DIR, "sf_pic_manifest.h")
+        self.assertTrue(os.path.isfile(manifest_path))
+        with open(manifest_path, "r", encoding="utf-8") as f:
+            hdr_src = f.read()
+
+        # Verify numeric ABI macros stay in exact lockstep between C header and Python builder
+        expected_macros = {
+            "SF_PIC_MAGIC": mod.SF_PIC_MAGIC,
+            "SF_PIC_VERSION": mod.SF_PIC_VERSION,
+            "SF_PIC_BSS_DELTA": mod.SF_PIC_BSS_DELTA,
+            "SF_PIC_CAVE_ALLOC_SIZE": mod.SF_PIC_CAVE_ALLOC_SIZE,
+            "SF_PIC_HEADER_SIZE": mod.SF_PIC_HEADER_SIZE,
+            "SF_PIC_TRAMP_OFFSET": mod.SF_PIC_TRAMP_OFFSET,
+            "SF_PIC_NUM_TRAMPS": mod.SF_PIC_NUM_TRAMPS,
+            "SF_PIC_NUM_ENTRIES": mod.SF_PIC_NUM_ENTRIES,
+            "SF_PIC_LINK_V_CAVE": mod.SF_PIC_LINK_V_CAVE,
+        }
+        for macro, expected_val in expected_macros.items():
+            m = re.search(rf"#define\s+{macro}\s+(0x[0-9a-fA-F]+|\d+)u?", hdr_src)
+            self.assertIsNotNone(m, f"Missing macro {macro} in sf_pic_manifest.h")
+            self.assertEqual(int(m.group(1), 0), expected_val, f"Macro {macro} mismatch")
+
+        # Verify SfPluginMask enum values
+        mask_map = {
+            "SF_PLUGIN_CURVED": mod.SF_PLUGIN_CURVED,
+            "SF_PLUGIN_INPUT": mod.SF_PLUGIN_INPUT,
+            "SF_PLUGIN_ALL": mod.SF_PLUGIN_ALL,
+        }
+        for ename, eval_num in mask_map.items():
+            m = re.search(rf"{ename}\s*=\s*(\d+)u?", hdr_src)
+            self.assertIsNotNone(m, f"Missing enum {ename} in sf_pic_manifest.h")
+            self.assertEqual(int(m.group(1), 0), eval_num)
+
+        # Parse all 45 trampoline entries from SF_PIC_TRAMP_LIST(X)
+        tramp_rows = re.findall(
+            r'X\(\s*(SF_TRAMP_[A-Z0-9_]+)\s*,\s*([a-z0-9_]+)\s*,\s*"([^"]+)"\s*,\s*([01])\s*,\s*(SF_PLUGIN_[A-Z]+)\s*\)',
+            hdr_src,
+        )
+        self.assertEqual(len(tramp_rows), mod.SF_PIC_NUM_TRAMPS)
+        self.assertEqual(tuple(r[1] for r in tramp_rows), mod.SF_PIC_TRAMP_C_SYMBOLS)
+        self.assertEqual(tuple(mask_map[r[4]] for r in tramp_rows), mod.SF_PIC_TRAMP_PLUGINS)
+        elf_syms = [r[2] for r in tramp_rows]
+        self.assertEqual(len(set(elf_syms)), mod.SF_PIC_NUM_TRAMPS, "Duplicate ELF symbol in SF_TRAMP_SYMBOLS")
+        local_indices = [i for i, r in enumerate(tramp_rows) if int(r[3]) == 1]
+        self.assertEqual(local_indices, [18])
+        self.assertEqual(tramp_rows[18][1], "fn_panel_update_mesh_all")
+        self.assertEqual(tramp_rows[18][2], "_ZN12spaceflinger13PanelRenderer10UpdateMeshEv")
+
+        # Parse all 17 hook entries from SF_PIC_HOOK_LIST(X)
+        hook_rows = re.findall(
+            r'X\(\s*(SF_HOOK_[A-Z0-9_]+)\s*,\s*"(HOOK_[A-Z0-9_]+)"\s*,\s*([a-z0-9_]+)\s*,\s*(SF_PLUGIN_[A-Z]+)\s*\)',
+            hdr_src,
+        )
+        self.assertEqual(len(hook_rows), mod.SF_PIC_NUM_ENTRIES)
+        self.assertEqual(tuple(r[2] for r in hook_rows), mod.SF_PIC_ENTRY_SYMBOLS)
+        self.assertEqual(tuple(mask_map[r[3]] for r in hook_rows), mod.SF_PIC_HOOK_PLUGINS)
+        self.assertEqual(len(set(r[1] for r in hook_rows)), mod.SF_PIC_NUM_ENTRIES)
+        self.assertEqual(sum(1 for p in mod.SF_PIC_HOOK_PLUGINS if p == mod.SF_PLUGIN_CURVED), 9)
+        self.assertEqual(sum(1 for p in mod.SF_PIC_HOOK_PLUGINS if p == mod.SF_PLUGIN_INPUT), 8)
+
+        # Verify 128-byte SfPicHeader parser roundtrip
+        entries = [0x134 + i * 0x10 for i in range(mod.SF_PIC_NUM_ENTRIES)]
+        fake_hdr = struct.pack(
+            "<8I17I7I",
+            mod.SF_PIC_MAGIC,
+            mod.SF_PIC_VERSION,
+            mod.SF_PIC_BSS_DELTA,
+            mod.SF_PIC_CAVE_ALLOC_SIZE,
+            mod.SF_PIC_TRAMP_OFFSET,
+            mod.SF_PIC_NUM_TRAMPS,
+            mod.SF_PIC_NUM_ENTRIES,
+            0x45CC,
+            *entries,
+            *([0] * 7),
+        )
+        self.assertEqual(len(fake_hdr), 128)
+        parsed = mod.parse_sf_pic_header(fake_hdr)
+        self.assertEqual(parsed["magic"], mod.SF_PIC_MAGIC)
+        self.assertEqual(parsed["version"], 4)
+        self.assertEqual(parsed["bss_delta"], 0x2000)
+        self.assertEqual(parsed["tramp_offset"], 0x80)
+        self.assertEqual(parsed["num_tramps"], 45)
+        self.assertEqual(parsed["num_entries"], 17)
+        self.assertEqual(parsed["blob_size"], 0x45CC)
+        self.assertEqual(parsed["entry_offsets"], entries)
+
+    def test_v4_pic_compile_zero_relocs_bti_and_base_invariance(self):
+        try:
+            ndk_bin = mod.find_ndk_bin()
+        except FileNotFoundError:
+            self.skipTest("Android NDK not available in this environment")
+
+        # 1. Linking at 3 arbitrary 4KB-aligned base VAs with constant SF_PIC_BSS_DELTA
+        #    MUST produce bit-for-bit identical sf_hooks_pic.bin (proves 100% PIC, zero hardcoded VAs!)
+        blob_a, meta_a = mod.compile_sf_hooks_pic(ndk_bin, v_cave=0x100000)
+        blob_b, meta_b = mod.compile_sf_hooks_pic(ndk_bin, v_cave=0x5678000)
+        blob_c, meta_c = mod.compile_sf_hooks_pic(ndk_bin, v_cave=0x4D4A000)
+        self.assertEqual(blob_a, blob_b)
+        self.assertEqual(blob_a, blob_c)
+        self.assertEqual(meta_a["sha256"], meta_b["sha256"])
+        self.assertEqual(meta_a["sha256"], meta_c["sha256"])
+
+        # 2. Verify header fields, size bounds, BTI-c landing pads, and 45 udf #0 trampolines
+        hdr = mod.parse_sf_pic_header(blob_a)
+        self.assertEqual(hdr["magic"], mod.SF_PIC_MAGIC)
+        self.assertEqual(hdr["version"], mod.SF_PIC_VERSION)
+        self.assertEqual(hdr["bss_delta"], mod.SF_PIC_BSS_DELTA)
+        self.assertEqual(hdr["cave_alloc_size"], mod.SF_PIC_CAVE_ALLOC_SIZE)
+        self.assertEqual(hdr["tramp_offset"], mod.SF_PIC_TRAMP_OFFSET)
+        self.assertEqual(hdr["num_tramps"], mod.SF_PIC_NUM_TRAMPS)
+        self.assertEqual(hdr["num_entries"], mod.SF_PIC_NUM_ENTRIES)
+        self.assertEqual(hdr["blob_size"], len(blob_a))
+        self.assertLessEqual(len(blob_a), mod.SF_PIC_CAVE_ALLOC_SIZE)
+        self.assertLessEqual(meta_a["bss_size"], mod.SF_PIC_BSS_DELTA)
+        self.assertEqual(hdr["reserved"], [0] * 7)
+
+        for i in range(mod.SF_PIC_NUM_TRAMPS):
+            slot_insn = struct.unpack_from("<I", blob_a, hdr["tramp_offset"] + i * 4)[0]
+            self.assertEqual(slot_insn, mod.SF_PIC_UDF_0_INSN)
+
+        for idx, off in enumerate(hdr["entry_offsets"]):
+            self.assertEqual(off % 4, 0)
+            self.assertGreaterEqual(off, hdr["tramp_offset"] + hdr["num_tramps"] * 4)
+            self.assertLess(off, len(blob_a))
+            first_insn = struct.unpack_from("<I", blob_a, off)[0]
+            self.assertEqual(first_insn, mod.SF_PIC_BTI_C_INSN, f"Hook[{idx}] missing bti c")
+        self.assertEqual(hdr["entry_offsets"][15], hdr["entry_offsets"][16])
+
+        # 3. Verify --build-pic CLI writes identical bytes & manifest compiles under strict C11
+        with tempfile.TemporaryDirectory() as td:
+            cli_out = os.path.join(td, "sf_hooks_pic.bin")
+            subprocess.check_call(
+                [
+                    sys.executable,
+                    os.path.join(mod.SCRIPT_DIR, "build_spaceflinger_mods.py"),
+                    "--ndk-bin",
+                    ndk_bin,
+                    "--build-pic",
+                    cli_out,
+                ],
+                stdout=subprocess.DEVNULL,
+            )
+            with open(cli_out, "rb") as f:
+                self.assertEqual(f.read(), blob_a)
+
+            c_test = os.path.join(td, "manifest_c11.c")
+            o_test = os.path.join(td, "manifest_c11.o")
+            with open(c_test, "w", encoding="utf-8") as f:
+                f.write(
+                    '#include "sf_pic_manifest.h"\n'
+                    "int check_manifest(void) {\n"
+                    "    return (int)(sizeof(SfPicHeader) + SF_TRAMP_COUNT + SF_HOOK_COUNT +\n"
+                    "                 SF_PLUGIN_ALL + SF_HOOK_PLUGIN[0] + SF_HOOK_PLUGIN[16] +\n"
+                    "                 SF_TRAMP_PLUGINS[0] + SF_TRAMP_PLUGINS[44] +\n"
+                    "                 (SF_TRAMP_SYMBOLS[44][0] != 0) + (SF_HOOK_IDS[16][0] != 0));\n"
+                    "}\n"
+                )
+            subprocess.check_call(
+                [
+                    os.path.join(ndk_bin, "aarch64-linux-android34-clang"),
+                    "-std=c11",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-I",
+                    mod.SCRIPT_DIR,
+                    "-c",
+                    c_test,
+                    "-o",
+                    o_test,
+                ]
+            )
+
+            # 4. Prove strict single-plugin compile isolation (curved-only & input-only)
+            #    and exact compiler-verified match with SF_TRAMP_PLUGINS[45]!
+            tramp_c_set = set(mod.SF_PIC_TRAMP_C_SYMBOLS)
+            expected_by_mode = {
+                (1, 0): {
+                    sym
+                    for sym, pmask in zip(mod.SF_PIC_TRAMP_C_SYMBOLS, mod.SF_PIC_TRAMP_PLUGINS)
+                    if pmask & mod.SF_PLUGIN_CURVED
+                },
+                (0, 1): {
+                    sym
+                    for sym, pmask in zip(mod.SF_PIC_TRAMP_C_SYMBOLS, mod.SF_PIC_TRAMP_PLUGINS)
+                    if pmask & mod.SF_PLUGIN_INPUT
+                },
+            }
+            for (en_c, en_i), expected_tramps in expected_by_mode.items():
+                p_obj = os.path.join(td, f"plugin_{en_c}_{en_i}.o")
+                subprocess.check_call(
+                    [
+                        os.path.join(ndk_bin, "aarch64-linux-android34-clang"),
+                        "-Os",
+                        "-Wall",
+                        "-Wextra",
+                        "-Werror",
+                        f"-DSF_ENABLE_CURVED={en_c}",
+                        f"-DSF_ENABLE_INPUT={en_i}",
+                        "-ffreestanding",
+                        "-fno-builtin",
+                        "-fno-stack-protector",
+                        "-fno-asynchronous-unwind-tables",
+                        "-fno-unwind-tables",
+                        "-fomit-frame-pointer",
+                        "-mbranch-protection=bti",
+                        "-I",
+                        mod.SCRIPT_DIR,
+                        "-c",
+                        os.path.join(mod.SCRIPT_DIR, "sf_hooks.c"),
+                        "-o",
+                        p_obj,
+                    ]
+                )
+                undef = subprocess.check_output(
+                    [os.path.join(ndk_bin, "llvm-nm"), "-u", p_obj], text=True
+                ).strip()
+                self.assertEqual(undef, "", f"Unexpected undefs for ({en_c},{en_i}): {undef}")
+                rel_out = subprocess.check_output(
+                    [os.path.join(ndk_bin, "llvm-readelf"), "-r", p_obj], text=True
+                )
+                actual_tramps = set()
+                for line in rel_out.splitlines():
+                    parts = line.split()
+                    if len(parts) >= 5 and parts[2].startswith("R_AARCH64_") and parts[4] in tramp_c_set:
+                        self.assertIn(parts[2], ("R_AARCH64_CALL26", "R_AARCH64_JUMP26"))
+                        actual_tramps.add(parts[4])
+                self.assertEqual(actual_tramps, expected_tramps)
+
+            # 5. Verify legacy fixed-VA compile_sf_hooks_from_source compiles & patches synthetic .so cleanly
+            legacy_res = mod.compile_sf_hooks_from_source(ndk_bin)
+            legacy_blob = legacy_res[0]
+            self.assertLessEqual(len(legacy_blob), mod.CAVE_SEG_SIZE)
+            for va in legacy_res[1:]:
+                off = va - mod.CAVE_VA
+                self.assertEqual(off % 4, 0)
+                self.assertEqual(struct.unpack_from("<I", legacy_blob, off)[0], mod.SF_PIC_BTI_C_INSN)
+            src_so = os.path.join(td, "legacy_stock.so")
+            patched_so = os.path.join(td, "legacy_patched.so")
+            make_synthetic_spaceflinger_so(src_so)
+            mod.patch_spaceflinger_so(src_so, patched_so, *legacy_res)
+            self.assertTrue(os.path.isfile(patched_so))
 
 
 if __name__ == "__main__":

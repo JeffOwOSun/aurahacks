@@ -1,6 +1,7 @@
 package com.xreal.aurahacks;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -51,6 +52,7 @@ public class MainActivity extends Activity {
     private static final String PAGE_BYPASS = "bypass";
     private static final String PAGE_HZ = "refresh_hz";
     private static final String PAGE_MULTI_VIDEO = "multi_video";
+    private static final String PAGE_OTA_GUARD = "ota_guard";
     private static final String PAGE_ROOT_GUIDE = "root_guide";
 
     private static final int COLOR_BG = Color.rgb(9, 13, 20);
@@ -61,6 +63,7 @@ public class MainActivity extends Activity {
     private static final int COLOR_MUTED = Color.rgb(148, 168, 194);
     private static final int COLOR_GREEN = Color.rgb(52, 211, 153);
     private static final int COLOR_AMBER = Color.rgb(251, 191, 36);
+    private static final int COLOR_RED = Color.rgb(248, 113, 113);
     private static final int COLOR_PURPLE = Color.rgb(167, 139, 250);
 
     private static final class NavEntry {
@@ -87,6 +90,32 @@ public class MainActivity extends Activity {
     private TextView wmHidTelemetryText;
     private TextView hzStatusText;
     private TextView rootDiagText;
+
+    // OTA Guardian & Self-Updater UI refs
+    private LinearLayout overviewOtaWarnCard;
+    private TextView overviewOtaWarnText;
+    private TextView otaPatcherMetaText;
+    private TextView otaSfPartialBanner;
+    private TextView otaModHzBadge;
+    private TextView otaModHzDetail;
+    private TextView otaModDpinBadge;
+    private TextView otaModDpinDetail;
+    private TextView otaModCurvedBadge;
+    private TextView otaModCurvedDetail;
+    private TextView otaModInputBadge;
+    private TextView otaModInputDetail;
+    private TextView otaModKsuBadge;
+    private TextView otaModKsuDetail;
+    private TextView otaSlotSummaryText;
+    private TextView otaKmiStatusText;
+    private TextView otaPrepStatusText;
+    private Button otaPrepareBtn;
+    private Button otaRebootBtn;
+    private TextView selfUpdateReleaseText;
+    private TextView selfUpdateProgressText;
+    private Button checkReleaseBtn;
+    private Button installReleaseBtn;
+    private Button postUpdateRebootBtn;
 
     private Switch overviewAirSwitch;
     private Switch overviewHandSwitch;
@@ -198,6 +227,8 @@ public class MainActivity extends Activity {
         navList.addView(sep, sepLp);
 
         addNavGroupHeader(navList, "横向基础 · 解锁与状态");
+        registerPage(navList, detailContainer, PAGE_OTA_GUARD,
+                "🛡 系统更新与守护", "OTA 保留 Root · 自愈 · 自更新", buildOtaGuardPage());
         registerPage(navList, detailContainer, PAGE_ROOT_GUIDE,
                 "🔑 Root 解锁与运行状态", "KernelSU / 权限 / 自启", buildRootGuidePage());
 
@@ -264,6 +295,41 @@ public class MainActivity extends Activity {
                 "总览与快捷控制",
                 "3 大模块 + 横向 Root", COLOR_ACCENT,
                 "实时查看守护进程、LRA 线性马达、光学 FOV 软边界与空间浮窗状态，一键触发高频操作。");
+
+        // Prominent pending-OTA amber alert card (visible whenever otaStaged && !prepared)
+        overviewOtaWarnCard = new LinearLayout(this);
+        overviewOtaWarnCard.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable warnBg = new GradientDrawable();
+        warnBg.setColor(Color.rgb(58, 38, 12));
+        warnBg.setCornerRadius(dp(14));
+        warnBg.setStroke(dp(1), COLOR_AMBER);
+        overviewOtaWarnCard.setBackground(warnBg);
+        int wpad = dp(14);
+        overviewOtaWarnCard.setPadding(wpad, wpad, wpad, wpad);
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wlp.bottomMargin = dp(12);
+        overviewOtaWarnCard.setVisibility(View.GONE);
+
+        TextView warnTitle = new TextView(this);
+        warnTitle.setText("⚠️ 系统 OTA 守护提醒");
+        warnTitle.setTextColor(COLOR_AMBER);
+        warnTitle.setTextSize(14.5f);
+        warnTitle.setTypeface(null, Typeface.BOLD);
+        warnTitle.setPadding(0, 0, 0, dp(6));
+        overviewOtaWarnCard.addView(warnTitle);
+
+        overviewOtaWarnText = new TextView(this);
+        overviewOtaWarnText.setTextColor(Color.rgb(254, 243, 199));
+        overviewOtaWarnText.setTextSize(13f);
+        overviewOtaWarnText.setLineSpacing(dp(3), 1f);
+        overviewOtaWarnText.setPadding(0, 0, 0, dp(8));
+        overviewOtaWarnCard.addView(overviewOtaWarnText);
+
+        Button warnJumpBtn = makeButton("前往保留 Root 并准备无痛重启 →", Color.rgb(180, 83, 9));
+        warnJumpBtn.setOnClickListener(v -> selectPage(PAGE_OTA_GUARD));
+        addFullButton(overviewOtaWarnCard, warnJumpBtn);
+        page.addView(overviewOtaWarnCard, wlp);
 
         LinearLayout cardStat = makeCard(page, "系统实时状态");
         statusText = new TextView(this);
@@ -799,6 +865,283 @@ public class MainActivity extends Activity {
         return page;
     }
 
+    // ---------------- HORIZONTAL PREREQUISITE: OTA GUARDIAN & SELF-UPDATER ----------------
+
+    private LinearLayout buildOtaGuardPage() {
+        LinearLayout page = makePageRoot(
+                "系统更新与守护",
+                "v4 自愈 · 免电脑升级", COLOR_GREEN,
+                "开机自动为新系统重打 SpaceFlinger / DP-In / 60-90Hz 补丁（任一模块异常自动回退原厂零变砖）；后台检测到系统 OTA 时一键保留 Root，并支持直连 GitHub 校验自更新。");
+
+        // Card A: Self-Healing Module Status (4 Decoupled Modules + Core)
+        LinearLayout modCard = makeCard(page, "自愈模块状态 (4 独立模块 + 核心守护)");
+        otaPatcherMetaText = new TextView(this);
+        otaPatcherMetaText.setTextColor(COLOR_MUTED);
+        otaPatcherMetaText.setTextSize(12f);
+        otaPatcherMetaText.setPadding(0, 0, 0, dp(8));
+        modCard.addView(otaPatcherMetaText);
+
+        otaSfPartialBanner = new TextView(this);
+        otaSfPartialBanner.setTextColor(COLOR_AMBER);
+        otaSfPartialBanner.setTextSize(12.2f);
+        otaSfPartialBanner.setTypeface(null, Typeface.BOLD);
+        otaSfPartialBanner.setPadding(dp(10), dp(8), dp(10), dp(8));
+        GradientDrawable partialBg = new GradientDrawable();
+        partialBg.setColor(Color.rgb(58, 38, 12));
+        partialBg.setCornerRadius(dp(10));
+        partialBg.setStroke(dp(1), COLOR_AMBER);
+        otaSfPartialBanner.setBackground(partialBg);
+        LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pblp.bottomMargin = dp(8);
+        otaSfPartialBanner.setVisibility(View.GONE);
+        modCard.addView(otaSfPartialBanner, pblp);
+
+        TextView[] hzPair = addModuleStatusRow(modCard, "60/72/90Hz 全局刷新率（aura-refresh-rate）");
+        otaModHzBadge = hzPair[0];
+        otaModHzDetail = hzPair[1];
+
+        TextView[] dpinPair = addModuleStatusRow(modCard, "DP-In 4K 超宽显示（aura-dpin-ultrawide）");
+        otaModDpinBadge = dpinPair[0];
+        otaModDpinDetail = dpinPair[1];
+
+        TextView[] curvedPair = addModuleStatusRow(modCard, "曲面屏与 4K 超采样（aura-curved-panels）");
+        otaModCurvedBadge = curvedPair[0];
+        otaModCurvedDetail = curvedPair[1];
+
+        TextView[] inputPair = addModuleStatusRow(modCard, "空间鼠标与 3DoF 激光（aura-spatial-mouse）");
+        otaModInputBadge = inputPair[0];
+        otaModInputDetail = inputPair[1];
+
+        TextView[] ksuPair = addModuleStatusRow(modCard, "KernelSU Root + USB HID（aurahacks-core）");
+        otaModKsuBadge = ksuPair[0];
+        otaModKsuDetail = ksuPair[1];
+
+        Button refreshOtaBtn = makeButton("↻ 刷新自愈与 OTA 状态", Color.rgb(30, 64, 98));
+        refreshOtaBtn.setOnClickListener(v -> {
+            sendServiceAction(AuraService.ACTION_OTA_STATUS);
+            Toast.makeText(this, "正在查询守护状态…", Toast.LENGTH_SHORT).show();
+        });
+        addFullButton(modCard, refreshOtaBtn);
+
+        // Card B: System OTA Root Guardian
+        LinearLayout otaCard = makeCard(page, "系统 OTA 无痛升级守护");
+        otaSlotSummaryText = new TextView(this);
+        otaSlotSummaryText.setTextColor(Color.rgb(200, 228, 250));
+        otaSlotSummaryText.setTextSize(12.6f);
+        otaSlotSummaryText.setLineSpacing(dp(3), 1f);
+        otaSlotSummaryText.setPadding(0, 0, 0, dp(6));
+        otaCard.addView(otaSlotSummaryText);
+
+        otaKmiStatusText = new TextView(this);
+        otaKmiStatusText.setTextSize(12.6f);
+        otaKmiStatusText.setTypeface(null, Typeface.BOLD);
+        otaKmiStatusText.setLineSpacing(dp(3), 1f);
+        otaKmiStatusText.setPadding(0, 0, 0, dp(8));
+        otaCard.addView(otaKmiStatusText);
+
+        otaPrepStatusText = new TextView(this);
+        otaPrepStatusText.setTextColor(Color.rgb(185, 220, 245));
+        otaPrepStatusText.setTextSize(12.2f);
+        otaPrepStatusText.setLineSpacing(dp(3), 1f);
+        otaPrepStatusText.setPadding(0, 0, 0, dp(8));
+        otaPrepStatusText.setVisibility(View.GONE);
+        otaCard.addView(otaPrepStatusText);
+
+        otaPrepareBtn = makeButton("🛡 为新系统保留 Root 并准备重启", Color.rgb(4, 120, 87));
+        otaPrepareBtn.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_OTA_PREPARE));
+        addFullButton(otaCard, otaPrepareBtn);
+
+        otaRebootBtn = makeButton("🔄 立即重启进入新系统（完成准备后解锁）", Color.rgb(55, 71, 79));
+        otaRebootBtn.setEnabled(false);
+        otaRebootBtn.setOnClickListener(v -> showOtaRebootConfirmDialog(false));
+        addFullButton(otaCard, otaRebootBtn);
+
+        // Card C: PC-Free AuraHacks Self-Updater
+        LinearLayout updCard = makeCard(page, "免电脑 AuraHacks 自更新 (GitHub Releases)");
+        selfUpdateReleaseText = new TextView(this);
+        selfUpdateReleaseText.setTextColor(Color.rgb(200, 228, 250));
+        selfUpdateReleaseText.setTextSize(12.6f);
+        selfUpdateReleaseText.setLineSpacing(dp(3), 1f);
+        selfUpdateReleaseText.setPadding(0, 0, 0, dp(6));
+        updCard.addView(selfUpdateReleaseText);
+
+        selfUpdateProgressText = new TextView(this);
+        selfUpdateProgressText.setTextColor(Color.rgb(129, 212, 250));
+        selfUpdateProgressText.setTextSize(12.3f);
+        selfUpdateProgressText.setLineSpacing(dp(3), 1f);
+        selfUpdateProgressText.setPadding(0, 0, 0, dp(8));
+        selfUpdateProgressText.setVisibility(View.GONE);
+        updCard.addView(selfUpdateProgressText);
+
+        LinearLayout updBtnRow = new LinearLayout(this);
+        updBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        checkReleaseBtn = makeButton("☁ 检查 GitHub 最新版本", Color.rgb(2, 119, 189));
+        checkReleaseBtn.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_CHECK_RELEASE));
+        installReleaseBtn = makeButton("⬇ 校验并自动安装", Color.rgb(55, 71, 79));
+        installReleaseBtn.setEnabled(false);
+        installReleaseBtn.setOnClickListener(v -> showSelfUpdateConfirmDialog());
+        addRowButton(updBtnRow, checkReleaseBtn, false);
+        addRowButton(updBtnRow, installReleaseBtn, true);
+        updCard.addView(updBtnRow);
+
+        postUpdateRebootBtn = makeButton("🔄 重启生效新 AuraHacks-Suite 模块", Color.rgb(21, 101, 192));
+        postUpdateRebootBtn.setVisibility(View.GONE);
+        postUpdateRebootBtn.setOnClickListener(v -> showOtaRebootConfirmDialog(true));
+        addFullButton(updCard, postUpdateRebootBtn);
+
+        addInfoText(updCard,
+                "• 自动拉取 GitHub Releases 的 AuraHacks-Suite-v4.zip、AuraHacks.apk 与 SHA256SUMS.txt，强制 SHA-256 校验通过后由 Root 守护进程安装。",
+                11.8f, COLOR_MUTED);
+
+        return page;
+    }
+
+    private TextView[] addModuleStatusRow(LinearLayout parent, String title) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(10), dp(8), dp(10), dp(8));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.rgb(14, 21, 33));
+        bg.setCornerRadius(dp(10));
+        bg.setStroke(dp(1), Color.rgb(28, 41, 60));
+        box.setBackground(bg);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.bottomMargin = dp(7);
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView nameTv = new TextView(this);
+        nameTv.setText(title);
+        nameTv.setTextColor(Color.WHITE);
+        nameTv.setTextSize(13f);
+        nameTv.setTypeface(null, Typeface.BOLD);
+        top.addView(nameTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView badgeTv = new TextView(this);
+        badgeTv.setText("检测中");
+        badgeTv.setTextSize(11.3f);
+        badgeTv.setTypeface(null, Typeface.BOLD);
+        badgeTv.setPadding(dp(8), dp(2), dp(8), dp(2));
+        top.addView(badgeTv);
+        box.addView(top);
+
+        TextView detailTv = new TextView(this);
+        detailTv.setTextColor(COLOR_MUTED);
+        detailTv.setTextSize(11.5f);
+        detailTv.setPadding(0, dp(3), 0, 0);
+        box.addView(detailTv);
+
+        parent.addView(box, blp);
+        return new TextView[]{ badgeTv, detailTv };
+    }
+
+    private void applyHealthBadge(TextView badgeTv, OtaState.Health health, String label) {
+        if (badgeTv == null) return;
+        int col = (health == OtaState.Health.GREEN) ? COLOR_GREEN
+                : (health == OtaState.Health.RED ? COLOR_RED : COLOR_AMBER);
+        badgeTv.setText(label);
+        badgeTv.setTextColor(col);
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(Color.argb(34, Color.red(col), Color.green(col), Color.blue(col)));
+        pill.setStroke(dp(1), Color.argb(120, Color.red(col), Color.green(col), Color.blue(col)));
+        pill.setCornerRadius(dp(99));
+        badgeTv.setBackground(pill);
+    }
+
+    private void updateSubsystemRow(TextView badgeTv, TextView detailTv, OtaState.SubsystemStatus sub) {
+        if (badgeTv == null || detailTv == null) return;
+        applyHealthBadge(badgeTv, sub.health(), sub.statusLabel());
+        StringBuilder sb = new StringBuilder();
+        if (!sub.reason.isEmpty()) {
+            sb.append("原因：").append(sub.reason);
+        } else if (!sub.patchedSha.isEmpty()) {
+            sb.append("stock ").append(OtaState.shortSha(sub.stockSha))
+                    .append(" → patched ").append(OtaState.shortSha(sub.patchedSha));
+        } else {
+            sb.append("等待 AuraHacks-Suite v4 开机自愈状态（/data/adb/aurahacks/patch_status.json）");
+        }
+        detailTv.setText(sb.toString());
+        detailTv.setTextColor(sub.health() == OtaState.Health.RED ? Color.rgb(254, 202, 202) : COLOR_MUTED);
+    }
+
+    private void setButtonStyle(Button btn, boolean enabled, int activeBg) {
+        if (btn == null) return;
+        btn.setEnabled(enabled);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(enabled ? activeBg : Color.rgb(45, 55, 72));
+        bg.setCornerRadius(dp(10));
+        btn.setBackground(bg);
+        btn.setTextColor(enabled ? Color.WHITE : Color.rgb(148, 163, 184));
+    }
+
+    private void showOtaRebootConfirmDialog(boolean postSelfUpdate) {
+        OtaState.OtaStatus ota = AuraService.latestOtaStatus;
+        String title = postSelfUpdate ? "确认立即重启生效新模块？" : "确认重启进入新系统？";
+        String msg = postSelfUpdate
+                ? "AuraHacks-Suite 新模块已安装完成，重启后立即生效。\n\n确定现在重启 XREAL Aura Puck？"
+                : "已为槽位 " + (ota.preparedSlot.isEmpty() ? ota.inactiveSlot : ota.preparedSlot)
+                        + " (" + ota.stagedBuildDisplay() + ") 保留 KernelSU Root"
+                        + (ota.backupPath.isEmpty() ? "" : "\n原厂备份：" + ota.backupPath)
+                        + "\n\n首次开机将自动本地自愈补丁（约 0.4s，无需电脑）。确定立即重启？";
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(msg)
+                .setPositiveButton("立即重启", (d, w) -> {
+                    Intent i = new Intent(this, AuraService.class);
+                    i.setAction(AuraService.ACTION_OTA_REBOOT);
+                    if (postSelfUpdate) {
+                        i.putExtra(AuraService.EXTRA_ALLOW_POST_UPDATE_REBOOT, true);
+                    }
+                    startForegroundService(i);
+                    Toast.makeText(this, "正在重启设备…", Toast.LENGTH_LONG).show();
+                })
+                .setNegativeButton("暂不重启", null)
+                .show();
+    }
+
+    private void showSelfUpdateConfirmDialog() {
+        OtaState.ReleaseInfo rel = AuraService.latestRelease;
+        if (rel == null || !rel.hasInstallableAsset()) return;
+        StringBuilder sb = new StringBuilder();
+        sb.append("将从 GitHub Release ").append(rel.tagName).append(" 下载以下资产并强制通过 SHA256SUMS.txt 校验：\n");
+        if (rel.hasSuiteZip()) {
+            sb.append("• ").append(rel.suiteZipName).append(" (")
+                    .append(formatBytes(rel.suiteZipSize)).append(") → ksud module install\n");
+        }
+        if (rel.hasApk()) {
+            sb.append("• ").append(rel.apkName).append(" (")
+                    .append(formatBytes(rel.apkSize)).append(") → pm install -r\n");
+        }
+        sb.append("\n安装 APK 完成后本应用会自动重启。确认继续？");
+        new AlertDialog.Builder(this)
+                .setTitle("确认下载并安装更新 " + rel.tagName + "？")
+                .setMessage(sb.toString())
+                .setPositiveButton("校验并安装", (d, w) ->
+                        sendServiceAction(AuraService.ACTION_DOWNLOAD_INSTALL_UPDATE))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private static String formatBytes(long bytes) {
+        if (bytes <= 0) return "未知大小";
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024 * 1024) return String.format(Locale.US, "%.1f KB", bytes / 1024.0);
+        return String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0));
+    }
+
+    private String getInstalledAppVersion() {
+        try {
+            String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return vn != null ? vn : "4.0";
+        } catch (Throwable t) {
+            return "4.0";
+        }
+    }
+
     // ---------------- HORIZONTAL PREREQUISITE: ROOT & SYSTEM DIAGNOSTICS ----------------
 
     private LinearLayout buildRootGuidePage() {
@@ -915,7 +1258,13 @@ public class MainActivity extends Activity {
                 ne.titleTv.setTypeface(null, Typeface.NORMAL);
                 ne.subTv.setTextColor(COLOR_MUTED);
             }
+            if (PAGE_OTA_GUARD.equals(entry.getKey()) && AuraService.latestOtaStatus.needsOtaWarning()) {
+                ne.subTv.setTextColor(COLOR_AMBER);
+            }
             ne.row.setBackground(bg);
+        }
+        if (PAGE_OTA_GUARD.equals(pageId) && AuraService.isDaemonConnected) {
+            sendServiceAction(AuraService.ACTION_OTA_STATUS);
         }
     }
 
@@ -923,6 +1272,9 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         AuraService.onStatusChanged = this::refreshStatus;
+        if (AuraService.isDaemonConnected) {
+            sendServiceAction(AuraService.ACTION_OTA_STATUS);
+        }
         refreshStatus();
     }
 
@@ -1033,6 +1385,230 @@ public class MainActivity extends Activity {
                             + "\n• 系统设置权限 (WRITE_SETTINGS)：" + (writeOk ? "已授予 ✓" : "未授予 ✗")
                             + "\n• 硬件旁路遥测：" + AuraService.batteryTelemetry
                             + "\n• 当前刷新率模式：" + AuraService.activeHzMode);
+        }
+
+        refreshOtaGuardUi(daemonOk);
+    }
+
+    private void refreshOtaGuardUi(boolean daemonOk) {
+        OtaState.OtaStatus ota = AuraService.latestOtaStatus;
+
+        // Overview amber pending-OTA warning card
+        if (overviewOtaWarnCard != null && overviewOtaWarnText != null) {
+            if (ota.needsOtaWarning()) {
+                overviewOtaWarnCard.setVisibility(View.VISIBLE);
+                overviewOtaWarnText.setText(ota.overviewWarningText());
+            } else {
+                overviewOtaWarnCard.setVisibility(View.GONE);
+            }
+        }
+
+        // Sidebar subtle alert subtitle when pending OTA needs Root preservation
+        NavEntry otaNav = navEntries.get(PAGE_OTA_GUARD);
+        if (otaNav != null) {
+            if (ota.needsOtaWarning()) {
+                otaNav.subTv.setText("⚠️ 检测到系统更新 · 待保留 Root");
+                otaNav.subTv.setTextColor(COLOR_AMBER);
+            } else {
+                otaNav.subTv.setText("OTA 保留 Root · 自愈 · 自更新");
+                otaNav.subTv.setTextColor(PAGE_OTA_GUARD.equals(selectedPage)
+                        ? Color.rgb(168, 224, 255) : COLOR_MUTED);
+            }
+        }
+
+        // Card A: Self-healing module statuses
+        if (otaPatcherMetaText != null) {
+            if (!daemonOk) {
+                otaPatcherMetaText.setText("守护进程 aura_inputd 未连接，等待本地状态…");
+            } else if (!ota.loaded) {
+                otaPatcherMetaText.setText("正在读取 aurahacks-patcher 与 patch_status.json…");
+            } else if (!ota.patcherInstalled) {
+                otaPatcherMetaText.setText("未检测到 /data/adb/aurahacks/aurahacks-patcher（安装 AuraHacks-Suite v4 后开启全自动自愈与 OTA 守护）");
+            } else if (!ota.error.isEmpty()) {
+                otaPatcherMetaText.setText("状态查询异常：" + ota.error);
+            } else {
+                String fp = ota.patchStatus.buildFp.isEmpty() ? ota.currentBuild : ota.patchStatus.buildFp;
+                otaPatcherMetaText.setText("aurahacks-patcher 已就绪 ✓ · 当前系统指纹：" + fp);
+            }
+        }
+        if (otaSfPartialBanner != null) {
+            if (ota.patchStatus.sf.isPartial()) {
+                String r = ota.patchStatus.sf.reason;
+                otaSfPartialBanner.setText("⚠ SpaceFlinger 部分降级运行（单插件已安全回退原厂）"
+                        + (r.isEmpty() ? "" : "：" + r));
+                otaSfPartialBanner.setVisibility(View.VISIBLE);
+            } else {
+                otaSfPartialBanner.setVisibility(View.GONE);
+            }
+        }
+        updateSubsystemRow(otaModHzBadge, otaModHzDetail, ota.patchStatus.hz);
+        updateSubsystemRow(otaModDpinBadge, otaModDpinDetail, ota.patchStatus.dpin);
+        updateSubsystemRow(otaModCurvedBadge, otaModCurvedDetail, ota.patchStatus.effectiveCurved());
+        updateSubsystemRow(otaModInputBadge, otaModInputDetail, ota.patchStatus.effectiveInput());
+
+        if (otaModKsuBadge != null && otaModKsuDetail != null) {
+            OtaState.Health kh = ota.kernelSuHidHealth();
+            String kLabel = !ota.loaded ? "检测中"
+                    : (ota.activeHasKsu && ota.activeHasHid ? "KSU + HID 就绪 ✓"
+                    : (ota.activeHasKsu ? "KSU 已激活 (HID 待连)" : "未检测到 Root"));
+            applyHealthBadge(otaModKsuBadge, kh, kLabel);
+            if (!ota.loaded) {
+                otaModKsuDetail.setText("等待守护进程返回内核特征…");
+            } else {
+                String kmiInfo = ota.activeKmi.isEmpty() ? "" : (" · KMI " + ota.activeKmi);
+                otaModKsuDetail.setText("KernelSU: " + (ota.activeHasKsu ? "已启用 ✓" : "未启用 ✗")
+                        + "  |  USB HID: " + (ota.activeHasHid ? "就绪 ✓" : "未挂载")
+                        + kmiInfo);
+            }
+            otaModKsuDetail.setTextColor(kh == OtaState.Health.RED ? Color.rgb(254, 202, 202) : COLOR_MUTED);
+        }
+
+        // Card B: System OTA Guardian
+        if (otaSlotSummaryText != null && otaKmiStatusText != null) {
+            if (!ota.loaded) {
+                otaSlotSummaryText.setText("正在读取当前槽位与非活动槽位启动镜像信息…");
+                otaKmiStatusText.setText("");
+            } else {
+                String curSlot = ota.activeSlot.isEmpty() ? "-" : ota.activeSlot;
+                String curBuild = ota.currentBuild.isEmpty() ? "未知" : ota.currentBuild;
+                String curPatch = ota.activePatchLevel.isEmpty() ? "" : (" · 补丁 " + ota.activePatchLevel);
+                String curKmi = ota.activeKmi.isEmpty() ? "未知" : ota.activeKmi;
+                StringBuilder slotSb = new StringBuilder();
+                slotSb.append("• 当前活动槽位 (").append(curSlot).append(")：")
+                        .append(curBuild).append(curPatch)
+                        .append("\n  KMI: ").append(curKmi)
+                        .append("  |  Root: ").append(ota.activeHasKsu ? "KernelSU ✓" : "无");
+
+                String inSlot = ota.inactiveSlot.isEmpty() ? "-" : ota.inactiveSlot;
+                if (ota.otaStaged) {
+                    String stPatch = ota.inactivePatchLevel.isEmpty() ? "" : (" · 补丁 " + ota.inactivePatchLevel);
+                    String inKmi = ota.inactiveKmi.isEmpty() ? "未知" : ota.inactiveKmi;
+                    slotSb.append("\n• 挂起新槽位 (").append(inSlot).append(")：")
+                            .append(ota.stagedBuildDisplay()).append(stPatch)
+                            .append("\n  KMI: ").append(inKmi)
+                            .append("  |  新槽位 Root: ").append(ota.inactiveHasKsu ? "已保留 ✓" : "原厂无 Root");
+                } else {
+                    slotSb.append("\n• 挂起新槽位 (").append(inSlot).append(")：暂无已下载的后台系统 OTA");
+                }
+                otaSlotSummaryText.setText(slotSb.toString());
+
+                if (!ota.patcherInstalled) {
+                    otaKmiStatusText.setText("需先安装 AuraHacks-Suite v4 才能自动检测并保留 OTA Root");
+                    otaKmiStatusText.setTextColor(COLOR_AMBER);
+                } else if (!ota.otaStaged) {
+                    otaKmiStatusText.setText("✓ 系统稳定：当前无挂起 OTA，待官方推送下载后此处自动提示");
+                    otaKmiStatusText.setTextColor(COLOR_GREEN);
+                } else if (ota.prepared) {
+                    otaKmiStatusText.setText("✓ 已为新槽位 " + (ota.preparedSlot.isEmpty() ? inSlot : ota.preparedSlot)
+                            + " 保留 KernelSU Root，可安全重启进入新系统！");
+                    otaKmiStatusText.setTextColor(COLOR_GREEN);
+                } else if (!ota.kmiCompatible) {
+                    otaKmiStatusText.setText("✗ KMI 不兼容（当前 " + curKmi + " ≠ 新槽位 " + ota.inactiveKmi
+                            + "），已自动禁用迁移以防无法开机，请等待新版内核");
+                    otaKmiStatusText.setTextColor(COLOR_RED);
+                } else if (!ota.activeHasKsu) {
+                    otaKmiStatusText.setText("✗ 当前活动槽位未检测到 KernelSU 内核，无法提取迁移");
+                    otaKmiStatusText.setTextColor(COLOR_RED);
+                } else {
+                    otaKmiStatusText.setText("✓ KMI 完全兼容 (" + curKmi + ") — 请点击下方按钮保留 Root 后再重启！");
+                    otaKmiStatusText.setTextColor(COLOR_AMBER);
+                }
+            }
+        }
+
+        if (otaPrepStatusText != null) {
+            String msg = AuraService.otaPrepareMessage;
+            if (msg.isEmpty() && ota.prepared && !ota.backupPath.isEmpty()) {
+                msg = "原厂 boot 镜像已备份至：" + ota.backupPath;
+            }
+            if (!msg.isEmpty()) {
+                otaPrepStatusText.setVisibility(View.VISIBLE);
+                otaPrepStatusText.setText(msg);
+                otaPrepStatusText.setTextColor(msg.startsWith("✗") ? COLOR_RED
+                        : (msg.startsWith("✓") ? COLOR_GREEN : Color.rgb(185, 220, 245)));
+            } else {
+                otaPrepStatusText.setVisibility(View.GONE);
+            }
+        }
+
+        if (otaPrepareBtn != null) {
+            boolean canPrep = daemonOk && ota.canPrepareOta() && !AuraService.otaPrepareBusy;
+            if (AuraService.otaPrepareBusy) {
+                otaPrepareBtn.setText("⏳ 正在写入非活动槽位并校验 SHA-256…");
+            } else if (ota.prepared && ota.otaStaged) {
+                otaPrepareBtn.setText("✓ 新槽位 Root 已保留就绪");
+            } else {
+                otaPrepareBtn.setText("🛡 为新系统保留 Root 并准备重启");
+            }
+            setButtonStyle(otaPrepareBtn, canPrep, Color.rgb(4, 120, 87));
+        }
+
+        if (otaRebootBtn != null) {
+            boolean canReboot = daemonOk && ota.canRebootToNewSlot() && !AuraService.otaPrepareBusy;
+            otaRebootBtn.setText(canReboot
+                    ? "🔄 立即重启进入新系统（已保留 Root）"
+                    : "🔒 立即重启进入新系统（保留 Root 成功后解锁）");
+            setButtonStyle(otaRebootBtn, canReboot, Color.rgb(2, 119, 189));
+        }
+
+        // Card C: PC-Free AuraHacks Self-Updater
+        if (selfUpdateReleaseText != null) {
+            String localVer = getInstalledAppVersion();
+            StringBuilder rsb = new StringBuilder();
+            rsb.append("本机版本：v").append(localVer).append("\n");
+            rsb.append(AuraService.releaseCheckMessage);
+            OtaState.ReleaseInfo rel = AuraService.latestRelease;
+            if (rel != null) {
+                rsb.append("\n最新 Release：").append(rel.tagName);
+                if (!rel.publishedAt.isEmpty()) {
+                    rsb.append(" (").append(rel.publishedAt.length() >= 10 ? rel.publishedAt.substring(0, 10) : rel.publishedAt).append(")");
+                }
+                rsb.append("\n资产清单：");
+                if (rel.hasSuiteZip()) {
+                    rsb.append(rel.suiteZipName).append(" (").append(formatBytes(rel.suiteZipSize)).append(")");
+                }
+                if (rel.hasApk()) {
+                    if (rel.hasSuiteZip()) rsb.append("  +  ");
+                    rsb.append(rel.apkName).append(" (").append(formatBytes(rel.apkSize)).append(")");
+                }
+                if (!rel.hasInstallableAsset()) {
+                    rsb.append("无直接可安装包");
+                }
+                rsb.append("  |  SHA256SUMS: ").append(rel.shaSumsUrl.isEmpty() ? "缺失 ✗" : "已附带 ✓");
+            }
+            selfUpdateReleaseText.setText(rsb.toString());
+        }
+
+        if (selfUpdateProgressText != null) {
+            String prog = AuraService.selfUpdateStatus;
+            if (!prog.isEmpty()) {
+                selfUpdateProgressText.setVisibility(View.VISIBLE);
+                selfUpdateProgressText.setText(prog);
+                selfUpdateProgressText.setTextColor(prog.startsWith("✗") ? COLOR_RED
+                        : (prog.startsWith("✓") ? COLOR_GREEN : Color.rgb(129, 212, 250)));
+            } else {
+                selfUpdateProgressText.setVisibility(View.GONE);
+            }
+        }
+
+        if (checkReleaseBtn != null) {
+            boolean canCheck = !AuraService.releaseCheckBusy && !AuraService.selfUpdateBusy;
+            checkReleaseBtn.setText(AuraService.releaseCheckBusy ? "⏳ 检查中…" : "☁ 检查 GitHub 最新版本");
+            setButtonStyle(checkReleaseBtn, canCheck, Color.rgb(2, 119, 189));
+        }
+
+        if (installReleaseBtn != null) {
+            OtaState.ReleaseInfo rel = AuraService.latestRelease;
+            boolean canInstall = daemonOk && rel != null && rel.hasInstallableAsset()
+                    && !rel.shaSumsUrl.isEmpty() && !AuraService.selfUpdateBusy;
+            installReleaseBtn.setText(AuraService.selfUpdateBusy ? "⏳ 下载安装中…" : "⬇ 校验并自动安装");
+            setButtonStyle(installReleaseBtn, canInstall, Color.rgb(4, 120, 87));
+        }
+
+        if (postUpdateRebootBtn != null) {
+            postUpdateRebootBtn.setVisibility(
+                    (daemonOk && AuraService.selfUpdateSuccess && !AuraService.selfUpdateBusy)
+                            ? View.VISIBLE : View.GONE);
         }
     }
 

@@ -1,0 +1,635 @@
+#!/usr/bin/env python3
+"""
+AuraHacks Developer Tool: Lazy Android A/B OTA (CrAU + ext4) Inspector & Differ.
+
+Supports inspecting and extracting individual files from:
+  - Local Android A/B OTA `.zip` archives (`--zip`)
+  - Local extracted `payload.bin` files (`--payload`)
+  - Remote OTA `.zip` URLs via lazy HTTP Range requests (`--url`, pulling ONLY the
+    exact compressed CrAU ops needed for requested files!)
+  - Offline directory diffing between two extracted OTA trees (`diff`)
+
+Zero external dependencies (Python 3 standard library only) and zero hardcoded URLs or paths.
+"""
+import argparse
+import bisect
+import bz2
+import hashlib
+import json
+import lzma
+import os
+import struct
+import sys
+import urllib.request
+from functools import lru_cache
+
+AURAHACKS_PRESET_TARGETS = [
+    ("system_ext", [
+        "lib64/libspaceflinger_jni_vulkan.so",
+        "etc/build.prop",
+    ]),
+    ("system", [
+        "system/bin/surfaceflinger",
+        "system/lib64/libsurfaceflinger.so",
+        "system/build.prop",
+    ]),
+    ("product", [
+        "etc/xr/runtime_policy_config.json",
+        "etc/xr/runtime_policy_user_config.json",
+        "etc/build.prop",
+    ]),
+    ("vendor", [
+        "lib64/camera/com.qti.sensormodule.longxunlt7911uxc.bin",
+        "lib64/com.qti.chiusecaseselector.so",
+        "etc/camera/camxoverridesettings.txt",
+        "firmware/lt7911_fw.bin",
+        "etc/thermal_info_config.json",
+        "build.prop",
+    ]),
+]
+
+
+def read_varint(buf: bytes, idx: int):
+    val = 0
+    shift = 0
+    n = len(buf)
+    while idx < n:
+        b = buf[idx]
+        idx += 1
+        val |= (b & 0x7F) << shift
+        if not (b & 0x80):
+            return val, idx
+        shift += 7
+    raise ValueError("Truncated protobuf varint")
+
+
+def parse_proto_fields(buf: bytes):
+    idx = 0
+    n = len(buf)
+    out = []
+    while idx < n:
+        tag, idx = read_varint(buf, idx)
+        fn = tag >> 3
+        wt = tag & 7
+        if wt == 0:
+            val, idx = read_varint(buf, idx)
+            out.append((fn, wt, val))
+        elif wt == 2:
+            ln, idx = read_varint(buf, idx)
+            out.append((fn, wt, buf[idx : idx + ln]))
+            idx += ln
+        elif wt == 5:
+            out.append((fn, wt, buf[idx : idx + 4]))
+            idx += 4
+        elif wt == 1:
+            out.append((fn, wt, buf[idx : idx + 8]))
+            idx += 8
+        else:
+            raise ValueError(f"Unsupported protobuf wire type {wt}")
+    return out
+
+
+class RangeReader:
+    """Uniform byte-range reader for local files and HTTP Range URLs."""
+
+    def __init__(self, *, local_path=None, url=None, timeout=60):
+        if bool(local_path) == bool(url):
+            raise ValueError("Specify exactly one of local_path or url")
+        self.local_path = local_path
+        self.url = url
+        self.timeout = timeout
+        self.bytes_fetched = 0
+        self._fp = open(local_path, "rb") if local_path else None
+
+    def close(self):
+        if self._fp is not None:
+            self._fp.close()
+            self._fp = None
+
+    def read_range(self, offset: int, length: int) -> bytes:
+        if length <= 0:
+            return b""
+        if self._fp is not None:
+            self._fp.seek(offset)
+            data = self._fp.read(length)
+            self.bytes_fetched += len(data)
+            return data
+        end = offset + length - 1
+        req = urllib.request.Request(
+            self.url,
+            headers={"Range": f"bytes={offset}-{end}"},
+        )
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            data = resp.read()
+        self.bytes_fetched += len(data)
+        return data
+
+
+def find_payload_offset_in_zip(reader: RangeReader, probe_bytes: int = 65536) -> int:
+    """Walk ZIP local file headers to locate uncompressed `payload.bin` data offset."""
+    head = reader.read_range(0, probe_bytes)
+    pos = 0
+    while pos + 30 <= len(head):
+        if head[pos : pos + 4] != b"PK\x03\x04":
+            break
+        _, _, method, _, _, _, comp_sz, _, name_len, extra_len = struct.unpack_from(
+            "<HHHHHIIIHH", head, pos + 4
+        )
+        name_start = pos + 30
+        name_end = name_start + name_len
+        if name_end > len(head):
+            break
+        name = head[name_start:name_end].decode("utf-8", "replace")
+        data_off = name_end + extra_len
+        if name == "payload.bin":
+            if method != 0:
+                raise ValueError(f"payload.bin in ZIP is compressed (method={method}); expected STORE (0)")
+            return data_off
+        next_pos = data_off + comp_sz
+        if next_pos <= pos or next_pos >= len(head):
+            break
+        pos = next_pos
+    raise ValueError("Could not locate uncompressed payload.bin in ZIP header (pass --payload-offset explicitly)")
+
+
+class CrauManifest:
+    """Parsed Android A/B OTA CrAU manifest."""
+
+    def __init__(self, reader: RangeReader, payload_offset: int, metadata_path: str = None):
+        self.reader = reader
+        self.payload_offset = payload_offset
+        if metadata_path:
+            raw = open(metadata_path, "rb").read()
+            if raw[:4] != b"CrAU":
+                raise ValueError(f"{metadata_path}: missing CrAU magic")
+            _, manifest_len, sig_len = struct.unpack(">QQL", raw[4:24])
+            manifest_bytes = raw[24 : 24 + manifest_len]
+        else:
+            hdr = reader.read_range(payload_offset, 24)
+            if len(hdr) < 24 or hdr[:4] != b"CrAU":
+                raise ValueError(f"Missing CrAU magic at offset {payload_offset}")
+            _, manifest_len, sig_len = struct.unpack(">QQL", hdr[4:24])
+            manifest_bytes = reader.read_range(payload_offset + 24, manifest_len)
+
+        self.manifest_len = manifest_len
+        self.sig_len = sig_len
+        self.data_base = payload_offset + 24 + manifest_len + sig_len
+        self.block_size = 4096
+        self.partitions = {}
+
+        for fn, _, val in parse_proto_fields(manifest_bytes):
+            if fn == 3:
+                self.block_size = val
+            elif fn == 13:
+                pname = ""
+                psize = 0
+                raw_ops = []
+                for pfn, _, pval in parse_proto_fields(val):
+                    if pfn == 1:
+                        pname = pval.decode("utf-8", "replace")
+                    elif pfn == 7:
+                        for ifn, _, ival in parse_proto_fields(pval):
+                            if ifn == 1:
+                                psize = ival
+                    elif pfn == 8:
+                        raw_ops.append(pval)
+                if pname:
+                    self.partitions[pname] = (psize, raw_ops)
+
+    def open_partition(self, partition_name: str):
+        if partition_name not in self.partitions:
+            avail = ", ".join(sorted(self.partitions))
+            raise KeyError(f"Partition '{partition_name}' not found (available: {avail})")
+        psize, raw_ops = self.partitions[partition_name]
+        return LazyOtaPartition(self, partition_name, psize, raw_ops)
+
+
+class LazyOtaPartition:
+    def __init__(self, manifest: CrauManifest, name: str, size: int, raw_ops):
+        self.manifest = manifest
+        self.reader = manifest.reader
+        self.data_base = manifest.data_base
+        self.block_size = manifest.block_size
+        self.name = name
+        self.size = size
+        self.ops = []
+        self.op_ranges = []
+
+        for op_buf in raw_ops:
+            op_type, data_off, data_len = 0, 0, 0
+            dst_extents = []
+            for ofn, _, oval in parse_proto_fields(op_buf):
+                if ofn == 1:
+                    op_type = oval
+                elif ofn == 2:
+                    data_off = oval
+                elif ofn == 3:
+                    data_len = oval
+                elif ofn == 6:
+                    sb, nb = 0, 0
+                    for efn, _, eval_ in parse_proto_fields(oval):
+                        if efn == 1:
+                            sb = eval_
+                        elif efn == 2:
+                            nb = eval_
+                    dst_extents.append((sb, nb))
+            op_idx = len(self.ops)
+            self.ops.append((op_type, data_off, data_len, dst_extents))
+            for sb, nb in dst_extents:
+                self.op_ranges.append((sb, sb + nb, op_idx))
+
+        self.op_ranges.sort()
+        self._start_keys = [x[0] for x in self.op_ranges]
+
+    def _find_op_for_block(self, blk: int):
+        idx = bisect.bisect_right(self._start_keys, blk) - 1
+        if idx >= 0:
+            sb, eb, op_idx = self.op_ranges[idx]
+            if sb <= blk < eb:
+                return op_idx
+        return None
+
+    @lru_cache(maxsize=64)
+    def _decode_op(self, op_idx: int):
+        op_type, data_off, data_len, dst_extents = self.ops[op_idx]
+        total_blks = sum(nb for _, nb in dst_extents)
+        if op_type == 6 or data_len == 0:  # ZERO / DISCARD
+            buf = bytes(total_blks * self.block_size)
+        else:
+            comp = self.reader.read_range(self.data_base + data_off, data_len)
+            if op_type == 0:  # REPLACE
+                buf = comp
+            elif op_type == 1:  # REPLACE_BZ
+                buf = bz2.decompress(comp)
+            elif op_type == 8:  # REPLACE_XZ
+                buf = lzma.decompress(comp)
+            else:
+                raise ValueError(f"Unsupported CrAU op_type={op_type} in partition {self.name}")
+        out = {}
+        cur = 0
+        for sb, nb in dst_extents:
+            for k in range(nb):
+                out[sb + k] = buf[cur : cur + self.block_size]
+                cur += self.block_size
+        return out
+
+    def read_block(self, blk: int) -> bytes:
+        op_idx = self._find_op_for_block(blk)
+        if op_idx is None:
+            return bytes(self.block_size)
+        return self._decode_op(op_idx).get(blk, bytes(self.block_size))
+
+    def read_bytes(self, offset: int, length: int) -> bytes:
+        out = bytearray()
+        while length > 0:
+            blk = offset // self.block_size
+            boff = offset % self.block_size
+            take = min(length, self.block_size - boff)
+            data = self.read_block(blk)
+            out.extend(data[boff : boff + take])
+            offset += take
+            length -= take
+        return bytes(out)
+
+
+class LazyExt4:
+    """Minimal read-only ext4 extent-tree reader backed by LazyOtaPartition."""
+
+    def __init__(self, part: LazyOtaPartition):
+        self.part = part
+        sb = part.read_bytes(1024, 1024)
+        magic = struct.unpack_from("<H", sb, 0x38)[0]
+        if magic != 0xEF53:
+            raise ValueError(f"Partition '{part.name}' is not ext4 (magic={magic:#x})")
+        self.inodes_count = struct.unpack_from("<I", sb, 0x00)[0]
+        self.log_block_size = struct.unpack_from("<I", sb, 0x18)[0]
+        self.block_size = 1024 << self.log_block_size
+        self.blocks_per_group = struct.unpack_from("<I", sb, 0x20)[0]
+        self.inodes_per_group = struct.unpack_from("<I", sb, 0x28)[0]
+        self.inode_size = struct.unpack_from("<H", sb, 0x58)[0]
+        self.incompat = struct.unpack_from("<I", sb, 0x60)[0]
+        self.desc_size = struct.unpack_from("<H", sb, 0xFE)[0] if (self.incompat & 0x80) else 32
+        if self.desc_size < 32:
+            self.desc_size = 32
+        self.gdt_offset = self.block_size if self.block_size >= 2048 else 2048
+
+    def _inode_table_block(self, group: int) -> int:
+        gd = self.part.read_bytes(self.gdt_offset + group * self.desc_size, self.desc_size)
+        lo = struct.unpack_from("<I", gd, 0x08)[0]
+        hi = struct.unpack_from("<I", gd, 0x28)[0] if self.desc_size >= 64 else 0
+        return (hi << 32) | lo
+
+    def read_inode(self, ino: int):
+        group = (ino - 1) // self.inodes_per_group
+        idx = (ino - 1) % self.inodes_per_group
+        itable_blk = self._inode_table_block(group)
+        off = itable_blk * self.block_size + idx * self.inode_size
+        raw = self.part.read_bytes(off, self.inode_size)
+        mode = struct.unpack_from("<H", raw, 0x00)[0]
+        size_lo = struct.unpack_from("<I", raw, 0x04)[0]
+        flags = struct.unpack_from("<I", raw, 0x20)[0]
+        i_block = raw[0x28 : 0x28 + 60]
+        size_hi = struct.unpack_from("<I", raw, 0x6C)[0] if (mode & 0xF000) == 0x8000 else 0
+        size = (size_hi << 32) | size_lo
+        return mode, size, flags, i_block
+
+    def _walk_extents(self, buf: bytes):
+        magic, entries, _max, depth = struct.unpack_from("<HHHH", buf, 0)
+        if magic != 0xF30A:
+            raise ValueError(f"Bad ext4 extent magic {magic:#x}")
+        out = []
+        if depth == 0:
+            for k in range(entries):
+                ee_block, ee_len, ee_start_hi, ee_start_lo = struct.unpack_from("<IHHI", buf, 12 + k * 12)
+                if ee_len > 32768:
+                    out.append((ee_block, ee_len - 32768, 0))
+                else:
+                    out.append((ee_block, ee_len, (ee_start_hi << 32) | ee_start_lo))
+        else:
+            for k in range(entries):
+                _, ei_leaf_lo, ei_leaf_hi = struct.unpack_from("<IIH", buf, 12 + k * 12)
+                leaf_blk = (ei_leaf_hi << 32) | ei_leaf_lo
+                leaf = self.part.read_bytes(leaf_blk * self.block_size, self.block_size)
+                out.extend(self._walk_extents(leaf))
+        return out
+
+    def read_file_by_ino(self, ino: int) -> bytes:
+        mode, size, flags, i_block = self.read_inode(ino)
+        if (mode & 0xF000) == 0xA000 and size <= 60:
+            return i_block[:size]
+        if not (flags & 0x80000):
+            raise ValueError(f"Inode {ino} does not use ext4 extents (flags={flags:#x})")
+        extents = self._walk_extents(i_block)
+        data = bytearray(size)
+        for lblk, blen, pblk in extents:
+            if pblk == 0:
+                continue
+            for j in range(blen):
+                dst_off = (lblk + j) * self.block_size
+                if dst_off >= size:
+                    break
+                chunk = self.part.read_bytes((pblk + j) * self.block_size, self.block_size)
+                take = min(self.block_size, size - dst_off)
+                data[dst_off : dst_off + take] = chunk[:take]
+        return bytes(data)
+
+    def listdir_ino(self, ino: int):
+        raw = self.read_file_by_ino(ino)
+        entries = {}
+        idx = 0
+        n = len(raw)
+        while idx + 8 <= n:
+            d_ino, rec_len, name_len, ftype = struct.unpack_from("<IHBB", raw, idx)
+            if rec_len == 0:
+                break
+            if d_ino != 0 and name_len > 0:
+                name = raw[idx + 8 : idx + 8 + name_len].decode("utf-8", "replace")
+                entries[name] = (d_ino, ftype)
+            idx += rec_len
+        return entries
+
+    def resolve(self, path: str):
+        cur = 2
+        parts = [p for p in path.strip("/").split("/") if p]
+        for p in parts:
+            d = self.listdir_ino(cur)
+            if p not in d:
+                return None
+            cur = d[p][0]
+        return cur
+
+    def listdir(self, path: str):
+        ino = self.resolve(path)
+        return self.listdir_ino(ino) if ino else None
+
+    def read_file(self, path: str):
+        ino = self.resolve(path)
+        if ino is None:
+            return None
+        return self.read_file_by_ino(ino)
+
+
+def open_manifest_from_args(args):
+    if args.url:
+        reader = RangeReader(url=args.url)
+        pay_off = args.payload_offset
+        if pay_off is None:
+            pay_off = find_payload_offset_in_zip(reader)
+        return reader, CrauManifest(reader, pay_off, metadata_path=args.metadata)
+    if args.zip:
+        reader = RangeReader(local_path=args.zip)
+        pay_off = args.payload_offset
+        if pay_off is None:
+            pay_off = find_payload_offset_in_zip(reader)
+        return reader, CrauManifest(reader, pay_off, metadata_path=args.metadata)
+    if args.payload:
+        reader = RangeReader(local_path=args.payload)
+        return reader, CrauManifest(reader, args.payload_offset or 0, metadata_path=args.metadata)
+    raise SystemExit("ERROR: Specify one of --url, --zip, or --payload")
+
+
+def cmd_partitions(args):
+    reader, manifest = open_manifest_from_args(args)
+    try:
+        rows = []
+        for pname in sorted(manifest.partitions):
+            psize, raw_ops = manifest.partitions[pname]
+            rows.append({"partition": pname, "size_bytes": psize, "ops": len(raw_ops)})
+        if args.json:
+            print(json.dumps({"block_size": manifest.block_size, "partitions": rows}, indent=2))
+        else:
+            print(f"CrAU block_size={manifest.block_size}, data_base={manifest.data_base}")
+            for r in rows:
+                mb = r["size_bytes"] / (1024 * 1024)
+                print(f"  {r['partition']:20s}  {r['size_bytes']:12,d} B ({mb:7.2f} MiB)  ops={r['ops']}")
+    finally:
+        reader.close()
+
+
+def cmd_ls(args):
+    reader, manifest = open_manifest_from_args(args)
+    try:
+        part = manifest.open_partition(args.partition)
+        fs = LazyExt4(part)
+        entries = fs.listdir(args.path)
+        if entries is None:
+            raise SystemExit(f"ERROR: Path '{args.path}' not found in partition '{args.partition}'")
+        ft_map = {1: "file", 2: "dir", 7: "link"}
+        for name in sorted(entries):
+            ino, ftype = entries[name]
+            if args.filter and args.filter.lower() not in name.lower():
+                continue
+            print(f"  {ft_map.get(ftype, str(ftype)):4s}  ino={ino:<8d}  {name}")
+    finally:
+        reader.close()
+
+
+def cmd_extract(args):
+    os.makedirs(args.out_dir, exist_ok=True)
+    reader, manifest = open_manifest_from_args(args)
+    try:
+        targets = []
+        if args.preset == "aurahacks":
+            targets.extend(AURAHACKS_PRESET_TARGETS)
+        for spec in args.files or []:
+            if ":" not in spec:
+                raise SystemExit(f"ERROR: File spec '{spec}' must be '<partition>:<path>'")
+            pname, rel = spec.split(":", 1)
+            targets.append((pname, [rel]))
+        if not targets:
+            raise SystemExit("ERROR: Pass --preset aurahacks and/or <partition>:<path> entries")
+
+        summary = []
+        for pname, paths in targets:
+            if pname not in manifest.partitions:
+                print(f"WARN: Partition '{pname}' not in OTA manifest; skipping", file=sys.stderr)
+                continue
+            part = manifest.open_partition(pname)
+            fs = LazyExt4(part)
+            before = reader.bytes_fetched
+            for rel in paths:
+                data = fs.read_file(rel)
+                if data is None:
+                    summary.append({"partition": pname, "path": rel, "status": "missing"})
+                    if not args.json:
+                        print(f"  MISSING  : {pname}:{rel}")
+                    continue
+                sha = hashlib.sha256(data).hexdigest()
+                flat_name = pname + "__" + rel.strip("/").replace("/", "__")
+                dst = os.path.join(args.out_dir, flat_name)
+                with open(dst, "wb") as f:
+                    f.write(data)
+                summary.append({
+                    "partition": pname,
+                    "path": rel,
+                    "out_file": dst,
+                    "size": len(data),
+                    "sha256": sha,
+                    "status": "ok",
+                })
+                if not args.json:
+                    print(f"  EXTRACTED: {pname}:{rel} ({len(data):,} B, sha256={sha[:16]}) -> {flat_name}")
+            fetched_mb = (reader.bytes_fetched - before) / 1048576.0
+            if not args.json:
+                print(f"  [{pname}] fetched {fetched_mb:.2f} MiB")
+
+        if args.json:
+            print(json.dumps({"bytes_fetched": reader.bytes_fetched, "files": summary}, indent=2))
+    finally:
+        reader.close()
+
+
+def sha256_path(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(262144)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def cmd_diff(args):
+    dir_a = os.path.abspath(args.dir_a)
+    dir_b = os.path.abspath(args.dir_b)
+    if not os.path.isdir(dir_a) or not os.path.isdir(dir_b):
+        raise SystemExit("ERROR: Both diff paths must be directories")
+
+    files_a = {f for f in os.listdir(dir_a) if os.path.isfile(os.path.join(dir_a, f))}
+    files_b = {f for f in os.listdir(dir_b) if os.path.isfile(os.path.join(dir_b, f))}
+    all_files = sorted(files_a | files_b)
+
+    results = []
+    for name in all_files:
+        pa = os.path.join(dir_a, name)
+        pb = os.path.join(dir_b, name)
+        if name not in files_a:
+            sb = os.path.getsize(pb)
+            hb = sha256_path(pb)
+            results.append({"file": name, "status": "added", "size_b": sb, "sha256_b": hb})
+        elif name not in files_b:
+            sa = os.path.getsize(pa)
+            ha = sha256_path(pa)
+            results.append({"file": name, "status": "removed", "size_a": sa, "sha256_a": ha})
+        else:
+            sa, sb = os.path.getsize(pa), os.path.getsize(pb)
+            ha, hb = sha256_path(pa), sha256_path(pb)
+            status = "unchanged" if ha == hb else "changed"
+            results.append({
+                "file": name,
+                "status": status,
+                "size_a": sa,
+                "size_b": sb,
+                "delta_bytes": sb - sa,
+                "sha256_a": ha,
+                "sha256_b": hb,
+            })
+
+    if args.json:
+        print(json.dumps({"dir_a": dir_a, "dir_b": dir_b, "files": results}, indent=2))
+        return
+
+    print(f"=== Offline OTA Diff ===\n  A: {dir_a}\n  B: {dir_b}")
+    for r in results:
+        st = r["status"].upper()
+        if st == "UNCHANGED":
+            print(f"  [UNCHANGED] {r['file']} ({r['size_a']:,} B, sha256={r['sha256_a'][:12]})")
+        elif st == "CHANGED":
+            print(
+                f"  [CHANGED]   {r['file']} ({r['size_a']:,} -> {r['size_b']:,} B, "
+                f"delta={r['delta_bytes']:+,} B, {r['sha256_a'][:12]} -> {r['sha256_b'][:12]})"
+            )
+        elif st == "ADDED":
+            print(f"  [ADDED]     {r['file']} ({r['size_b']:,} B, sha256={r['sha256_b'][:12]})")
+        else:
+            print(f"  [REMOVED]   {r['file']} ({r['size_a']:,} B, sha256={r['sha256_a'][:12]})")
+
+
+def add_source_args(parser):
+    grp = parser.add_mutually_exclusive_group(required=True)
+    grp.add_argument("--url", help="Remote Android A/B OTA .zip URL (uses lazy HTTP Range requests)")
+    grp.add_argument("--zip", help="Local Android A/B OTA .zip archive path")
+    grp.add_argument("--payload", help="Local CrAU payload.bin path")
+    parser.add_argument("--payload-offset", type=int, default=None, help="Explicit byte offset of payload.bin inside ZIP")
+    parser.add_argument("--metadata", default=None, help="Optional cached CrAU metadata header file to skip manifest fetch")
+    parser.add_argument("--json", action="store_true", help="Output machine-readable JSON")
+
+
+def main():
+    ap = argparse.ArgumentParser(
+        prog="ota-inspect",
+        description="Lazy Android A/B OTA (CrAU + ext4) inspector, extractor, and offline differ.",
+    )
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p_parts = sub.add_parser("partitions", help="List CrAU partitions and sizes in an OTA")
+    add_source_args(p_parts)
+    p_parts.set_defaults(func=cmd_partitions)
+
+    p_ls = sub.add_parser("ls", help="List files inside an ext4 partition of an OTA")
+    add_source_args(p_ls)
+    p_ls.add_argument("partition", help="Partition name (e.g. system, system_ext, product, vendor)")
+    p_ls.add_argument("path", nargs="?", default="/", help="Directory path inside partition")
+    p_ls.add_argument("--filter", default=None, help="Case-insensitive filename substring filter")
+    p_ls.set_defaults(func=cmd_ls)
+
+    p_ext = sub.add_parser("extract", help="Extract selected files from an OTA into --out-dir")
+    add_source_args(p_ext)
+    p_ext.add_argument("--out-dir", required=True, help="Output directory for extracted files")
+    p_ext.add_argument("--preset", choices=["aurahacks"], default=None, help="Extract standard AuraHacks target binaries")
+    p_ext.add_argument("files", nargs="*", help="Additional <partition>:<path> specs to extract")
+    p_ext.set_defaults(func=cmd_extract)
+
+    p_diff = sub.add_parser("diff", help="Diff two offline extracted OTA directories by SHA-256 and size")
+    p_diff.add_argument("dir_a", help="Baseline extracted OTA directory")
+    p_diff.add_argument("dir_b", help="Target/newer extracted OTA directory")
+    p_diff.add_argument("--json", action="store_true", help="Output machine-readable JSON")
+    p_diff.set_defaults(func=cmd_diff)
+
+    args = ap.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

@@ -26,14 +26,22 @@ import android.util.Log;
 import android.widget.Toast;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -73,6 +81,12 @@ public class AuraService extends Service implements SensorEventListener {
     public static final String EXTRA_PANEL_SS = "panel_ss";
     public static final String EXTRA_PANEL_OV_KEY = "panel_ov_key";
     public static final String EXTRA_PANEL_OV_VAL = "panel_ov_val";
+    public static final String ACTION_OTA_STATUS = "com.xreal.aurahacks.OTA_STATUS";
+    public static final String ACTION_OTA_PREPARE = "com.xreal.aurahacks.OTA_PREPARE";
+    public static final String ACTION_OTA_REBOOT = "com.xreal.aurahacks.OTA_REBOOT";
+    public static final String EXTRA_ALLOW_POST_UPDATE_REBOOT = "allow_post_update_reboot";
+    public static final String ACTION_CHECK_RELEASE = "com.xreal.aurahacks.CHECK_RELEASE";
+    public static final String ACTION_DOWNLOAD_INSTALL_UPDATE = "com.xreal.aurahacks.DOWNLOAD_INSTALL_UPDATE";
     public static final String ACTION_STOP = "com.xreal.aurahacks.STOP";
 
     public static volatile boolean isRunning = false;
@@ -90,6 +104,16 @@ public class AuraService extends Service implements SensorEventListener {
     public static volatile String wmHidTelemetry = "USB HID 待开启（通过 DP-In 同一根 USB-C 线直控 Mac/PC）";
     public static volatile String activeHzMode = "auto";
     public static volatile PanelState latestPanelState = new PanelState();
+    public static volatile OtaState.OtaStatus latestOtaStatus = new OtaState.OtaStatus();
+    public static volatile boolean otaPrepareBusy = false;
+    public static volatile String otaPrepareMessage = "";
+    public static volatile OtaState.OtaPrepareResult lastOtaPrepareResult = null;
+    public static volatile boolean releaseCheckBusy = false;
+    public static volatile OtaState.ReleaseInfo latestRelease = null;
+    public static volatile String releaseCheckMessage = "点击下方按钮检查 GitHub 最新版本";
+    public static volatile boolean selfUpdateBusy = false;
+    public static volatile boolean selfUpdateSuccess = false;
+    public static volatile String selfUpdateStatus = "";
     public static volatile Runnable onStatusChanged = null;
     private static final CopyOnWriteArrayList<Runnable> panelListeners = new CopyOnWriteArrayList<>();
     private static volatile AuraService activeInstance = null;
@@ -357,6 +381,29 @@ public class AuraService extends Service implements SensorEventListener {
             if (k != null && !k.isEmpty()) {
                 enqueueCmd(PanelState.buildPanelOvCmd(k, v));
             }
+        } else if (ACTION_OTA_STATUS.equals(action)) {
+            enqueueCmd("OTA_STATUS");
+        } else if (ACTION_OTA_PREPARE.equals(action)) {
+            if (!isDaemonConnected) {
+                otaPrepareBusy = false;
+                otaPrepareMessage = "✗ aura_inputd 未连接，无法保留 Root";
+                notifyUi();
+            } else if (!otaPrepareBusy) {
+                otaPrepareBusy = true;
+                lastOtaPrepareResult = null;
+                otaPrepareMessage = "正在提取当前 KernelSU 内核并写入新系统槽位…";
+                notifyUi();
+                enqueueCmd("OTA_PREPARE");
+            }
+        } else if (ACTION_OTA_REBOOT.equals(action)) {
+            boolean postUpd = intent != null && intent.getBooleanExtra(EXTRA_ALLOW_POST_UPDATE_REBOOT, false);
+            if (isDaemonConnected && (latestOtaStatus.canRebootToNewSlot() || (postUpd && selfUpdateSuccess))) {
+                enqueueCmd("OTA_REBOOT");
+            }
+        } else if (ACTION_CHECK_RELEASE.equals(action)) {
+            startCheckGitHubRelease();
+        } else if (ACTION_DOWNLOAD_INSTALL_UPDATE.equals(action)) {
+            startDownloadAndInstallUpdate();
         }
         return START_STICKY;
     }
@@ -822,6 +869,7 @@ public class AuraService extends Service implements SensorEventListener {
                     enqueueCmd("L_SLEEP");
                     enqueueCmd("PANEL_GET");
                     enqueueCmd("DIM_QUERY");
+                    enqueueCmd("OTA_STATUS");
                     if (cfgHandDisabled) {
                         enqueueCmd("HAND 1");
                     }
@@ -1042,6 +1090,33 @@ public class AuraService extends Service implements SensorEventListener {
         } else if (line.startsWith("HZ_STATE ")) {
             activeHzMode = line.substring(9).trim();
             notifyUi();
+        } else if (line.startsWith("OTA_JSON ")) {
+            latestOtaStatus = OtaState.parseOtaStatusJson(line.substring(9).trim());
+            notifyUi();
+        } else if (line.startsWith("OTA_PREP_RES ")) {
+            OtaState.OtaPrepareResult res = OtaState.parsePrepareResponse(line);
+            lastOtaPrepareResult = res;
+            otaPrepareBusy = false;
+            if (res.ok) {
+                otaPrepareMessage = "✓ 已成功为槽位 " + res.targetSlot + " 保留 Root"
+                        + (res.backupPath.isEmpty() ? "" : "（原厂备份：" + res.backupPath + "）");
+            } else {
+                otaPrepareMessage = "✗ 保留 Root 失败：" + res.reason;
+            }
+            notifyUi();
+        } else if (line.startsWith("UPDATE_PROGRESS ")) {
+            selfUpdateStatus = line.substring(16).trim();
+            notifyUi();
+        } else if (line.startsWith("UPDATE_RES ")) {
+            String rest = line.substring(11).trim();
+            int sp = rest.indexOf(' ');
+            boolean ok = (sp > 0) ? "1".equals(rest.substring(0, sp)) : "1".equals(rest);
+            String msg = (sp > 0) ? rest.substring(sp + 1).trim() : rest;
+            selfUpdateBusy = false;
+            selfUpdateSuccess = ok;
+            selfUpdateStatus = (ok ? "✓ " : "✗ ") + msg;
+            cleanupUpdateCacheFiles();
+            notifyUi();
         } else if (line.startsWith("PANEL_")) {
             if (line.startsWith("PANEL_ACK ")) {
                 try {
@@ -1172,6 +1247,240 @@ public class AuraService extends Service implements SensorEventListener {
         int levels = Math.max(2, Prefs.getInt(this, Prefs.KEY_DIMMING_LEVELS, 5));
         int idx = Math.max(0, Math.min(levels - 1, Prefs.getInt(this, Prefs.KEY_DIMMING_INDEX, 0)));
         overlayManager.showTempleHud(templeMode, getBrightnessPct(), idx, levels, getVolumePct());
+    }
+
+    // ---------------- GitHub Release Checker & Verified PC-Free Self-Updater ----------------
+
+    private static final int MAX_REDIRECTS = 5;
+    private static final long MAX_DOWNLOAD_BYTES = 64L * 1024L * 1024L;
+
+    private void startCheckGitHubRelease() {
+        if (releaseCheckBusy) return;
+        releaseCheckBusy = true;
+        releaseCheckMessage = "正在连接 GitHub 检查最新版本…";
+        notifyUi();
+        new Thread(() -> {
+            try {
+                String json = fetchHttpsText(OtaState.GITHUB_LATEST_RELEASE_URL, "application/vnd.github+json");
+                OtaState.ReleaseInfo rel = OtaState.parseGitHubReleaseJson(json);
+                if (rel == null) {
+                    releaseCheckMessage = "✗ 无法解析 GitHub Release 响应";
+                } else {
+                    latestRelease = rel;
+                    String localVer = getInstalledAppVersionName();
+                    boolean newer = OtaState.isNewerVersion(rel.tagName, localVer);
+                    releaseCheckMessage = newer
+                            ? "发现新版本 " + rel.tagName + "（当前 v" + localVer + "）"
+                            : "当前已是最新版本 " + rel.tagName + "（本机 v" + localVer + "）";
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "GitHub release check failed", t);
+                releaseCheckMessage = "✗ 检查更新失败：" + safeErrMsg(t);
+            } finally {
+                releaseCheckBusy = false;
+                notifyUi();
+            }
+        }, "AuraReleaseCheck").start();
+    }
+
+    private void startDownloadAndInstallUpdate() {
+        if (selfUpdateBusy) return;
+        final OtaState.ReleaseInfo rel = latestRelease;
+        if (rel == null || !rel.hasInstallableAsset()) {
+            selfUpdateStatus = "✗ 请先检查更新并确认存在可下载资产";
+            notifyUi();
+            return;
+        }
+        if (!isDaemonConnected) {
+            selfUpdateStatus = "✗ aura_inputd 未连接，无法自动安装更新";
+            notifyUi();
+            return;
+        }
+        selfUpdateBusy = true;
+        selfUpdateSuccess = false;
+        selfUpdateStatus = "正在拉取 SHA256SUMS.txt 校验清单…";
+        notifyUi();
+
+        new Thread(() -> {
+            File zipFile = null;
+            File apkFile = null;
+            try {
+                if (rel.shaSumsUrl.isEmpty()) {
+                    throw new IllegalStateException("该 Release 缺少 SHA256SUMS.txt，出于安全已拒绝安装");
+                }
+                String sumsText = fetchHttpsText(rel.shaSumsUrl, "text/plain");
+                Map<String, String> sums = OtaState.parseSha256Sums(sumsText);
+                if (sums.isEmpty()) {
+                    throw new IllegalStateException("SHA256SUMS.txt 内容为空或格式无效");
+                }
+
+                String zipPathArg = null;
+                String apkPathArg = null;
+                File cacheDir = getCacheDir();
+
+                if (rel.hasSuiteZip()) {
+                    String expected = sums.get(rel.suiteZipName);
+                    if (expected == null) {
+                        throw new IllegalStateException("SHA256SUMS.txt 中缺少 " + rel.suiteZipName + " 校验值");
+                    }
+                    zipFile = new File(cacheDir, "aurahacks_upd_suite.zip");
+                    String actual = downloadHttpsFileWithSha256(rel.suiteZipUrl, zipFile, rel.suiteZipName, rel.suiteZipSize);
+                    if (!OtaState.verifySha256Hex(expected, actual)) {
+                        zipFile.delete();
+                        throw new IllegalStateException(rel.suiteZipName + " SHA-256 校验不匹配！");
+                    }
+                    zipPathArg = OtaState.normalizeCachePath(zipFile.getAbsolutePath());
+                }
+
+                if (rel.hasApk()) {
+                    String expected = sums.get(rel.apkName);
+                    if (expected == null) {
+                        throw new IllegalStateException("SHA256SUMS.txt 中缺少 " + rel.apkName + " 校验值");
+                    }
+                    apkFile = new File(cacheDir, "aurahacks_upd_app.apk");
+                    String actual = downloadHttpsFileWithSha256(rel.apkUrl, apkFile, rel.apkName, rel.apkSize);
+                    if (!OtaState.verifySha256Hex(expected, actual)) {
+                        apkFile.delete();
+                        throw new IllegalStateException(rel.apkName + " SHA-256 校验不匹配！");
+                    }
+                    apkPathArg = OtaState.normalizeCachePath(apkFile.getAbsolutePath());
+                }
+
+                String cmd = OtaState.buildSelfUpdateCmd(zipPathArg, apkPathArg);
+                if (cmd == null) {
+                    throw new IllegalStateException("更新路径安全校验未通过");
+                }
+                selfUpdateStatus = "SHA-256 校验通过 ✓，正在交由 Root 守护进程安装…";
+                notifyUi();
+                enqueueCmd(cmd);
+            } catch (Throwable t) {
+                Log.w(TAG, "Self-update download/verify failed", t);
+                if (zipFile != null) zipFile.delete();
+                if (apkFile != null) apkFile.delete();
+                selfUpdateBusy = false;
+                selfUpdateSuccess = false;
+                selfUpdateStatus = "✗ 更新失败：" + safeErrMsg(t);
+                notifyUi();
+            }
+        }, "AuraSelfUpdate").start();
+    }
+
+    private HttpURLConnection openHttpsWithRedirects(String urlStr, String acceptHeader) throws Exception {
+        String current = urlStr;
+        for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+            if (current == null || !current.startsWith("https://")) {
+                throw new IllegalArgumentException("仅允许 HTTPS 下载地址");
+            }
+            HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(30000);
+            conn.setRequestProperty("User-Agent", "AuraHacks-Updater/4.0");
+            if (acceptHeader != null && !acceptHeader.isEmpty()) {
+                conn.setRequestProperty("Accept", acceptHeader);
+            }
+            int code = conn.getResponseCode();
+            if (code == HttpURLConnection.HTTP_MOVED_TEMP
+                    || code == HttpURLConnection.HTTP_MOVED_PERM
+                    || code == HttpURLConnection.HTTP_SEE_OTHER
+                    || code == 307 || code == 308) {
+                String loc = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (loc == null || loc.isEmpty()) {
+                    throw new IllegalStateException("重定向缺少 Location");
+                }
+                current = new URL(new URL(current), loc).toString();
+                continue;
+            }
+            if (code != HttpURLConnection.HTTP_OK) {
+                conn.disconnect();
+                throw new IllegalStateException("HTTP " + code);
+            }
+            return conn;
+        }
+        throw new IllegalStateException("HTTPS 重定向次数过多");
+    }
+
+    private String fetchHttpsText(String urlStr, String acceptHeader) throws Exception {
+        HttpURLConnection conn = openHttpsWithRedirects(urlStr, acceptHeader);
+        try (InputStream is = conn.getInputStream()) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int total = 0;
+            int n;
+            while ((n = is.read(buf)) > 0) {
+                total += n;
+                if (total > 512 * 1024) throw new IllegalStateException("响应体积过大");
+                bos.write(buf, 0, n);
+            }
+            return bos.toString("UTF-8");
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private String downloadHttpsFileWithSha256(String urlStr, File dst, String label, long expectedSize) throws Exception {
+        HttpURLConnection conn = openHttpsWithRedirects(urlStr, "application/octet-stream");
+        long contentLen = conn.getContentLengthLong();
+        if (contentLen <= 0) contentLen = expectedSize;
+        if (contentLen > MAX_DOWNLOAD_BYTES) {
+            conn.disconnect();
+            throw new IllegalStateException("文件体积超过安全上限 (64MB)");
+        }
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        long done = 0L;
+        long lastUiMs = 0L;
+        try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(dst)) {
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = is.read(buf)) > 0) {
+                done += n;
+                if (done > MAX_DOWNLOAD_BYTES) {
+                    throw new IllegalStateException("下载超出 64MB 安全上限");
+                }
+                fos.write(buf, 0, n);
+                md.update(buf, 0, n);
+                long now = System.currentTimeMillis();
+                if (now - lastUiMs >= 200) {
+                    lastUiMs = now;
+                    if (contentLen > 0) {
+                        int pct = (int) Math.min(100L, (done * 100L) / contentLen);
+                        selfUpdateStatus = "正在下载 " + label + " (" + pct + "%)…";
+                    } else {
+                        selfUpdateStatus = "正在下载 " + label + " (" + (done / 1024) + " KB)…";
+                    }
+                    notifyUi();
+                }
+            }
+            fos.flush();
+        } finally {
+            conn.disconnect();
+        }
+        return OtaState.toHex(md.digest());
+    }
+
+    private void cleanupUpdateCacheFiles() {
+        try {
+            File cache = getCacheDir();
+            File f1 = new File(cache, "aurahacks_upd_suite.zip");
+            File f2 = new File(cache, "aurahacks_upd_app.apk");
+            if (f1.exists()) f1.delete();
+            if (f2.exists()) f2.delete();
+        } catch (Throwable ignored) {}
+    }
+
+    private String getInstalledAppVersionName() {
+        try {
+            String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return vn != null ? vn : "4.0";
+        } catch (Throwable t) {
+            return "4.0";
+        }
+    }
+
+    private static String safeErrMsg(Throwable t) {
+        String m = t.getMessage();
+        return (m != null && !m.isEmpty()) ? m : t.getClass().getSimpleName();
     }
 
     private void notifyUi() {

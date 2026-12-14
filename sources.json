@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "name": "AuraHacks (XREAL Aura / Android XR)",
+  "repository": "https://github.com/JeffOwOSun/aurahacks",
+  "modules": [
+    {
+      "id": "aurahacks_suite",
+      "name": "AuraHacks-Suite v4.0 (All-in-One Self-Healing XR Suite)",
+      "description": "Complete zero-blob, self-healing KernelSU suite for XREAL Aura (axrpuck): includes all 4 feature modules (60/72/90Hz unlock, DP-In 4K60/Ultrawide, SpaceFlinger curved panels & 4K supersampling, 3DoF spatial laser/mouse + aura_inputd) plus KMI-safe OTA Root guardian, bypass charging, and multi-audio focus.",
+      "updateJson": "https://raw.githubusercontent.com/JeffOwOSun/aurahacks/main/update.json",
+      "experimental": false
+    },
+    {
+      "id": "aura_refresh_rate",
+      "name": "AuraHacks Refresh Rate (60/72/90Hz)",
+      "description": "Standalone zero-blob 60/72/90Hz refresh-rate unlock for XREAL Aura: on-device self-healing patcher for surfaceflinger, libsurfaceflinger.so, and runtime_policy_config.json with xr-hz CLI and OTA fingerprint cache.",
+      "updateJson": "https://raw.githubusercontent.com/JeffOwOSun/aurahacks/main/updates/aura-refresh-rate.json",
+      "experimental": false
+    },
+    {
+      "id": "aura_dpin_ultrawide",
+      "name": "AuraHacks Wired Display (DP-In 4K60 & Ultrawide)",
+      "description": "Standalone zero-blob Wired Display DP-In Preset C unlock (3840x2160@60Hz + 3440x1440/3840x1600 ultrawide): on-device self-healing patcher for LT7911UXC firmware, CamX sensormodule, chiusecaseselector, and xr-dpin-watch.",
+      "updateJson": "https://raw.githubusercontent.com/JeffOwOSun/aurahacks/main/updates/aura-dpin-ultrawide.json",
+      "experimental": false
+    },
+    {
+      "id": "aura_curved_panels",
+      "name": "AuraHacks Curved Panels & 4K Sharpness",
+      "description": "Standalone zero-blob SpaceFlinger v4 visual plugin (Hooks 1-4, 13-17): adaptive panel curvature (0-150%), native curved resize handles, 4K panel supersampling, and live hot-reload via xr-panel.",
+      "updateJson": "https://raw.githubusercontent.com/JeffOwOSun/aurahacks/main/updates/aura-curved-panels.json",
+      "experimental": false
+    },
+    {
+      "id": "aura_spatial_mouse",
+      "name": "AuraHacks Spatial Pointer & Touch",
+      "description": "Standalone zero-blob SpaceFlinger v4 input plugin (Hooks 5-12) + aura_inputd: 3DoF waist-level laser pointer, 3D Vulkan beam, auto-sleep, 90Hz direct touch-swipe, 6DoF double-clap hand mute, HV-LRA haptics, and WiredMirror USB HID forwarding.",
+      "updateJson": "https://raw.githubusercontent.com/JeffOwOSun/aurahacks/main/updates/aura-spatial-mouse.json",
+      "experimental": false
+    }
+  ]
+}
