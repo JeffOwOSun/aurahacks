@@ -860,7 +860,258 @@ echo "=== CRASHES ==="
         scope_lbl = f"since {since_ts}" if since_ts else "recent 250 lines"
         checks.append({"name": "no_fatal_crashes", "status": "PASS", "detail": f"0 fatal crashes/ANRs ({scope_lbl})"})
 
+    # E2E Regression Gate 1: uinput idle silence (catches +1/-1 mouse spam hijacking hand tracking!)
+    if dpid:
+        ok_idle, idle_detail = probe_uinput_idle_silence(serial)
+        checks.append({
+            "name": "uinput_idle_silence",
+            "status": "PASS" if ok_idle else "FAIL",
+            "detail": idle_detail,
+        })
+
+    # E2E Regression Gate 2: Input pipeline consistency (catches dead laser UDP 19839 & clap storms!)
+    ok_inp, inp_st, inp_detail = probe_input_pipeline_invariants(serial, since_ts=since_ts)
+    checks.append({
+        "name": "input_pipeline_invariants",
+        "status": inp_st if ok_inp else "FAIL",
+        "detail": inp_detail,
+    })
+
     return checks, telemetry
+
+
+def evaluate_input_pipeline_state(laser_mode, udp_19839_bound, hand_muted, clap_toggles_recent):
+    """Pure logic for input pipeline invariant gate (unit-tested offline)."""
+    if laser_mode == 1 and udp_19839_bound == 0:
+        return False, "FAIL", "laser_mode=1 but UDP 19839 (:4D7F) NOT bound in SpaceFlinger (cursor frozen!)"
+    if clap_toggles_recent >= 2:
+        return False, "FAIL", f"clap_toggle storm detected ({clap_toggles_recent} toggles while idle!)"
+    if hand_muted == 1:
+        return True, "WARN", f"hand_muted=1 (laser_mode={laser_mode}, udp19839={udp_19839_bound})"
+    return True, "PASS", f"laser_mode={laser_mode}, udp19839={udp_19839_bound}, hand_muted=0, clap_toggles={clap_toggles_recent}"
+
+
+def classify_uinput_rel_sample(rel_events):
+    """
+    Distinguish synthetic ±1px keepalive/laser mouse spam (which locks Android XR out of
+    RAYCAST_HANDS) from genuine human Puck Air Mouse movement while the user is wearing it.
+    `rel_events` is a list of (axis_code, signed_int_value) tuples sampled over ~1.5s.
+    Returns (ok: bool, detail: str).
+    """
+    n = len(rel_events)
+    if n < 12:
+        return True, f"quiet ({n} EV_REL events in 1.5s)"
+    unit_cnt = sum(1 for _, v in rel_events if abs(v) <= 1)
+    sum_x = sum(v for c, v in rel_events if c == 0)
+    sum_y = sum(v for c, v in rel_events if c == 1)
+    net_disp = abs(sum_x) + abs(sum_y)
+    unit_ratio = unit_cnt / float(n)
+    # Synthetic ±1 jitter spam: >=85% unit-magnitude events with near-zero net displacement!
+    if unit_ratio >= 0.85 and net_disp <= max(4, n // 8):
+        return False, (
+            f"SYNTHETIC ±1 MOUSE SPAM: {n} EV_REL events in 1.5s "
+            f"({unit_cnt}/{n} unit-magnitude, net_disp={net_disp}px -> locks out hand cursor!)"
+        )
+    return True, f"live user AirMouse motion ({n} EV_REL, net_disp={net_disp}px, unit={unit_cnt}/{n})"
+
+
+def probe_uinput_idle_silence(serial):
+    """
+    Sample AuraHacks virtual uinput mouse for 1.5s.
+    FAILS if synthetic ±1px EV_REL spam is detected (which locks Android XR in MOUSE mode
+    and hides the hand-tracking cursor even when hand_muted=0), while tolerating real
+    user Air Mouse movement if the user is actively using the Puck during HIL.
+    """
+    script = r"""
+DEV=$(getevent -lp 2>/dev/null | grep -B1 "AuraHacks AirMouse" | grep "add device" | head -n 1 | awk '{print $4}')
+echo "DEV=$DEV"
+if [ -n "$DEV" ] && [ -e "$DEV" ]; then
+  echo "=== EVENTS ==="
+  timeout 1.5 getevent "$DEV" 2>/dev/null | grep -E "^0002 000[01] " | head -n 400 || true
+else
+  echo "NO_DEV=1"
+fi
+"""
+    rc, out, err = adb_su(serial, script, timeout=10)
+    if rc != 0:
+        return False, f"getevent probe failed: {err.strip()}"
+    m_d = re.search(r"DEV=(\S*)", out)
+    dev = m_d.group(1) if m_d else ""
+    if "NO_DEV=1" in out or not dev:
+        return False, f"AuraHacks AirMouse uinput device missing ({out.strip()[:100]})"
+    ev_section = out.split("=== EVENTS ===")[-1] if "=== EVENTS ===" in out else ""
+    rel_events = []
+    for line in ev_section.splitlines():
+        parts = line.strip().split()
+        if len(parts) == 3 and parts[0] == "0002" and parts[1] in ("0000", "0001"):
+            try:
+                code = int(parts[1], 16)
+                raw = int(parts[2], 16)
+                val = raw - 0x100000000 if raw >= 0x80000000 else raw
+                rel_events.append((code, val))
+            except ValueError:
+                pass
+    ok, det = classify_uinput_rel_sample(rel_events)
+    return ok, f"{dev} {det}"
+
+
+def probe_input_pipeline_invariants(serial, since_ts=""):
+    """Verify laser_mode vs UDP 19839 binding, hand_muted state, and zero idle clap storms."""
+    sf_log = f"logcat -d -T '{since_ts}' -s AuraHacksSF:I 2>/dev/null" if since_ts else "logcat -d -t 100 -s AuraHacksSF:I 2>/dev/null"
+    script = f"""
+LM="$(getprop debug.aurahacks.laser_mode 2>/dev/null || echo 0)"
+HM="$(getprop debug.aurahacks.hand_muted 2>/dev/null || echo 0)"
+UDP_19839="$(awk '$2 ~ /:4D7F$/ {{c++}} END {{print c+0}}' /proc/net/udp 2>/dev/null || echo 0)"
+CLAPS="$({sf_log} | grep -c 'Clap toggle' || true)"
+echo "LM=$LM HM=$HM UDP_19839=$UDP_19839 CLAPS=$CLAPS"
+"""
+    rc, out, err = adb_su(serial, script, timeout=10)
+    if rc != 0:
+        return False, "FAIL", f"input invariant check failed: {err.strip()}"
+    def _gi(pat):
+        m = re.search(pat, out)
+        if not m or not m.group(1).strip():
+            return 0
+        v = m.group(1).strip()
+        return 1 if v.startswith(("1", "t", "T")) else (int(v) if v.isdigit() else 0)
+    lm = _gi(r"LM=([^\s]*)")
+    hm = _gi(r"HM=([^\s]*)")
+    u39 = _gi(r"UDP_19839=([^\s]*)")
+    claps = _gi(r"CLAPS=([^\s]*)")
+    return evaluate_input_pipeline_state(lm, u39, hm, claps)
+
+
+def _mac_get_cursor_and_displays():
+    """Query live macOS CoreGraphics cursor location & active display rectangles."""
+    if sys.platform != "darwin":
+        return None, []
+    try:
+        import ctypes
+        cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        class CGPoint(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+        class CGSize(ctypes.Structure):
+            _fields_ = [("w", ctypes.c_double), ("h", ctypes.c_double)]
+        class CGRect(ctypes.Structure):
+            _fields_ = [("origin", CGPoint), ("size", CGSize)]
+        cg.CGEventCreate.restype = ctypes.c_void_p
+        cg.CGEventCreate.argtypes = [ctypes.c_void_p]
+        cg.CGEventGetLocation.restype = CGPoint
+        cg.CGEventGetLocation.argtypes = [ctypes.c_void_p]
+        cg.CFRelease.argtypes = [ctypes.c_void_p]
+        cg.CGDisplayBounds.restype = CGRect
+        cg.CGDisplayBounds.argtypes = [ctypes.c_uint32]
+        ev = cg.CGEventCreate(None)
+        if not ev:
+            return None, []
+        pt = cg.CGEventGetLocation(ev)
+        cg.CFRelease(ev)
+        dids = (ctypes.c_uint32 * 8)()
+        cnt = ctypes.c_uint32(0)
+        cg.CGGetActiveDisplayList(8, dids, ctypes.byref(cnt))
+        displays = []
+        for i in range(cnt.value):
+            b = cg.CGDisplayBounds(dids[i])
+            displays.append((b.origin.x, b.origin.y, b.size.w, b.size.h))
+        return (pt.x, pt.y), displays
+    except Exception:
+        return None, []
+
+
+def _mac_warp_cursor(x, y):
+    """Restore macOS cursor cleanly after closed-loop USB HID E2E probe."""
+    if sys.platform != "darwin":
+        return
+    try:
+        import ctypes
+        cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        class CGPoint(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+        cg.CGWarpMouseCursorPosition.argtypes = [CGPoint]
+        cg.CGWarpMouseCursorPosition(CGPoint(float(x), float(y)))
+    except Exception:
+        pass
+
+
+def probe_usbhid_closed_loop(serial):
+    """
+    Closed-loop E2E verification for WiredMirror USB HID:
+      1. Kernel CONFIG_USB_CONFIGFS_F_HID=y.
+      2. If wm_hid is enabled and WiredMirrorGen3 is visible on Puck + enumerated on this Mac
+         (0x18d1:0x4e11), injects two zero-click (btns=0) synthetic WmInputPackets over Puck
+         loopback UDP 19838 and measures ACTUAL macOS cursor displacement via CoreGraphics,
+         verifying non-zero proportional motion (catches ox=960 offset & broken /dev/hidg0!).
+    """
+    script = r"""
+KCFG=$(zcat /proc/config.gz 2>/dev/null | grep -E '^CONFIG_USB_CONFIGFS_F_HID=y' || true)
+HIDG=$([ -e /dev/hidg0 ] && echo 1 || echo 0)
+WM_TID=$(getprop debug.aurahacks.wm_task 2>/dev/null || echo 0)
+WM_EN=$(grep -m1 '^enabled=' /data/adb/aurahacks/wm_hid.conf 2>/dev/null | cut -d= -f2 || echo 0)
+WM_MODE=$(grep -m1 '^mode=' /data/adb/aurahacks/wm_hid.conf 2>/dev/null | cut -d= -f2 || echo 0)
+WM_BOUNDS=$(am stack list 2>/dev/null | grep -m1 'com.google.android.apps.vr.wiredmirror' | sed -n 's/.*bounds=\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\].*/\1 \2 \3 \4/p')
+echo "KCFG=$KCFG"
+echo "HIDG=$HIDG WM_TID=$WM_TID WM_EN=$WM_EN WM_MODE=$WM_MODE WM_BOUNDS=$WM_BOUNDS"
+"""
+    rc, out, _ = adb_su(serial, script, timeout=12)
+    if rc != 0 or "CONFIG_USB_CONFIGFS_F_HID=y" not in out:
+        return "FAIL", "missing CONFIG_USB_CONFIGFS_F_HID=y"
+
+    m_h = re.search(r"HIDG=(\d+)", out)
+    m_t = re.search(r"WM_TID=(\d+)", out)
+    m_e = re.search(r"WM_EN=(\d+)", out)
+    m_m = re.search(r"WM_MODE=(\d+)", out)
+    m_b = re.search(r"WM_BOUNDS=(\d+) (\d+) (\d+) (\d+)", out)
+    hidg = int(m_h.group(1)) if m_h else 0
+    wm_tid = int(m_t.group(1)) if m_t else 0
+    wm_en = int(m_e.group(1)) if m_e else 0
+    wm_mode = int(m_m.group(1)) if m_m else 0
+
+    if not (hidg == 1 and wm_en == 1 and wm_mode == 0 and wm_tid > 0 and m_b and sys.platform == "darwin"):
+        return "PASS", f"CONFIG_USB_CONFIGFS_F_HID=y (hidg0={hidg}, wm_en={wm_en}, wm_tid={wm_tid})"
+
+    rc_hu, out_hu, _ = run_cmd(["hidutil", "list"], timeout=5)
+    if rc_hu != 0 or ("0x18d1" not in out_hu and "NIOBE-QXR" not in out_hu):
+        return "PASS", f"CONFIG_USB_CONFIGFS_F_HID=y, /dev/hidg0 ready (host USB HID not attached on runner)"
+
+    orig_pt, displays = _mac_get_cursor_and_displays()
+    if orig_pt is None or not displays:
+        return "PASS", "CONFIG_USB_CONFIGFS_F_HID=y, /dev/hidg0 + Mac USB HID enumerated (CoreGraphics headless)"
+
+    l, t, r, b = [int(m_b.group(i)) for i in (1, 2, 3, 4)]
+    w, h = max(1, r - l), max(1, b - t)
+    p1 = (l + 0.25 * w, t + 0.30 * h)
+    p2 = (l + 0.65 * w, t + 0.65 * h)
+
+    def _send_wm_udp(hx, hy):
+        import struct
+        pkt = struct.pack("<IiIIIfffff", 0x41555241, wm_tid, 4, 3, 0, 2, float(hx), float(hy), 0.0, 0.0)
+        oct_s = "".join(f"\\{byte:03o}" for byte in pkt)
+        adb_su(serial, f"printf '{oct_s}' | timeout 0.5 toybox nc -u -w 1 127.0.0.1 19838 2>/dev/null || true", timeout=5)
+
+    c1, c2 = None, None
+    try:
+        # Retry once if aura_inputd just started and WM_CAL is transiently busy (~0.8s)
+        for attempt in range(2):
+            _send_wm_udp(*p1)
+            time.sleep(0.14)
+            c1, _ = _mac_get_cursor_and_displays()
+            _send_wm_udp(*p2)
+            time.sleep(0.14)
+            c2, _ = _mac_get_cursor_and_displays()
+            if c1 and c2 and (c2[0] - c1[0]) >= 150.0 and (c2[1] - c1[1]) >= 80.0:
+                break
+            if attempt == 0:
+                time.sleep(1.5)
+    finally:
+        _mac_warp_cursor(orig_pt[0], orig_pt[1])
+
+    if not c1 or not c2:
+        return "WARN", "CONFIG_USB_CONFIGFS_F_HID=y (CoreGraphics read failed during closed-loop probe)"
+    dx = c2[0] - c1[0]
+    dy = c2[1] - c1[1]
+    if dx >= 150.0 and dy >= 80.0:
+        return "PASS", f"CLOSED-LOOP E2E OK: UDP->hidg0->Mac cursor moved ({c1[0]:.0f},{c1[1]:.0f})->({c2[0]:.0f},{c2[1]:.0f}) delta=({dx:+.0f},{dy:+.0f})px"
+    return "FAIL", f"CLOSED-LOOP E2E FAILED: Mac cursor barely moved ({c1[0]:.0f},{c1[1]:.0f})->({c2[0]:.0f},{c2[1]:.0f}) delta=({dx:+.0f},{dy:+.0f})px (check wm_ox/hidg0!)"
 
 
 def probe_daemon_socket(serial):
@@ -918,9 +1169,8 @@ echo "LIVE_SHA=$(sha256sum '{SF_DST_PATH}' 2>/dev/null | awk '{{print $1}}')"
             ok = rc == 0 and "true" in out.lower()
             results.append({"name": "probe:audio", "status": "PASS" if ok else "WARN", "detail": out.strip() or "not found"})
         elif probe == "usbhid":
-            rc, out, _ = adb_su(serial, "zcat /proc/config.gz 2>/dev/null | grep -E '^CONFIG_USB_CONFIGFS_F_HID=y'", timeout=10)
-            ok = rc == 0 and "CONFIG_USB_CONFIGFS_F_HID=y" in out
-            results.append({"name": "probe:usbhid", "status": "PASS" if ok else "FAIL", "detail": out.strip() or "missing f_hid"})
+            st, det = probe_usbhid_closed_loop(serial)
+            results.append({"name": "probe:usbhid", "status": st, "detail": det})
         elif probe == "lra":
             script = r"""
 LRA_NODE=$(grep -c "qcom-hv-haptics" /proc/bus/input/devices 2>/dev/null || echo 0)
@@ -971,11 +1221,18 @@ LOG_LINE="$({sf_log} | grep -E 'fov_laser|cfg v' | tail -n 1 || true)"
 echo "LM=$LM FC=$FC UDP_19839=$UDP_19839 LOG=$LOG_LINE"
 """
             rc, out, _ = adb_su(serial, script, timeout=10)
-            ok = rc == 0
+            m_lm = re.search(r"LM=([^\s]*)", out)
+            m_u = re.search(r"UDP_19839=(\d+)", out)
+            lm_on = (m_lm and m_lm.group(1).strip().startswith(("1", "t", "T")))
+            u39 = int(m_u.group(1)) if m_u else 0
+            ok = (rc == 0) and not (lm_on and u39 == 0)
+            detail = out.strip().replace("\n", " ")[:160] or "props checked"
+            if lm_on and u39 == 0:
+                detail = f"FAIL: laser_mode=1 but UDP 19839 not bound ({detail})"
             results.append({
                 "name": "probe:laser",
                 "status": "PASS" if ok else "FAIL",
-                "detail": out.strip().replace("\n", " ")[:160] or "props checked",
+                "detail": detail,
             })
         elif probe == "ui":
             rc_am, out_am, err_am = run_cmd(

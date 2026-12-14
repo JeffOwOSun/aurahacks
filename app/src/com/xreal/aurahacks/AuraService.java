@@ -314,11 +314,22 @@ public class AuraService extends Service implements SensorEventListener {
             Prefs.putBool(this, Prefs.KEY_FORCE_PRESS, true);
             Prefs.putInt(this, Prefs.KEY_FORCE_THRESH, 3200);
             Prefs.putBool(this, Prefs.KEY_ROLL_ZOOM, true);
-            Prefs.putBool(this, Prefs.KEY_WALK_SLEEP, true);
-            Prefs.putBool(this, Prefs.KEY_SF_FOV_CLAMP, true);
+            Prefs.putBool(this, Prefs.KEY_WALK_SLEEP, false);
+            Prefs.putBool(this, Prefs.KEY_SF_FOV_CLAMP, false);
             Prefs.putInt(this, Prefs.KEY_SF_FOV_SCALE, 88);
-            Prefs.putBool(this, Prefs.KEY_LASER_MODE, true);
-            Prefs.putBool(this, Prefs.KEY_LASER_BEAM, true);
+            Prefs.putBool(this, Prefs.KEY_LASER_MODE, false);
+            Prefs.putBool(this, Prefs.KEY_LASER_BEAM, false);
+            Prefs.putBool(this, Prefs.KEY_CLAP_TOGGLE, false);
+        }
+        // One-time safe-default migration: CPM XRMouseDevice bypasses SpaceFlinger MouseDevice::updateState,
+        // so 3DoF laser mode & clap_toggle must default OFF so hand cursor & gyro Air Mouse always work!
+        if (!Prefs.getBool(this, "migrated_v3_1_safe_defaults", false)) {
+            Prefs.putBool(this, "migrated_v3_1_safe_defaults", true);
+            Prefs.putBool(this, Prefs.KEY_LASER_MODE, false);
+            Prefs.putBool(this, Prefs.KEY_LASER_BEAM, false);
+            Prefs.putBool(this, Prefs.KEY_SF_FOV_CLAMP, false);
+            Prefs.putBool(this, Prefs.KEY_WALK_SLEEP, false);
+            Prefs.putBool(this, Prefs.KEY_CLAP_TOGGLE, false);
         }
 
         initSensors();
@@ -599,8 +610,8 @@ public class AuraService extends Service implements SensorEventListener {
         cfgInputV2 = Prefs.getBool(this, Prefs.KEY_INPUT_V2, true);
         cfgRightHanded = Prefs.getBool(this, Prefs.KEY_RIGHT_HANDED, true);
         cfgRollZoom = Prefs.getBool(this, Prefs.KEY_ROLL_ZOOM, true);
-        cfgWalkSleep = Prefs.getBool(this, Prefs.KEY_WALK_SLEEP, true);
-        cfgLaserMode = Prefs.getBool(this, Prefs.KEY_LASER_MODE, true);
+        cfgWalkSleep = Prefs.getBool(this, Prefs.KEY_WALK_SLEEP, false);
+        cfgLaserMode = Prefs.getBool(this, Prefs.KEY_LASER_MODE, false);
         activeHzMode = Prefs.getString(this, Prefs.KEY_REFRESH_MODE, "auto");
         if (!cfgFlipPause && isFlipPaused) {
             isFlipPaused = false;
@@ -638,11 +649,12 @@ public class AuraService extends Service implements SensorEventListener {
         enqueueCmd("CFG force_press " + (Prefs.getBool(this, Prefs.KEY_FORCE_PRESS, true) ? 1 : 0));
         enqueueCmd("CFG force_thresh " + Prefs.getInt(this, Prefs.KEY_FORCE_THRESH, 3200));
         enqueueCmd("CFG roll_zoom " + (Prefs.getBool(this, Prefs.KEY_ROLL_ZOOM, true) ? 1 : 0));
-        enqueueCmd("CFG sf_fov_clamp " + (Prefs.getBool(this, Prefs.KEY_SF_FOV_CLAMP, true) ? 1 : 0));
+        enqueueCmd("CFG sf_fov_clamp " + (Prefs.getBool(this, Prefs.KEY_SF_FOV_CLAMP, false) ? 1 : 0));
         enqueueCmd("CFG sf_fov_scale " + Prefs.getInt(this, Prefs.KEY_SF_FOV_SCALE, 88));
-        enqueueCmd("CFG laser_mode " + (Prefs.getBool(this, Prefs.KEY_LASER_MODE, true) ? 1 : 0));
-        enqueueCmd("CFG laser_beam " + (Prefs.getBool(this, Prefs.KEY_LASER_BEAM, true) ? 1 : 0));
+        enqueueCmd("CFG laser_mode " + (Prefs.getBool(this, Prefs.KEY_LASER_MODE, false) ? 1 : 0));
+        enqueueCmd("CFG laser_beam " + (Prefs.getBool(this, Prefs.KEY_LASER_BEAM, false) ? 1 : 0));
         enqueueCmd(String.format(Locale.US, "CFG laser_sens %.2f", Prefs.getFloat(this, Prefs.KEY_AIR_SENS, 1.0f)));
+        enqueueCmd("CFG clap_toggle " + (Prefs.getBool(this, Prefs.KEY_CLAP_TOGGLE, false) ? 1 : 0));
         enqueueCmd("MULTI_AUDIO " + (Prefs.getBool(this, Prefs.KEY_MULTI_AUDIO, true) ? 1 : 0));
         enqueueCmd("BYPASS " + (Prefs.getBool(this, Prefs.KEY_BYPASS_CHARGING, true) ? 1 : 0)
                 + " " + Prefs.getInt(this, Prefs.KEY_BYPASS_LIMIT, 80));
@@ -1281,6 +1293,16 @@ public class AuraService extends Service implements SensorEventListener {
             Prefs.putBool(this, Prefs.KEY_AIR_MOUSE, airOn);
             overlayManager.updateAirMouseVisual(airOn);
             notifyUi();
+        } else if (line.startsWith("LASER_UNAVAIL")) {
+            cfgLaserMode = false;
+            Prefs.putBool(this, Prefs.KEY_LASER_MODE, false);
+            Prefs.putBool(this, Prefs.KEY_LASER_BEAM, false);
+            mainHandler.post(() -> {
+                if (overlayManager != null) {
+                    overlayManager.showTempleBanner("ℹ 当前固件走 CPM 鼠标管线，已自动切回 200Hz 相对空鼠");
+                }
+                notifyUi();
+            });
         } else if (line.startsWith("G ")) {
             // Format: G <gest_id> <label>
             int sp1 = line.indexOf(' ');
