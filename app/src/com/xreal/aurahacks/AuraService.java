@@ -260,9 +260,9 @@ public class AuraService extends Service implements SensorEventListener {
             Log.w(TAG, "registerContentObserver(input_pointer) failed", t);
         }
 
-        // One-time v3.3 migration: Absolute 3DoF Laser + Proximal Beam + Optical FOV Leash + Auto-Sleep ALL ON by default!
-        if (!Prefs.getBool(this, "migrated_v3_3_laser_default", false)) {
-            Prefs.putBool(this, "migrated_v3_3_laser_default", true);
+        // One-time v3.3.1 migration: Absolute 3DoF Laser + Proximal Beam + Optical FOV Leash + Auto-Sleep ALL ON by default!
+        if (!Prefs.getBool(this, "migrated_v3_3_1_laser_default", false)) {
+            Prefs.putBool(this, "migrated_v3_3_1_laser_default", true);
             Prefs.putBool(this, Prefs.KEY_SHOW_BOUNDS, false);
             Prefs.putBool(this, Prefs.KEY_INPUT_V2, true);
             Prefs.putBool(this, Prefs.KEY_RIGHT_HANDED, true);
