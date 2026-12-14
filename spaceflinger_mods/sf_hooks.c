@@ -1,5 +1,5 @@
 /*
- * AuraHacks SpaceFlinger Native Hooks v3.1 (ARM64 freestanding ELF64 extension)
+ * AuraHacks SpaceFlinger Native Hooks v3.2 (ARM64 freestanding ELF64 extension)
  *
  * Linked directly into appended 16 KB RX PT_LOAD @ VA 0x4d4a000 with 5 KB zero-init
  * RW .bss @ VA 0x4d48c00 (extending stock PT_LOAD[4] p_memsz) in
@@ -15,9 +15,9 @@
  *   debug.aurahacks.curve_ov     (str)   : per-window overrides "taskId:strength,taskId:strength,..." (0 = force flat)
  *   debug.aurahacks.curve_ov2    (str)   : optional overflow per-window overrides
  *   debug.aurahacks.hand_muted   (str)   : "1" mutes hand tracking/glow/gnav (locks MOUSE, no HMD head cursor), "0" enables
- *   debug.aurahacks.clap_toggle  (str)   : "1" enables 3D two-hand double-clap toggle (default), "0" disables
+ *   debug.aurahacks.clap_toggle  (str)   : "1" enables 26-joint 6DoF geometric double-clap (default "0" opt-in), "3" triple
  *   debug.aurahacks.wm_task      (int)   : WiredMirror taskId for USB HID forwarding (UDP 19838)
- *   debug.aurahacks.fov_clamp    (int)   : 1 = real optical FOV soft leash + zero-dead-air overshoot clamp (default 1)
+ *   debug.aurahacks.fov_clamp    (int)   : 1 = real optical FOV soft leash + zero-dead-air overshoot clamp (default 0)
  *   debug.aurahacks.fov_scale    (int)   : optical FOV clamp scale % (55..115, default 88 of XREAL Aura 58.4x34.7 deg FOV)
  *   debug.aurahacks.fov_recenter (int)   : monotonic counter; bumping teleports cursor to eye center on next frame
  *   debug.aurahacks.laser_mode   (int)   : 1 = true absolute 3DoF laser pointer (UDP 19839, edge bump UDP 19840)
@@ -64,15 +64,48 @@ typedef struct {
     float x, y, z, w;
 } Quat4;
 
-/* android::Line verified from MouseDevice::updateState @ 0x49037ac..0x49037e8 */
+/* Axrif_MouseSourceState exact ABI verified from populateMouseSourceState @ 0x48b03b4
+ * and ImpressPoseToAxrifPose @ 0x48b6440 (28-byte Transform pose copied verbatim to +0x04..+0x1f). */
 typedef struct {
-    vec3f origin;      /* +0x00..+0x0b */
-    vec3f target;      /* +0x0c..+0x17 */
-    uint16_t flags;    /* +0x18..+0x19 (0x0100) */
-    uint16_t pad1a;    /* +0x1a..+0x1b */
-    vec3f direction;   /* +0x1c..+0x27 */
-} AndroidLine;
-_Static_assert(sizeof(AndroidLine) == 40, "AndroidLine must be 40 bytes");
+    uint8_t is_valid;      /* +0x00: 1 when CPM/AXRIF mouse peripheral is active */
+    uint8_t pad0[3];       /* +0x01..+0x03 */
+    vec3f   position;      /* +0x04..+0x0f: world-space ray origin */
+    Quat4   orientation;   /* +0x10..+0x1f: world-space quat (x,y,z,w); local -Z is ray forward */
+    uint8_t btn_primary;   /* +0x20 */
+    uint8_t btn_secondary; /* +0x21 */
+    uint8_t btn_tertiary;  /* +0x22 */
+    uint8_t pad1;          /* +0x23 */
+    float   scroll_x;      /* +0x24 */
+    float   scroll_y;      /* +0x28 */
+    uint8_t has_scroll;    /* +0x2c */
+    uint8_t pad2[3];       /* +0x2d..+0x2f */
+} AxrifMouseSourceState;
+_Static_assert(__builtin_offsetof(AxrifMouseSourceState, position) == 0x04, "position offset");
+_Static_assert(__builtin_offsetof(AxrifMouseSourceState, orientation) == 0x10, "orientation offset");
+_Static_assert(__builtin_offsetof(AxrifMouseSourceState, btn_primary) == 0x20, "btn_primary offset");
+_Static_assert(__builtin_offsetof(AxrifMouseSourceState, scroll_x) == 0x24, "scroll_x offset");
+_Static_assert(__builtin_offsetof(AxrifMouseSourceState, has_scroll) == 0x2c, "has_scroll offset");
+
+/* Khronos OpenXR XrHandJointLocationEXT (40 bytes) verified in OpenXrHandActions @ 0x4a1d458 */
+typedef struct {
+    uint64_t flags;   /* +0x00: bit0=ORI_VALID, bit1=POS_VALID */
+    Quat4    rot;     /* +0x08..+0x17: (x, y, z, w); local -Y=palm normal, -Z=finger forward */
+    vec3f    pos;     /* +0x18..+0x23: world position (m) */
+    float    radius;  /* +0x24..+0x27 */
+} XrHandJointLocation;
+_Static_assert(sizeof(XrHandJointLocation) == 0x28, "XrHandJointLocation must be 40 bytes");
+_Static_assert(__builtin_offsetof(XrHandJointLocation, rot) == 0x08, "rot offset");
+_Static_assert(__builtin_offsetof(XrHandJointLocation, pos) == 0x18, "pos offset");
+
+#define XR_JOINT_PALM             0
+#define XR_JOINT_INDEX_PROXIMAL   7
+#define XR_JOINT_INDEX_TIP       10
+#define XR_JOINT_MIDDLE_PROXIMAL 12
+#define XR_JOINT_MIDDLE_TIP      15
+#define XR_JOINT_RING_PROXIMAL   17
+#define XR_JOINT_RING_TIP        20
+#define XR_LOC_POS_VALID          2ULL
+#define XR_LOC_POSE_VALID         3ULL
 
 /* Real XREAL Aura optical frustum tangents from dumpsys cpm (left_fov = +/-0.509374 x +/-0.303251 rad) */
 #define OPTICAL_TAN_X 0.55843f
@@ -222,13 +255,22 @@ extern int plt_connect(int fd, const void *addr, uint32_t addrlen);
 extern long plt_write(int fd, const void *buf, uint64_t count);
 extern int plt_close(int fd);
 extern void plt_axrif_update_hands(void *axrif_ctx, void *hands_state);
-extern void plt_update_pointer(void *pds, int clicking, const AndroidLine *ray, int buttons, int64_t ts);
+extern void plt_axrif_update_mouse(void *axrif_ctx, AxrifMouseSourceState *mouse_state);
 extern void plt_mouse_update_pos_scale(void *mouse_platform, const uint8_t *raycast_state);
 extern void plt_drawspace_ctor(void *ds, uint64_t entity, uint32_t duration_frames, uint32_t vertex_space);
 extern void plt_drawspace_line(void *ds, const vec3f *p0, const vec3f *p1, const uint8_t rgba[4]);
 extern void plt_drawspace_dtor(void *ds);
 extern float plt_frametime_get_delta_seconds(const void *ft);
 extern void plt_highlight_set_curvature_radius(void *hv, float radius);
+extern void plt_registry_get_hand_tracking(void); /* indirect x8 return: StatusOr<ref<IOpenXrHandTrackingActions>> */
+extern void plt_status_unref(void *status_rep);
+
+/* Forward declarations for shared quaternion/camera math used by both Hook 5 (6DoF Clap) & Hook 11 (3DoF Laser) */
+static vec3f vec3_norm(vec3f v);
+static Quat4 quat_norm(Quat4 q);
+static inline Quat4 quat_conj(Quat4 q);
+static vec3f quat_rotate(Quat4 q, vec3f v);
+static int get_eye_world_rot(Quat4 *out_q);
 
 static inline float fabsf_inline(float v) {
     return v < 0.0f ? -v : v;
@@ -1015,7 +1057,7 @@ static int clap_read_prop_raw(const char *key, char *buf) {
 static uint8_t clap_read_need_claps(void) {
     char buf[96];
     if (!clap_read_prop_raw("debug.aurahacks.clap_toggle", buf)) {
-        return 0u; /* Default OFF: keyboard typing can bring palms within 7.8cm; opt-in via xr-panel clap on */
+        return 0u; /* Default OFF (opt-in via AuraHacks toggle or xr-panel clap on) */
     }
     if (buf[0] == '0' || buf[0] == 'f' || buf[0] == 'F') {
         return 0u; /* Disabled */
@@ -1024,6 +1066,105 @@ static uint8_t clap_read_need_claps(void) {
         return 3u; /* Ultra-strict triple-clap */
     }
     return 2u;
+}
+
+typedef struct {
+    uint64_t status;
+    void *ptr;
+} StatusOrPtr;
+
+static int get_openxr_hand_joints(const XrHandJointLocation **out_l, const XrHandJointLocation **out_r) {
+    void *base_view = g_cached_base_view;
+    if (!base_view) return 0;
+    void *const *bv_vt = *(void *const *const *)base_view;
+    if (!bv_vt) return 0;
+    typedef void *(*GetRegFn)(void *);
+    GetRegFn get_reg = (GetRegFn)bv_vt[0xf0 / 8];
+    if (!get_reg) return 0;
+    void *reg = get_reg(base_view);
+    if (!reg) return 0;
+
+    StatusOrPtr sr;
+    sr.status = 0;
+    sr.ptr = 0;
+    __asm__ volatile(
+        "mov x8, %0\n"
+        "mov x0, %1\n"
+        "bl plt_registry_get_hand_tracking\n"
+        :
+        : "r"(&sr), "r"(reg)
+        : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+          "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x30",
+          "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "memory"
+    );
+    if (sr.status != 1ULL) {
+        if ((sr.status & 1ULL) == 0ULL && sr.status != 0ULL) {
+            plt_status_unref((void *)sr.status);
+        }
+        return 0;
+    }
+    void *ht = sr.ptr;
+    if (!ht) return 0;
+    void *const *ht_vt = *(void *const *const *)ht;
+    if (!ht_vt) return 0;
+    typedef void *(*GetHandFn)(void *, int);
+    GetHandFn get_hand = (GetHandFn)ht_vt[0x18 / 8];
+    if (!get_hand) return 0;
+
+    void *ha_l = get_hand(ht, 0);
+    void *ha_r = get_hand(ht, 1);
+    if (!ha_l || !ha_r) return 0;
+
+    void *const *l_vt = *(void *const *const *)ha_l;
+    void *const *r_vt = *(void *const *const *)ha_r;
+    if (!l_vt || !r_vt) return 0;
+    typedef int (*IsActiveFn)(void *);
+    typedef const XrHandJointLocation *const *(*GetVecFn)(void *);
+    if (!((IsActiveFn)l_vt[0x10 / 8])(ha_l) || !((IsActiveFn)r_vt[0x10 / 8])(ha_r)) {
+        return 0;
+    }
+    const XrHandJointLocation *const *vl = ((GetVecFn)l_vt[0x18 / 8])(ha_l);
+    const XrHandJointLocation *const *vr = ((GetVecFn)r_vt[0x18 / 8])(ha_r);
+    if (!vl || !vr || !vl[0] || !vl[1] || !vr[0] || !vr[1]) return 0;
+    if ((vl[1] - vl[0]) < 26 || (vr[1] - vr[0]) < 26) return 0;
+    *out_l = vl[0];
+    *out_r = vr[0];
+    return 1;
+}
+
+static inline float vec3_dot(vec3f a, vec3f b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+static inline float vec3_dist(vec3f a, vec3f b) {
+    float dx = a.x - b.x;
+    float dy = a.y - b.y;
+    float dz = a.z - b.z;
+    return sqrtf_inline(dx * dx + dy * dy + dz * dz);
+}
+
+/* Verify index, middle, and ring fingers are extended straight & coplanar with flat palm. */
+static int hand_fingers_flat(const XrHandJointLocation *j, vec3f palm_n, vec3f palm_f) {
+    static const uint8_t prox_idx[3] = {XR_JOINT_INDEX_PROXIMAL, XR_JOINT_MIDDLE_PROXIMAL, XR_JOINT_RING_PROXIMAL};
+    static const uint8_t tip_idx[3]  = {XR_JOINT_INDEX_TIP,      XR_JOINT_MIDDLE_TIP,      XR_JOINT_RING_TIP};
+    for (int k = 0; k < 3; ++k) {
+        const XrHandJointLocation *jp = &j[prox_idx[k]];
+        const XrHandJointLocation *jt = &j[tip_idx[k]];
+        if (((jp->flags & XR_LOC_POS_VALID) == 0ULL) || ((jt->flags & XR_LOC_POS_VALID) == 0ULL)) {
+            return 0;
+        }
+        vec3f v = {jt->pos.x - jp->pos.x, jt->pos.y - jp->pos.y, jt->pos.z - jp->pos.z};
+        float l2 = vec3_dot(v, v);
+        if (l2 < 0.002304f) { /* (0.048 m)^2: curled finger / fist / holding Puck */
+            return 0;
+        }
+        float inv = 1.0f / sqrtf_inline(l2);
+        vec3f u = {v.x * inv, v.y * inv, v.z * inv};
+        if (vec3_dot(u, palm_f) < 0.60f || fabsf_inline(vec3_dot(u, palm_n)) > 0.50f) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 static void sync_hand_props(ClapState *s, uint32_t now) {
@@ -1058,11 +1199,17 @@ static void sync_hand_props(ClapState *s, uint32_t now) {
 /*
  * HOOK 5: AxrifInputManager::updateSourceStates() @ 0x48af638
  * Replaces `bl Axrif_UpdateHandsSourceState@plt` (x0 = Axrif_Context_t*, x1 = Axrif_HandsSourceState*).
- * Exact Axrif_HandsSourceState ABI verified in populateHandsSourceState (0x48afe48) and
- * libinteraction_framework_plugin.so::Axrif_UpdateHandsSourceState (0x13d08):
- *   +0x000: uint8_t is_valid
- *   +0x004: uint8_t left.is_tracked        +0x078: float left.pinch/grasp  +0x080: vec3f left.palm  +0x08c: left.surface_touch
- *   +0x0f0: uint8_t right.is_tracked       +0x164: float right.pinch/grasp +0x16c: vec3f right.palm +0x178: right.surface_touch
+ *
+ * v3.2 26-Joint 6DoF Geometric Clap Classifier:
+ *   Reads the true 26-joint OpenXR skeleton (XrHandJointLocationEXT[26]) directly from
+ *   IOpenXrHandTrackingActions (fixing the v3.0 bug where hands+0x80/0x16C were palm linear
+ *   velocities rather than positions!). Enforces full 6DoF clap geometry in HMD eye space:
+ *     1. Flat open hands: index/middle/ring fingers extended straight (>=4.8cm) & coplanar with palm, pinch < 0.35.
+ *     2. Opposing palm normals (local -Y) in vertical Y-Z contact plane:
+ *        nL·nR < -0.55, nL_eye.x > +0.50 (facing right), nR_eye.x < -0.50 (facing left), |n_eye.y| < 0.65.
+ *     3. Facing-each-other open stance before closing (rejects typing, back-of-hands, horizontal slaps).
+ *     4. Parallel finger axes (fL·fR > +0.50) & aligned fingertip contact (mean tip dist < 7.0cm).
+ *     5. Tight eye-space palm contact (d < 5.8cm, |dy| < 5.0cm, |dz| < 5.5cm) + crisp 16.5cm rebound.
  */
 __attribute__((section(".text.entry_clap"), used))
 void aurahacks_axrif_update_hands(void *axrif_ctx, uint8_t *hands) {
@@ -1073,75 +1220,111 @@ void aurahacks_axrif_update_hands(void *axrif_ctx, uint8_t *hands) {
     if (!s->seen_axrif) {
         s->seen_axrif = 1;
         plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
-                      "AXRIF hands hook active (muted=%d need_claps=%d)",
+                      "AXRIF hands hook v3.2 (6DoF 26-joint clap) active (muted=%d need_claps=%d)",
                       (int)s->hand_muted, (int)s->need_claps);
     }
 
-    if (s->need_claps >= 2u && hands && hands[0] && hands[0x04] && hands[0xF0]) {
-        const float *lp = (const float *)(hands + 0x80);
-        const float *rp = (const float *)(hands + 0x16C);
-        float l2 = lp[0] * lp[0] + lp[1] * lp[1] + lp[2] * lp[2];
-        float r2 = rp[0] * rp[0] + rp[1] * rp[1] + rp[2] * rp[2];
+    const XrHandJointLocation *jL = 0;
+    const XrHandJointLocation *jR = 0;
+    Quat4 cam_q;
+    if (s->need_claps >= 2u && hands && hands[0] && hands[0x04] && hands[0xF0] &&
+        get_openxr_hand_joints(&jL, &jR) && get_eye_world_rot(&cam_q) &&
+        ((jL[XR_JOINT_PALM].flags & XR_LOC_POSE_VALID) == XR_LOC_POSE_VALID) &&
+        ((jR[XR_JOINT_PALM].flags & XR_LOC_POSE_VALID) == XR_LOC_POSE_VALID)) {
 
-        if (l2 > 1e-6f && r2 > 1e-6f) {
-            if ((int32_t)(now - s->cooldown_until_ms) < 0) {
-                s->stage = 0;
+        if ((int32_t)(now - s->cooldown_until_ms) < 0) {
+            s->stage = 0;
+            s->clap_count = 0;
+        } else {
+            const vec3f local_palm_n = {0.0f, -1.0f, 0.0f}; /* OpenXR XR_EXT_hand_tracking outward palm normal */
+            const vec3f local_fwd    = {0.0f,  0.0f, -1.0f}; /* OpenXR distal finger forward axis */
+            Quat4 qL = quat_norm(jL[XR_JOINT_PALM].rot);
+            Quat4 qR = quat_norm(jR[XR_JOINT_PALM].rot);
+            vec3f nL = vec3_norm(quat_rotate(qL, local_palm_n));
+            vec3f nR = vec3_norm(quat_rotate(qR, local_palm_n));
+            vec3f fL = vec3_norm(quat_rotate(qL, local_fwd));
+            vec3f fR = vec3_norm(quat_rotate(qR, local_fwd));
+
+            Quat4 q_eye_inv = quat_conj(cam_q);
+            vec3f nL_eye = quat_rotate(q_eye_inv, nL);
+            vec3f nR_eye = quat_rotate(q_eye_inv, nR);
+
+            vec3f pL = jL[XR_JOINT_PALM].pos;
+            vec3f pR = jR[XR_JOINT_PALM].pos;
+            vec3f dp_w = {pR.x - pL.x, pR.y - pL.y, pR.z - pL.z};
+            vec3f dp_eye = quat_rotate(q_eye_inv, dp_w);
+            float d2 = vec3_dot(dp_eye, dp_eye);
+
+            /* Open stance requires palms ALREADY facing each other across the Y-Z plane (rejects typing!) */
+            int facing_open = (nL_eye.x > 0.35f) && (nR_eye.x < -0.35f) && (dp_eye.x > 0.080f);
+
+            const float CLOSE_D2 = 0.003364f; /* (0.058 m)^2 = 5.8 cm bone-center palm contact */
+            const float OPEN_D2  = 0.027225f; /* (0.165 m)^2 = 16.5 cm crisp rebound */
+            const float FAR_D2   = 0.040000f; /* (0.200 m)^2 = 20.0 cm armed open stance */
+
+            if (d2 > FAR_D2 && facing_open) {
+                s->last_far_ms = now;
+            }
+
+            uint8_t st = s->stage;
+            uint32_t dt = now - s->clap_ms;
+            if (st >= 2u && dt > 680u) {
                 s->clap_count = 0;
-            } else {
-                float dx = lp[0] - rp[0];
-                float dy = lp[1] - rp[1];
-                float dz = lp[2] - rp[2];
-                float d2 = dx * dx + dy * dy + dz * dz;
-                float ady = fabsf_inline(dy);
+                st = (d2 > FAR_D2 && facing_open) ? 1u : 0u;
+            }
 
-                /* Strict physical clap thresholds (10cm rebound hysteresis + fast closing stroke
-                 * + vertical palm alignment) to prevent typing, Puck-holding, and folding triggers. */
-                const float CLOSE_D2 = 0.006084f; /* (0.078 m)^2 = 7.8 cm */
-                const float OPEN_D2  = 0.030625f; /* (0.175 m)^2 = 17.5 cm */
-                const float FAR_D2   = 0.040000f; /* (0.200 m)^2 = 20.0 cm */
-                const float MAX_DY   = 0.070f;    /* 7.0 cm max vertical offset at impact */
-
-                if (d2 > FAR_D2) {
-                    s->last_far_ms = now;
-                }
-
-                uint8_t st = s->stage;
-                uint32_t dt = now - s->clap_ms;
-                if (st >= 2u && dt > 650u) {
+            if (st == 0u) {
+                if (d2 > FAR_D2 && facing_open) {
+                    st = 1u;
                     s->clap_count = 0;
-                    st = (d2 > FAR_D2) ? 1u : 0u;
                 }
+            } else if (st == 2u) {
+                if (d2 > OPEN_D2 && facing_open) {
+                    s->last_open_ms = now;
+                    st = 3u;
+                }
+            } else if (st == 1u || st == 3u) {
+                if (st == 3u && d2 > OPEN_D2 && facing_open) {
+                    s->last_open_ms = now;
+                } else if (d2 < CLOSE_D2) {
+                    float pinch_l = *(const float *)(hands + 0x78);
+                    float pinch_r = *(const float *)(hands + 0x164);
+                    float n_dot = vec3_dot(nL, nR);
+                    float f_dot = vec3_dot(fL, fR);
 
-                if (st == 0u) {
-                    if (d2 > FAR_D2) {
-                        st = 1u;
-                        s->clap_count = 0;
+                    int geom_ok = (pinch_l < 0.35f && pinch_r < 0.35f) &&
+                                  (n_dot < -0.55f) &&
+                                  (nL_eye.x > 0.50f && nR_eye.x < -0.50f) &&
+                                  (fabsf_inline(nL_eye.y) < 0.65f && fabsf_inline(nR_eye.y) < 0.65f) &&
+                                  (dp_eye.x > -0.020f) &&
+                                  (fabsf_inline(dp_eye.y) < 0.050f && fabsf_inline(dp_eye.z) < 0.055f) &&
+                                  (f_dot > 0.50f) &&
+                                  hand_fingers_flat(jL, nL, fL) &&
+                                  hand_fingers_flat(jR, nR, fR);
+
+                    if (geom_ok) {
+                        float d_idx = vec3_dist(jL[XR_JOINT_INDEX_TIP].pos,  jR[XR_JOINT_INDEX_TIP].pos);
+                        float d_mid = vec3_dist(jL[XR_JOINT_MIDDLE_TIP].pos, jR[XR_JOINT_MIDDLE_TIP].pos);
+                        float d_rng = vec3_dist(jL[XR_JOINT_RING_TIP].pos,   jR[XR_JOINT_RING_TIP].pos);
+                        float tip_avg = (d_idx + d_mid + d_rng) * 0.33333334f;
+                        if (tip_avg >= 0.070f || d_mid >= 0.072f) {
+                            geom_ok = 0;
+                        }
                     }
-                } else if (st == 1u) {
-                    if (d2 < CLOSE_D2) {
-                        if (ady < MAX_DY && (uint32_t)(now - s->last_far_ms) <= 300u) {
+
+                    uint32_t close_ms = now - ((st == 1u) ? s->last_far_ms : s->last_open_ms);
+                    int time_ok = (close_ms <= 320u) && (st == 1u || (dt >= 160u && dt <= 680u));
+
+                    if (geom_ok && time_ok) {
+                        if (st == 1u) {
                             s->clap_ms = now;
                             s->clap_count = 1u;
                             st = 2u;
                             plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
-                                          "Clap 1/%d armed (muted=%d)",
-                                          (int)s->need_claps, (int)s->hand_muted);
+                                          "6DoF Clap 1/%d armed (nLx=%.2f nRx=%.2f nd=%.2f fd=%.2f)",
+                                          (int)s->need_claps, (double)nL_eye.x, (double)nR_eye.x,
+                                          (double)n_dot, (double)f_dot);
                         } else {
-                            st = 0u;
-                            s->clap_count = 0;
-                        }
-                    }
-                } else if (st == 2u) {
-                    if (d2 > OPEN_D2) {
-                        s->last_open_ms = now;
-                        st = 3u;
-                    }
-                } else if (st == 3u) {
-                    if (d2 > OPEN_D2) {
-                        s->last_open_ms = now;
-                    } else if (d2 < CLOSE_D2) {
-                        uint32_t close_ms = now - s->last_open_ms;
-                        if (dt >= 180u && dt <= 650u && close_ms <= 300u && ady < MAX_DY) {
                             uint8_t cnt = (uint8_t)(s->clap_count + 1u);
                             s->clap_count = cnt;
                             s->clap_ms = now;
@@ -1153,26 +1336,26 @@ void aurahacks_axrif_update_hands(void *axrif_ctx, uint8_t *hands) {
                                 st = 0u;
                                 s->clap_count = 0;
                                 plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
-                                              "Clap toggle (%d/%d) -> hand_muted=%d dt=%ums close=%ums",
+                                              "6DoF Clap toggle (%d/%d) -> hand_muted=%d dt=%ums close=%ums",
                                               (int)cnt, (int)s->need_claps, (int)next,
                                               (unsigned)dt, (unsigned)close_ms);
                                 emit_clap_event(next, dt, 1u);
                             } else {
                                 st = 2u;
                                 plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
-                                              "Clap %d/%d armed (dt=%ums)",
+                                              "6DoF Clap %d/%d armed (dt=%ums)",
                                               (int)cnt, (int)s->need_claps, (unsigned)dt);
                             }
-                        } else {
-                            st = 0u;
-                            s->clap_count = 0;
                         }
+                    } else {
+                        st = 0u;
+                        s->clap_count = 0;
                     }
                 }
-                s->stage = st;
             }
+            s->stage = st;
         }
-    } else if (s->stage >= 2u && (uint32_t)(now - s->clap_ms) > 650u) {
+    } else if (s->stage >= 2u && (uint32_t)(now - s->clap_ms) > 680u) {
         s->stage = 0;
         s->clap_count = 0;
     }
@@ -1424,7 +1607,7 @@ void aurahacks_wm_input_hover(void) {
  *    USB HID (UDP 19838).
  * ============================================================================ */
 
-static inline vec3f vec3_norm(vec3f v) {
+static __attribute__((noinline)) vec3f vec3_norm(vec3f v) {
     float l2 = v.x * v.x + v.y * v.y + v.z * v.z;
     if (l2 < 1e-10f) {
         vec3f fb = {0.0f, 0.0f, -1.0f};
@@ -1435,7 +1618,7 @@ static inline vec3f vec3_norm(vec3f v) {
     return o;
 }
 
-static inline Quat4 quat_norm(Quat4 q) {
+static __attribute__((noinline)) Quat4 quat_norm(Quat4 q) {
     float l2 = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
     if (l2 < 1e-10f) {
         Quat4 id = {0.0f, 0.0f, 0.0f, 1.0f};
@@ -1451,7 +1634,7 @@ static inline Quat4 quat_conj(Quat4 q) {
     return c;
 }
 
-static inline vec3f quat_rotate(Quat4 q, vec3f v) {
+static __attribute__((noinline)) vec3f quat_rotate(Quat4 q, vec3f v) {
     float tx = 2.0f * (q.y * v.z - q.z * v.y);
     float ty = 2.0f * (q.z * v.x - q.x * v.z);
     float tz = 2.0f * (q.x * v.y - q.y * v.x);
@@ -1464,6 +1647,11 @@ static inline vec3f quat_rotate(Quat4 q, vec3f v) {
 
 static inline Quat4 quat_shortest_arc(vec3f a, vec3f b) {
     float d = a.x * b.x + a.y * b.y + a.z * b.z;
+    if (d < -0.9999f) {
+        /* 180-degree antipodal turn around vertical +Y axis */
+        Quat4 flip = {0.0f, 1.0f, 0.0f, 0.0f};
+        return flip;
+    }
     Quat4 q;
     q.x = a.y * b.z - a.z * b.y;
     q.y = a.z * b.x - a.x * b.z;
@@ -1639,26 +1827,32 @@ static void refresh_fov_props(uint64_t now_ms) {
             g_fov_last_rec_seq = read_prop_uint("debug.aurahacks.fov_recenter", 0u);
             g_fov_cfg_loaded = 1u;
             plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
-                          "fov_laser v3.1 ready: clamp=%u scale=%.2f laser=%u beam=%u",
+                          "fov_laser v3.2 (AXRIF) ready: clamp=%u scale=%.2f laser=%u beam=%u",
                           (unsigned)g_fov_clamp_en, (double)g_fov_scale,
                           (unsigned)g_laser_en, (unsigned)g_laser_beam_en);
         }
     }
 }
 
+/*
+ * HOOK 11: AxrifInputManager::updateSourceStates() @ 0x48af644
+ * Replaces `bl Axrif_UpdateMouseSourceState@plt` (runs at 90Hz under CPM XRMouseDevice!).
+ * Always binds 127.0.0.1:19839 on first frame so aura_inputd & HIL detect live laser support.
+ */
 __attribute__((section(".text.entry_mouse"), used))
-void aurahacks_mouse_update_pointer(void *pds, int clicking,
-                                    const AndroidLine *ray,
-                                    int buttons, int64_t ts) {
-    if (!ray) {
-        plt_update_pointer(pds, clicking, ray, buttons, ts);
-        return;
-    }
-
+void aurahacks_mouse_update_pointer(void *axrif_ctx, AxrifMouseSourceState *mouse) {
     uint64_t now_ms = now_monotonic_ms();
     refresh_fov_props(now_ms);
-    if (g_laser_en) {
-        poll_laser_udp(now_ms);
+    /* Always ensure UDP 19839 is bound & drained so aura_inputd sees live AXRIF laser readiness */
+    poll_laser_udp(now_ms);
+
+    if (!mouse || !mouse->is_valid) {
+        g_mouse_init = 0;
+        g_mouse_was_clamped = 0;
+        g_laser_aligned = 0;
+        g_last_beam_flags = 0;
+        plt_axrif_update_mouse(axrif_ctx, mouse);
+        return;
     }
 
     int laser_live = g_laser_en && ((g_laser_pkt_flags & 1u) != 0u) &&
@@ -1669,13 +1863,13 @@ void aurahacks_mouse_update_pointer(void *pds, int clicking,
         g_mouse_was_clamped = 0;
         g_laser_aligned = 0;
         g_last_beam_flags = 0;
-        plt_update_pointer(pds, clicking, ray, buttons, ts);
+        plt_axrif_update_mouse(axrif_ctx, mouse);
         return;
     }
 
     Quat4 cam_q;
     if (!get_eye_world_rot(&cam_q)) {
-        plt_update_pointer(pds, clicking, ray, buttons, ts);
+        plt_axrif_update_mouse(axrif_ctx, mouse);
         return;
     }
 
@@ -1690,9 +1884,12 @@ void aurahacks_mouse_update_pointer(void *pds, int clicking,
         }
     }
 
+    const vec3f fwd_local = {0.0f, 0.0f, -1.0f};
+    vec3f eye_pos = mouse->position;
+    vec3f raw_dir = vec3_norm(quat_rotate(quat_norm(mouse->orientation), fwd_local));
+
     /* PATH A: True Absolute 3DoF Laser Pointer (hand-anchored origin + 6-axis gravity-locked quaternion!) */
     if (laser_live) {
-        vec3f fwd_local = {0.0f, 0.0f, -1.0f};
         vec3f cam_fwd = vec3_norm(quat_rotate(cam_q, fwd_local));
         /* Horizontal camera basis for ergonomic virtual hand/puck anchor below-right (or below-left) of eyes */
         float fh_l2 = cam_fwd.x * cam_fwd.x + cam_fwd.z * cam_fwd.z;
@@ -1706,18 +1903,18 @@ void aurahacks_mouse_update_pointer(void *pds, int clicking,
         float hsign = (g_laser_pkt_flags & 2u) ? 1.0f : -1.0f;
 
         vec3f puck_origin;
-        puck_origin.x = ray->origin.x + right_h.x * (0.15f * hsign) + fwd_h.x * 0.20f;
-        puck_origin.y = ray->origin.y - 0.22f;
-        puck_origin.z = ray->origin.z + right_h.z * (0.15f * hsign) + fwd_h.z * 0.20f;
+        puck_origin.x = eye_pos.x + right_h.x * (0.15f * hsign) + fwd_h.x * 0.20f;
+        puck_origin.y = eye_pos.y - 0.22f;
+        puck_origin.z = eye_pos.z + right_h.z * (0.15f * hsign) + fwd_h.z * 0.20f;
 
         float sens = (g_laser_pkt_sens >= 0.40f) ? g_laser_pkt_sens : g_laser_prop_sens;
 
         if (!g_laser_aligned || want_recenter) {
             /* Parallax-exact alignment: aim laser from puck_origin directly through eye center @ 1.5m! */
             vec3f target_c;
-            target_c.x = ray->origin.x + cam_fwd.x * 1.50f - puck_origin.x;
-            target_c.y = ray->origin.y + cam_fwd.y * 1.50f - puck_origin.y;
-            target_c.z = ray->origin.z + cam_fwd.z * 1.50f - puck_origin.z;
+            target_c.x = eye_pos.x + cam_fwd.x * 1.50f - puck_origin.x;
+            target_c.y = eye_pos.y + cam_fwd.y * 1.50f - puck_origin.y;
+            target_c.z = eye_pos.z + cam_fwd.z * 1.50f - puck_origin.z;
             vec3f dc = vec3_norm(target_c);
             float cy = plt_atan2f(dc.x, -dc.z);
             float cp_in = dc.y;
@@ -1748,9 +1945,9 @@ void aurahacks_mouse_update_pointer(void *pds, int clicking,
         /* Optional optical FOV soft-leash on laser tip (@ 1.5m) with overshoot yaw self-calibration */
         if (g_fov_clamp_en) {
             vec3f tip_rel;
-            tip_rel.x = (puck_origin.x + d_laser.x * 1.50f) - ray->origin.x;
-            tip_rel.y = (puck_origin.y + d_laser.y * 1.50f) - ray->origin.y;
-            tip_rel.z = (puck_origin.z + d_laser.z * 1.50f) - ray->origin.z;
+            tip_rel.x = (puck_origin.x + d_laser.x * 1.50f) - eye_pos.x;
+            tip_rel.y = (puck_origin.y + d_laser.y * 1.50f) - eye_pos.y;
+            tip_rel.z = (puck_origin.z + d_laser.z * 1.50f) - eye_pos.z;
             vec3f d_eye = quat_rotate(quat_conj(cam_q), tip_rel);
             float lim_x = OPTICAL_TAN_X * g_fov_scale;
             float lim_y = OPTICAL_TAN_Y * g_fov_scale;
@@ -1775,9 +1972,9 @@ void aurahacks_mouse_update_pointer(void *pds, int clicking,
                 vec3f eye_dir_c = vec3_norm((vec3f){tx, ty, -1.0f});
                 vec3f w_eye_c = vec3_norm(quat_rotate(cam_q, eye_dir_c));
                 vec3f clamped_tip;
-                clamped_tip.x = ray->origin.x + w_eye_c.x * 1.50f - puck_origin.x;
-                clamped_tip.y = ray->origin.y + w_eye_c.y * 1.50f - puck_origin.y;
-                clamped_tip.z = ray->origin.z + w_eye_c.z * 1.50f - puck_origin.z;
+                clamped_tip.x = eye_pos.x + w_eye_c.x * 1.50f - puck_origin.x;
+                clamped_tip.y = eye_pos.y + w_eye_c.y * 1.50f - puck_origin.y;
+                clamped_tip.z = eye_pos.z + w_eye_c.z * 1.50f - puck_origin.z;
                 d_laser = vec3_norm(clamped_tip);
                 /* Absorb horizontal yaw overshoot so reversing wrist detaches immediately (zero dead air!) */
                 float new_wy = plt_atan2f(d_laser.x, -d_laser.z);
@@ -1792,34 +1989,26 @@ void aurahacks_mouse_update_pointer(void *pds, int clicking,
         }
 
         g_mouse_clamped = d_laser;
-        g_mouse_raw_prev = vec3_norm(ray->direction);
+        g_mouse_raw_prev = raw_dir;
         g_mouse_init = 1;
         g_last_beam_origin = puck_origin;
         g_last_beam_dir = d_laser;
         g_last_beam_flags = g_laser_pkt_flags;
         g_last_beam_ms = now_ms;
 
-        AndroidLine mod;
-        mod.origin = puck_origin;
-        mod.target.x = puck_origin.x + d_laser.x;
-        mod.target.y = puck_origin.y + d_laser.y;
-        mod.target.z = puck_origin.z + d_laser.z;
-        mod.flags = ray->flags;
-        mod.pad1a = ray->pad1a;
-        mod.direction = d_laser;
-
-        plt_update_pointer(pds, clicking, &mod, buttons, ts);
+        mouse->position = puck_origin;
+        mouse->orientation = quat_shortest_arc(fwd_local, d_laser);
+        plt_axrif_update_mouse(axrif_ctx, mouse);
         return;
     }
 
     /* PATH B: Relative Air Mouse with Real Optical FOV Soft Leash */
     g_laser_aligned = 0;
     g_last_beam_flags = 0;
-    vec3f d_raw = vec3_norm(ray->direction);
+    vec3f d_raw = raw_dir;
     vec3f d_cand;
 
     if (want_recenter) {
-        vec3f fwd_local = {0.0f, 0.0f, -1.0f};
         d_cand = vec3_norm(quat_rotate(cam_q, fwd_local));
         g_mouse_init = 1;
         g_mouse_was_clamped = 0;
@@ -1875,16 +2064,8 @@ void aurahacks_mouse_update_pointer(void *pds, int clicking,
     }
     g_mouse_was_clamped = (uint8_t)clamped;
 
-    AndroidLine mod;
-    mod.origin = ray->origin;
-    mod.target.x = ray->origin.x + g_mouse_clamped.x;
-    mod.target.y = ray->origin.y + g_mouse_clamped.y;
-    mod.target.z = ray->origin.z + g_mouse_clamped.z;
-    mod.flags = ray->flags;
-    mod.pad1a = ray->pad1a;
-    mod.direction = g_mouse_clamped;
-
-    plt_update_pointer(pds, clicking, &mod, buttons, ts);
+    mouse->orientation = quat_shortest_arc(fwd_local, g_mouse_clamped);
+    plt_axrif_update_mouse(axrif_ctx, mouse);
 }
 
 /* ============================================================================

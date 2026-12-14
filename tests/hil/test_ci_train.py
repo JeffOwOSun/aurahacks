@@ -251,6 +251,22 @@ class TestVerdictWorkflowAndEventPubSub(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIn("live user", det)
 
+    def test_thermal_health_distinguishes_skin_fan_max_from_cpu_overheat(self):
+        # Cool -> PASS
+        st, _ = run_hil.evaluate_thermal_health(0, 48.0)
+        self.assertEqual(st, "PASS")
+        # axrpuck 42C virtual-skin fan-max under 4K DP-In + charging with cool 55C CPU -> WARN (not FAIL!)
+        st, det = run_hil.evaluate_thermal_health(4, 54.6)
+        self.assertEqual(st, "WARN")
+        self.assertIn("skin fan-max", det)
+        # Real CPU overheating (>=85C) -> FAIL regardless of thermal status!
+        st, det = run_hil.evaluate_thermal_health(4, 86.2)
+        self.assertEqual(st, "FAIL")
+        self.assertIn("86.2C", det)
+        # Emergency / Shutdown thermal status (>=5) -> FAIL!
+        st, _ = run_hil.evaluate_thermal_health(5, 62.0)
+        self.assertEqual(st, "FAIL")
+
 
 if __name__ == "__main__":
     unittest.main()

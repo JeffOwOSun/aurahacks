@@ -741,6 +741,26 @@ echo "ALIVE_PID=$(pidof com.android.systemui 2>/dev/null | awk '{{print $1}}' ||
 # Global Invariants & Targeted Functional Probes (Timestamp-Scoped!)
 # ---------------------------------------------------------------------------
 
+def evaluate_thermal_health(th, max_cpu_c=None):
+    """Classify Puck thermal telemetry: distinguish 42C skin fan-max (Status 4 under 4K DP-In+charging)
+    from real CPU overheating (>=85C) or Android EMERGENCY/SHUTDOWN (Status >=5)."""
+    cpu_tag = f", max_cpu={max_cpu_c:.1f}C" if max_cpu_c is not None else ""
+    if max_cpu_c is not None and max_cpu_c >= 85.0:
+        return "FAIL", f"CPU overheating ({max_cpu_c:.1f}C >= 85C, Thermal Status {th})"
+    if th >= 5:
+        return "FAIL", f"Thermal Status {th} (EMERGENCY/SHUTDOWN{cpu_tag})"
+    if 0 <= th <= 1:
+        return "PASS", f"Thermal Status {th} (cool{cpu_tag})"
+    if th in (2, 3, 4):
+        labels = {
+            2: "moderate",
+            3: "severe/fan-high (normal under DP-In+charging)",
+            4: "skin fan-max (normal under 4K DP-In+charging)",
+        }
+        return "WARN", f"Thermal Status {th} ({labels[th]}{cpu_tag})"
+    return "WARN", f"Thermal status unreadable{cpu_tag}"
+
+
 def run_global_puck_invariants(serial, since_ts=""):
     """Run core hardware/system invariants on the live Puck with exact `logcat -T` scoping."""
     checks = []
@@ -756,6 +776,7 @@ echo "=== XR_HZ ==="
 /data/adb/modules/xreal_60_90_unlock/system/bin/xr-hz status 2>&1 || echo "NO_XR_HZ"
 echo "=== THERMAL ==="
 dumpsys thermalservice 2>/dev/null | grep -m1 "Thermal Status:" || echo "Thermal Status: -1"
+dumpsys thermalservice 2>/dev/null | grep -E "mType=0," | head -n 12 || true
 echo "=== SYSUI ==="
 SYSUI_PID="$(pidof com.android.systemui 2>/dev/null | awk '{{print $1}}' || true)"
 echo "SYSUI_PID=$SYSUI_PID"
@@ -794,19 +815,16 @@ echo "=== CRASHES ==="
     else:
         checks.append({"name": "refresh_rate", "status": "FAIL", "detail": "Unable to read CPM refresh rate"})
 
-    # Parse thermal status
+    # Parse thermal status + CPU die temperatures
     m_th = re.search(r"Thermal Status:\s*(-?\d+)", out)
     th = int(m_th.group(1)) if m_th else -1
+    cpu_vals = [float(v) for v in re.findall(r"mValue=([0-9.]+),\s*mType=0,", out)]
+    max_cpu_c = max(cpu_vals) if cpu_vals else None
     telemetry["thermal_status"] = th
-    if 0 <= th <= 1:
-        checks.append({"name": "thermal_health", "status": "PASS", "detail": f"Thermal Status {th} (cool)"})
-    elif th in (2, 3):
-        label = "moderate" if th == 2 else "severe/fan-high (normal under DP-In+charging)"
-        checks.append({"name": "thermal_health", "status": "WARN", "detail": f"Thermal Status {th} ({label})"})
-    elif th >= 4:
-        checks.append({"name": "thermal_health", "status": "FAIL", "detail": f"Thermal Status {th} (critical thermal limit)"})
-    else:
-        checks.append({"name": "thermal_health", "status": "WARN", "detail": "Thermal status unreadable"})
+    if max_cpu_c is not None:
+        telemetry["max_cpu_c"] = max_cpu_c
+    th_status, th_detail = evaluate_thermal_health(th, max_cpu_c)
+    checks.append({"name": "thermal_health", "status": th_status, "detail": th_detail})
 
     # Parse SystemUI + SpaceFlinger maps
     m_sysui = re.search(r"SYSUI_PID=(\d+)", out)

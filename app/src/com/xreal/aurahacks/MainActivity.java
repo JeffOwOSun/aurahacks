@@ -346,8 +346,8 @@ public class MainActivity extends Activity {
                     refreshStatus();
                 });
         laserModeSwitch = addSwitch(cardLaser,
-                "绝对 3DoF 激光指向模式（实验性 · 默认关闭）",
-                "当前固件鼠标射线由系统 CPM XRMouseDevice 驱动，开启时会自动检测并回退至稳定 200Hz 相对陀螺仪空鼠",
+                "绝对 3DoF 激光指向模式（SpaceFlinger v3.2 AXRIF · Root）",
+                "基于 Puck 200Hz 重力锁定四元数实现 1:1 绝对腕角激光指向；未安装 v3.2 模块时自动安全回退至相对空鼠",
                 Prefs.getBool(this, Prefs.KEY_LASER_MODE, false),
                 (v, checked) -> {
                     if (suppressSwitchEvents) return;
@@ -356,8 +356,8 @@ public class MainActivity extends Activity {
                     refreshStatus();
                 });
         addSwitch(cardLaser,
-                "显示 3D 空间激光束（实验性 · Root）",
-                "配合绝对 3DoF 激光模式渲染 3D 光束（默认关闭）",
+                "显示 3D 空间激光束（SpaceFlinger v3.2 Vulkan · Root）",
+                "配合绝对 3DoF 激光模式渲染 3D 光束（悬停青色 / 拖动紫红 / 重压琥珀）",
                 Prefs.getBool(this, Prefs.KEY_LASER_BEAM, false),
                 (v, checked) -> {
                     Prefs.putBool(this, Prefs.KEY_LASER_BEAM, checked);
@@ -373,8 +373,8 @@ public class MainActivity extends Activity {
 
         LinearLayout cardFov = makeCard(page, "真实光学视野软边界 & 遛狗自动休眠");
         addSwitch(cardFov,
-                "SpaceFlinger 真实光学 FOV 软边界（实验性 · 默认关闭）",
-                "仅当固件走 SpaceFlinger 鼠标管线时生效；平时保持关闭",
+                "SpaceFlinger 真实光学 FOV 软边界（v3.2 AXRIF · Root）",
+                "视野内 100% 世界锁定抗头动抖动；甩过视野边缘即刻丢弃过冲并微震，反向回拉瞬间即等价回中",
                 Prefs.getBool(this, Prefs.KEY_SF_FOV_CLAMP, false),
                 (v, checked) -> {
                     Prefs.putBool(this, Prefs.KEY_SF_FOV_CLAMP, checked);
@@ -606,10 +606,10 @@ public class MainActivity extends Activity {
                     applyHandToggle(checked);
                 });
 
-        LinearLayout fullCard = makeCard(page, "Root + SpaceFlinger v3.1：3D 双手拍手静音开关");
+        LinearLayout fullCard = makeCard(page, "Root + SpaceFlinger v3.2：26 关节 6DoF 双手拍手静音开关");
         addSwitch(fullCard,
-                "启用 3D 双手拍手切换手势静音（默认关闭 · 键盘打字易误触）",
-                "按双手掌心 3D 距离 (<7.8cm ↔ >17.5cm) 判定双击掌；打字时双手靠近分开容易误触发，建议保持关闭并改用控制中心磁贴或上方开关",
+                "启用 6DoF 几何双手拍手静音（平掌相对 + Y-Z 平面 + 指尖对齐 · 默认关闭）",
+                "直读 OpenXR 26 关节完整手骨：校验双掌伸平、左掌朝右 / 右掌朝左处于竖直 Y-Z 接触面、三指平行且指尖贴合，彻底杜绝键盘打字与握持 Puck 误触",
                 Prefs.getBool(this, Prefs.KEY_CLAP_TOGGLE, false),
                 (v, checked) -> {
                     Prefs.putBool(this, Prefs.KEY_CLAP_TOGGLE, checked);
