@@ -66,6 +66,29 @@ Thank you for helping make **XREAL Aura** better for the entire community! Wheth
 
 ---
 
+## Multi-Agent Centralized CI Train & Puck HIL Validation
+
+Maintainers and concurrent coding agents developing multiple mods in parallel use the centralized GitHub PR CI Train (`.github/workflows/ci-train.yml`) backed by a self-hosted macOS ARM64 Hardware-in-the-Loop (HIL) runner (`puck-hil`):
+
+```bash
+# 1. Create an isolated worktree & branch (never edit main directly)
+tools/ci-train worktree my-mod
+
+# 2. Commit on your branch, push, open/update PR, and enqueue onto the train
+tools/ci-train submit --agent "my-agent" --probes "dim,sf"
+
+# 3. Subscribe for the exact landed main commit SHA or ejection report (zero polling)
+tools/ci-train watch --pr <N> --format json
+
+# 4. Inspect live queue & self-hosted runner health anytime
+tools/ci-train status
+```
+
+- **Security**: Only non-fork branches owned by the repository maintainer pass the cloud `gatekeeper` job and run on the self-hosted Mac HIL runner; external fork PRs run strictly in GitHub-hosted cloud CI (`ci.yml`).
+- **Safety Tiers**: `tests/hil/run_hil.py` automatically classifies changes into Tier 0 (offline/docs), Tier 1 (userspace APK/daemon with snapshot + auto-rollback), Tier 2 (`spaceflinger_mods` with active-wear guard), and Tier 3 (`dpin_ultrawide` dry-run only — hardware firmware is never auto-flashed in CI).
+
+---
+
 ## License
 
 By submitting a contribution, you agree that your work will be licensed under the **Apache License 2.0** (matching [LICENSE](LICENSE)).
