@@ -655,13 +655,15 @@ public class MainActivity extends Activity {
 
         addSwitch(secWmHid,
                 "启用 USB HID 直控电脑（/dev/hidg0 · 零第三方软件）",
-                "同一根 USB-C 线挂出原生 USB HID 鼠标/指点设备（Mac/Windows/公司电脑即插即用）。支持隔空捏合点击/拖动、Puck 左右键与滚轮，移出投屏窗口自动恢复眼镜本地控制",
+                "同一根 USB-C 线挂出原生 USB HID 鼠标/指点设备（Mac/Windows/公司电脑即插即用，多屏扩展自动光学锁定当前投屏屏幕；Apple Silicon 首次弹窗点「允许」即可）。支持隔空捏合点击/拖动、Puck 左右键与滚轮，移出投屏窗口自动恢复眼镜本地控制",
                 Prefs.getBool(this, Prefs.KEY_WM_HID_ENABLED, false),
                 (v, checked) -> {
                     Prefs.putBool(this, Prefs.KEY_WM_HID_ENABLED, checked);
                     syncService();
                 });
 
+        LinearLayout wmBtnRow = new LinearLayout(this);
+        wmBtnRow.setOrientation(LinearLayout.HORIZONTAL);
         wmHidModeBtn = makeButton(wmHidModeLabel(Prefs.getInt(this, Prefs.KEY_WM_HID_MODE, 0)), Color.rgb(0, 105, 92));
         wmHidModeBtn.setOnClickListener(v -> {
             int next = (Prefs.getInt(this, Prefs.KEY_WM_HID_MODE, 0) + 1) % 2;
@@ -669,7 +671,21 @@ public class MainActivity extends Activity {
             wmHidModeBtn.setText(wmHidModeLabel(next));
             syncService();
         });
-        addFullButton(secWmHid, wmHidModeBtn);
+        Button wmCalBtn = makeButton("自动锁定当前屏", Color.rgb(21, 101, 192));
+        wmCalBtn.setOnClickListener(v -> {
+            Intent ci = new Intent(this, AuraService.class);
+            ci.setAction(AuraService.ACTION_CAL_WM_HID);
+            startForegroundService(ci);
+            Toast.makeText(this, "正在自动锁定当前投屏屏幕（约 1 秒）…", Toast.LENGTH_SHORT).show();
+        });
+        wmBtnRow.addView(wmHidModeBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.5f));
+        LinearLayout.LayoutParams calLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        calLp.leftMargin = dp(8);
+        wmBtnRow.addView(wmCalBtn, calLp);
+        LinearLayout.LayoutParams wmlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wmlp.topMargin = dp(8);
+        secWmHid.addView(wmBtnRow, wmlp);
 
         LinearLayout secDesk = makeCard(parent, "公司 Mac 虚拟超宽屏 / 多屏（AuraDesk · 零第三方软件）");
         TextView deskHint = new TextView(this);
@@ -842,8 +858,8 @@ public class MainActivity extends Activity {
 
     private String wmHidModeLabel(int mode) {
         return (mode == 0)
-                ? "定位模式：绝对定位（隔空指哪点哪 · 单屏/镜像零校准 · 点此切换）"
-                : "定位模式：相对鼠标（多屏扩展免校准 · 像触摸板一样推光标 · 点此切换）";
+                ? "模式：绝对定位（自动锁当前屏 · 点此切换）"
+                : "模式：相对鼠标（触摸板推光标 · 点此切换）";
     }
 
     private String stabilityShort(int lvl) {
