@@ -218,11 +218,12 @@ jobs:
 
       - name: Shell syntax & ShellCheck
         run: |
-          for s in build_and_install.sh stop_daemon.sh 99_aurahacks.sh kernel_build/*.sh mac_ultrawide/*.sh; do
+          mapfile -t SCRIPTS < <(git ls-files '*.sh')
+          for s in "${SCRIPTS[@]}"; do
             echo "Checking $s"
             bash -n "$s"
           done
-          shellcheck -S error build_and_install.sh stop_daemon.sh 99_aurahacks.sh kernel_build/*.sh mac_ultrawide/*.sh
+          shellcheck -S error "${SCRIPTS[@]}"
 
       - name: Run Python Unit Tests (DP-In, SpaceFlinger, CI Train/HIL)
         run: |
