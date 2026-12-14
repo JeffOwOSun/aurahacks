@@ -27,10 +27,11 @@ jobs:
         run: |
           shellcheck -S error build_and_install.sh stop_daemon.sh 99_aurahacks.sh kernel_build/*.sh mac_ultrawide/*.sh
 
-      - name: Run DP-In Ultrawide & SpaceFlinger Patcher Unit Tests
+      - name: Run DP-In Ultrawide, SpaceFlinger & CI Train Unit Tests
         run: |
           python3 -m unittest discover -s dpin_ultrawide -v
           python3 -m unittest discover -s spaceflinger_mods -v
+          python3 -m unittest discover -s tests/hil -v
 
       - name: Guard against proprietary blobs & hardcoded personal info
         run: |
@@ -42,7 +43,7 @@ jobs:
             exit 1
           fi
           # Refuse hardcoded local macOS home paths or private device info
-          if git grep -nE '/Users/[a-zA-Z0-9._-]+/' -- ':!.github/workflows/ci.yml'; then
+          if git grep -nE '/Users/[a-zA-Z0-9._-]+/' -- ':!.github/workflows/ci.yml' ':!.github/workflows/ci-train.yml'; then
             echo "ERROR: Hardcoded /Users/<name> path found in tracked files!"
             exit 1
           fi

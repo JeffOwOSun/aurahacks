@@ -1,0 +1,491 @@
+#!/usr/bin/env python3
+"""
+tools/ci-train: Centralized GitHub PR Merge Train & Subagent Validation Subscriber.
+
+Usage:
+  tools/ci-train worktree <name> [--from origin/main]
+  tools/ci-train cleanup <name>
+  tools/ci-train submit [--title "..."] [--body "..."] [--probes dim,sf] [--skip-hil] [--disruptive]
+  tools/ci-train watch --pr <N> [--until terminal|hil] [--timeout 900] [--format json|text]
+  tools/ci-train retry --pr <N>
+  tools/ci-train status [--format text|json]
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+
+VERDICT_RE = re.compile(r"<!--\s*ci-train-verdict:(\{.*?\})\s*-->", re.S)
+BAD_TRACKED_EXT_RE = re.compile(r"\.(bin|apk|img|ko|zip|so)$", re.I)
+PERSONAL_PATH_RE = re.compile(r"/Users/[a-zA-Z0-9._-]+/")
+
+
+def git_bin():
+    clt = "/Library/Developer/CommandLineTools/usr/bin/git"
+    return clt if os.path.exists(clt) else "git"
+
+
+def git_env():
+    env = os.environ.copy()
+    if os.path.isdir("/Library/Developer/CommandLineTools"):
+        env.setdefault("DEVELOPER_DIR", "/Library/Developer/CommandLineTools")
+    return env
+
+
+def run(cmd, cwd=None, check=False, capture=True, timeout=120):
+    env = git_env()
+    proc = subprocess.run(
+        cmd,
+        cwd=cwd,
+        env=env,
+        capture_output=capture,
+        text=True,
+        timeout=timeout,
+    )
+    if check and proc.returncode != 0:
+        raise RuntimeError(f"Command failed ({proc.returncode}): {' '.join(cmd)}\n{proc.stderr or proc.stdout}")
+    return proc
+
+
+def repo_root():
+    p = run([git_bin(), "rev-parse", "--show-toplevel"], check=True)
+    return p.stdout.strip()
+
+
+def repo_slug():
+    p = run(["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], check=True)
+    return p.stdout.strip()
+
+
+def events_log_path():
+    ev_dir = os.environ.get("AURA_TRAIN_EVENTS_DIR") or os.path.expanduser("~/.cache/aurahacks-ci-train")
+    return os.path.join(ev_dir, "events.jsonl")
+
+
+def parse_verdict_from_comments(comments):
+    """Return the latest machine-readable ci-train-verdict dict from PR comments, or None."""
+    latest = None
+    for c in comments or []:
+        body = c.get("body") or ""
+        for m in VERDICT_RE.finditer(body):
+            try:
+                latest = json.loads(m.group(1))
+            except json.JSONDecodeError:
+                pass
+    return latest
+
+
+def check_local_hygiene(root, base="origin/main"):
+    """Fast local pre-flight check matching .github/workflows/ci.yml guards."""
+    errors = []
+    # 1. Forbidden binary files in git index
+    ls = run([git_bin(), "ls-files"], cwd=root, check=True)
+    for f in ls.stdout.splitlines():
+        if BAD_TRACKED_EXT_RE.search(f):
+            errors.append(f"Forbidden binary tracked in git: {f}")
+
+    # 2. Hardcoded macOS home paths in diff/tracked files
+    diff_files = run([git_bin(), "diff", "--name-only", f"{base}...HEAD"], cwd=root)
+    files = [f.strip() for f in diff_files.stdout.splitlines() if f.strip()]
+    for f in files:
+        if f in (".github/workflows/ci.yml", ".github/workflows/ci-train.yml", "tools/ci-train"):
+            continue
+        full = os.path.join(root, f)
+        if not os.path.isfile(full):
+            continue
+        try:
+            text = open(full, "r", encoding="utf-8", errors="ignore").read()
+            if PERSONAL_PATH_RE.search(text):
+                errors.append(f"Hardcoded /Users/<name>/ path found in {f}")
+        except OSError:
+            pass
+        if f.endswith(".sh"):
+            chk = run(["bash", "-n", full], cwd=root)
+            if chk.returncode != 0:
+                errors.append(f"bash -n syntax error in {f}: {chk.stderr.strip()}")
+    return errors, files
+
+
+def cmd_worktree(args):
+    root = repo_root()
+    parent = os.path.dirname(root)
+    safe = re.sub(r"[^a-zA-Z0-9._-]+", "-", args.name.strip()).strip("-")
+    if not safe:
+        sys.exit("Invalid worktree name")
+    branch = args.branch or f"mod/{safe}"
+    wt_path = os.path.join(parent, f"aurahacks-wt-{safe}")
+    run([git_bin(), "fetch", "origin", "main"], cwd=root, check=True)
+    if os.path.exists(wt_path):
+        out = {"worktree_path": wt_path, "branch": branch, "created": False}
+    else:
+        # Reuse existing branch if present, else branch off --from
+        chk = run([git_bin(), "show-ref", "--verify", f"refs/heads/{branch}"], cwd=root)
+        if chk.returncode == 0:
+            run([git_bin(), "worktree", "add", wt_path, branch], cwd=root, check=True)
+        else:
+            run([git_bin(), "worktree", "add", "-b", branch, wt_path, args.start_point], cwd=root, check=True)
+        out = {"worktree_path": wt_path, "branch": branch, "created": True}
+    print(json.dumps(out, indent=2))
+
+
+def cmd_cleanup(args):
+    root = repo_root()
+    parent = os.path.dirname(root)
+    safe = re.sub(r"[^a-zA-Z0-9._-]+", "-", args.name.strip()).strip("-")
+    wt_path = os.path.join(parent, f"aurahacks-wt-{safe}")
+    if os.path.exists(wt_path):
+        run([git_bin(), "worktree", "remove", "--force", wt_path], cwd=root, check=True)
+        print(json.dumps({"removed": wt_path}))
+    else:
+        print(json.dumps({"removed": None, "note": "worktree does not exist"}))
+
+
+def cmd_submit(args):
+    root = repo_root()
+    branch = run([git_bin(), "rev-parse", "--abbrev-ref", "HEAD"], cwd=root, check=True).stdout.strip()
+    if branch in ("main", "HEAD"):
+        sys.exit("ERROR: Never submit directly from 'main' or detached HEAD. Create a worktree/branch with `tools/ci-train worktree <name>`.")
+
+    dirty = run([git_bin(), "status", "--porcelain"], cwd=root, check=True).stdout.strip()
+    if dirty and not args.allow_dirty:
+        sys.exit(f"ERROR: Working tree has uncommitted changes. Commit first before submitting:\n{dirty}")
+
+    run([git_bin(), "fetch", "origin", args.base], cwd=root, check=True)
+    errors, changed_files = check_local_hygiene(root, base=f"origin/{args.base}")
+    if errors:
+        sys.exit("ERROR: Local pre-flight hygiene failed:\n  - " + "\n  - ".join(errors))
+
+    head_sha = run([git_bin(), "rev-parse", "HEAD"], cwd=root, check=True).stdout.strip()
+    run([git_bin(), "push", "-u", "origin", branch], cwd=root, check=True)
+
+    slug = repo_slug()
+    # Check if an open PR already exists for this branch
+    existing = run(
+        ["gh", "pr", "list", "--repo", slug, "--head", branch, "--state", "open", "--json", "number,url"],
+        cwd=root,
+        check=True,
+    )
+    prs = json.loads(existing.stdout or "[]")
+
+    meta = {
+        "agent": args.agent or os.environ.get("AURA_AGENT_ID", "subagent"),
+        "probes": [p.strip() for p in args.probes.split(",") if p.strip()],
+        "submitted_sha": head_sha,
+        "submitted_at": datetime.now(timezone.utc).isoformat(),
+    }
+    meta_comment = f"<!-- ci-train-meta:{json.dumps(meta, separators=(',', ':'))} -->"
+
+    if prs:
+        pr_num = prs[0]["number"]
+        pr_url = prs[0]["url"]
+        # Refresh metadata if requested
+        if args.body or args.probes:
+            cur = run(["gh", "pr", "view", str(pr_num), "--repo", slug, "--json", "body", "--jq", ".body"], cwd=root, check=True).stdout
+            cleaned = re.sub(r"<!--\s*ci-train-meta:\{.*?\}\s*-->", "", cur, flags=re.S).strip()
+            new_body = (args.body or cleaned) + "\n\n" + meta_comment
+            run(["gh", "pr", "edit", str(pr_num), "--repo", slug, "--body", new_body], cwd=root, check=True)
+    else:
+        subject = args.title or run([git_bin(), "log", "-1", "--pretty=%s"], cwd=root, check=True).stdout.strip()
+        body_lines = [
+            args.body or f"Automated submission from `{branch}` (`{head_sha[:10]}`).",
+            "",
+            f"- **Agent**: `{meta['agent']}`",
+            f"- **Changed files**: {len(changed_files)}",
+            f"- **Requested HIL probes**: `{','.join(meta['probes']) or 'auto'}`",
+            "",
+            meta_comment,
+        ]
+        created = run(
+            [
+                "gh", "pr", "create",
+                "--repo", slug,
+                "--base", args.base,
+                "--head", branch,
+                "--title", subject,
+                "--body", "\n".join(body_lines),
+            ],
+            cwd=root,
+            check=True,
+        )
+        pr_url = created.stdout.strip().splitlines()[-1]
+        m = re.search(r"/pull/(\d+)", pr_url)
+        pr_num = int(m.group(1)) if m else 0
+
+    # Clear stale train labels and enqueue
+    run(["gh", "pr", "edit", str(pr_num), "--repo", slug, "--remove-label", "train:ejected"], cwd=root)
+    add_labels = ["train:queued"]
+    if args.skip_hil:
+        add_labels.append("hil:skip")
+    if args.disruptive:
+        add_labels.append("hil:disruptive")
+    for lbl in add_labels:
+        run(["gh", "pr", "edit", str(pr_num), "--repo", slug, "--add-label", lbl], cwd=root, check=True)
+
+    result = {
+        "status": "QUEUED",
+        "pr": pr_num,
+        "url": pr_url,
+        "branch": branch,
+        "head_sha": head_sha,
+        "labels": add_labels,
+        "changed_files": changed_files,
+        "watch_cmd": f"tools/ci-train watch --pr {pr_num} --format json",
+    }
+    print(json.dumps(result, indent=2))
+
+
+def cmd_retry(args):
+    slug = repo_slug()
+    run(["gh", "pr", "edit", str(args.pr), "--repo", slug, "--remove-label", "train:ejected"])
+    run(["gh", "pr", "edit", str(args.pr), "--repo", slug, "--remove-label", "train:running"])
+    run(["gh", "pr", "edit", str(args.pr), "--repo", slug, "--add-label", "train:queued"], check=True)
+    run(["gh", "workflow", "run", "ci-train.yml", "--repo", slug, "-f", f"pr_number={args.pr}"])
+    print(json.dumps({"status": "REQUEUED", "pr": args.pr}))
+
+
+def fetch_pr_snapshot(slug, pr_num):
+    p = run(
+        [
+            "gh", "pr", "view", str(pr_num),
+            "--repo", slug,
+            "--json", "number,url,state,title,headRefName,headRefOid,mergeStateStatus,mergedAt,mergeCommit,labels,comments",
+        ],
+        timeout=25,
+    )
+    if p.returncode != 0:
+        return None
+    return json.loads(p.stdout)
+
+
+def has_active_train_run(slug):
+    p = run(
+        ["gh", "run", "list", "--repo", slug, "--workflow", "ci-train.yml", "--limit", "5", "--json", "status,databaseId"],
+        timeout=20,
+    )
+    if p.returncode != 0:
+        return True
+    runs = json.loads(p.stdout or "[]")
+    return any(r.get("status") in ("queued", "in_progress", "waiting", "pending") for r in runs)
+
+
+def read_new_local_events(path, offset):
+    if not os.path.exists(path):
+        return [], offset
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            f.seek(offset)
+            data = f.read()
+            new_off = f.tell()
+        evs = []
+        for line in data.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                evs.append(json.loads(line))
+            except json.JSONDecodeError:
+                pass
+        return evs, new_off
+    except OSError:
+        return [], offset
+
+
+def cmd_watch(args):
+    slug = repo_slug()
+    pr_num = args.pr
+    deadline = time.time() + args.timeout
+    ev_path = events_log_path()
+    ev_offset = os.path.getsize(ev_path) if os.path.exists(ev_path) else 0
+    queued_since = None
+    kicked = False
+    last_state_str = ""
+
+    while time.time() < deadline:
+        # 1. Check instant local runner events first (sub-second wakeup!)
+        local_evs, ev_offset = read_new_local_events(ev_path, ev_offset)
+        for ev in local_evs:
+            if str(ev.get("pr")) == str(pr_num) and args.until == "hil":
+                out = {
+                    "status": ev.get("type"),
+                    "pr": pr_num,
+                    "head_sha": ev.get("sha"),
+                    "hil_overall": ev.get("overall"),
+                    "tier": ev.get("tier"),
+                    "puck_serial": ev.get("puck_serial"),
+                }
+                print(json.dumps(out, indent=2) if args.format == "json" else f"PR #{pr_num}: {out}")
+                sys.exit(0 if ev.get("overall") != "FAIL" else 2)
+
+        # 2. Query GitHub PR authoritative state
+        snap = fetch_pr_snapshot(slug, pr_num)
+        if snap:
+            labels = {l["name"] for l in snap.get("labels") or []}
+            state = snap.get("state")
+            verdict = parse_verdict_from_comments(snap.get("comments"))
+            head_sha = snap.get("headRefOid", "")
+            merge_commit = (snap.get("mergeCommit") or {}).get("oid")
+
+            # Terminal: MERGED / LANDED
+            if state == "MERGED" or "train:landed" in labels:
+                out = {
+                    "status": "LANDED",
+                    "pr": pr_num,
+                    "url": snap.get("url"),
+                    "branch": snap.get("headRefName"),
+                    "head_sha": head_sha,
+                    "main_sha": merge_commit or (verdict or {}).get("main_sha"),
+                    "merged_at": snap.get("mergedAt"),
+                    "run_url": (verdict or {}).get("run_url"),
+                    "verdict": verdict,
+                }
+                if args.format == "json":
+                    print(json.dumps(out, indent=2))
+                else:
+                    print(f"✅ LANDED PR #{pr_num} -> main@{out['main_sha']} ({out['url']})")
+                sys.exit(0)
+
+            # Terminal: EJECTED (only if verdict matches current head_sha or train:ejected label is set and not re-queued)
+            if "train:ejected" in labels and "train:queued" not in labels and "train:running" not in labels:
+                v_status = (verdict or {}).get("status", "EJECTED")
+                out = {
+                    "status": v_status,
+                    "pr": pr_num,
+                    "url": snap.get("url"),
+                    "branch": snap.get("headRefName"),
+                    "head_sha": head_sha,
+                    "main_sha": None,
+                    "reason": (verdict or {}).get("reason", "Validation failed; inspect run_url"),
+                    "failed_jobs": (verdict or {}).get("failed_jobs", []),
+                    "run_url": (verdict or {}).get("run_url"),
+                    "verdict": verdict,
+                }
+                if args.format == "json":
+                    print(json.dumps(out, indent=2))
+                else:
+                    print(f"❌ {v_status} PR #{pr_num}: {out['reason']} ({out['run_url']})")
+                sys.exit(2)
+
+            if state == "CLOSED":
+                out = {"status": "CLOSED", "pr": pr_num, "url": snap.get("url"), "head_sha": head_sha, "main_sha": None}
+                print(json.dumps(out, indent=2) if args.format == "json" else f"CLOSED PR #{pr_num}")
+                sys.exit(2)
+
+            # Safety net: if stuck in train:queued with no active workflow run for >25s, kick dispatch
+            if "train:queued" in labels and "train:running" not in labels:
+                if queued_since is None:
+                    queued_since = time.time()
+                elif not kicked and (time.time() - queued_since) >= 25.0:
+                    if not has_active_train_run(slug):
+                        run(["gh", "workflow", "run", "ci-train.yml", "--repo", slug, "-f", f"pr_number={pr_num}"])
+                        kicked = True
+            else:
+                queued_since = None
+
+            cur_str = f"state={state} labels={sorted(labels)}"
+            if args.format == "text" and cur_str != last_state_str:
+                print(f"[{datetime.now().strftime('%H:%M:%S')}] PR #{pr_num}: {cur_str}", flush=True)
+                last_state_str = cur_str
+
+        # Sleep in short slices to catch local events quickly without spinning CPU
+        slice_end = min(deadline, time.time() + args.poll)
+        while time.time() < slice_end:
+            time.sleep(min(1.0, max(0.1, slice_end - time.time())))
+            if os.path.exists(ev_path) and os.path.getsize(ev_path) > ev_offset:
+                break
+
+    out = {"status": "TIMEOUT", "pr": pr_num, "timeout_sec": args.timeout}
+    print(json.dumps(out, indent=2) if args.format == "json" else f"⏱️ TIMEOUT waiting for PR #{pr_num}")
+    sys.exit(3)
+
+
+def cmd_status(args):
+    slug = repo_slug()
+    runners_raw = run(["gh", "api", f"repos/{slug}/actions/runners", "--jq", ".runners"], timeout=15)
+    runners = json.loads(runners_raw.stdout or "[]") if runners_raw.returncode == 0 else []
+
+    queued = json.loads(
+        run(["gh", "pr", "list", "--repo", slug, "--state", "open", "--label", "train:queued", "--json", "number,title,headRefName,createdAt"], check=True).stdout or "[]"
+    )
+    running = json.loads(
+        run(["gh", "pr", "list", "--repo", slug, "--state", "open", "--label", "train:running", "--json", "number,title,headRefName"], check=True).stdout or "[]"
+    )
+    recent = json.loads(
+        run(["gh", "run", "list", "--repo", slug, "--workflow", "ci-train.yml", "--limit", "5", "--json", "databaseId,status,conclusion,displayTitle,createdAt,url"], timeout=15).stdout or "[]"
+    )
+    payload = {
+        "repo": slug,
+        "runners": [{"name": r["name"], "status": r["status"], "busy": r["busy"], "labels": [l["name"] for l in r["labels"]]} for r in runners],
+        "running_prs": running,
+        "queued_prs": sorted(queued, key=lambda x: x["number"]),
+        "recent_runs": recent,
+    }
+    if args.format == "json":
+        print(json.dumps(payload, indent=2))
+        return
+    print(f"=== AuraHacks CI Train ({slug}) ===")
+    for r in payload["runners"]:
+        print(f"Runner  : {r['name']} [{r['status']}{', busy' if r['busy'] else ''}] labels={','.join(r['labels'])}")
+    print(f"Running : {len(running)} PR(s)")
+    for pr in running:
+        print(f"  🚂 #{pr['number']} ({pr['headRefName']}) {pr['title']}")
+    print(f"Queued  : {len(queued)} PR(s)")
+    for pr in payload["queued_prs"]:
+        print(f"  🕒 #{pr['number']} ({pr['headRefName']}) {pr['title']}")
+    if recent:
+        print("Recent runs:")
+        for rr in recent:
+            print(f"  - [{rr['status']}/{rr.get('conclusion') or '-'}] {rr['displayTitle']} ({rr['url']})")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="AuraHacks Centralized CI Train CLI")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p_wt = sub.add_parser("worktree", help="Create isolated git worktree & branch for a subagent")
+    p_wt.add_argument("name", help="Short mod/task slug (e.g. dimming-hud, usb-hid)")
+    p_wt.add_argument("--branch", default=None, help="Optional custom branch name (default mod/<name>)")
+    p_wt.add_argument("--from", dest="start_point", default="origin/main", help="Base ref (default origin/main)")
+    p_wt.set_defaults(func=cmd_worktree)
+
+    p_cl = sub.add_parser("cleanup", help="Remove a finished git worktree")
+    p_cl.add_argument("name", help="Worktree slug used with `worktree`")
+    p_cl.set_defaults(func=cmd_cleanup)
+
+    p_sub = sub.add_parser("submit", help="Pre-check, push branch, open/update PR, and enqueue on CI Train")
+    p_sub.add_argument("--title", default="", help="PR title (defaults to latest commit subject)")
+    p_sub.add_argument("--body", default="", help="PR description")
+    p_sub.add_argument("--agent", default="", help="Submitting agent role/ID")
+    p_sub.add_argument("--probes", default="", help="Comma-separated HIL probes (dim,sf,audio,usbhid,dpin)")
+    p_sub.add_argument("--base", default="main", help="Base branch (default main)")
+    p_sub.add_argument("--skip-hil", action="store_true", help="Offline CI only (adds hil:skip)")
+    p_sub.add_argument("--disruptive", action="store_true", help="Allow Tier 2 SystemUI restart even while worn")
+    p_sub.add_argument("--allow-dirty", action="store_true", help="Allow uncommitted files in worktree")
+    p_sub.set_defaults(func=cmd_submit)
+
+    p_w = sub.add_parser("watch", help="Subscribe to PR train validation & main merge commit")
+    p_w.add_argument("--pr", type=int, required=True, help="GitHub PR number")
+    p_w.add_argument("--until", choices=("terminal", "hil"), default="terminal", help="Wait for LANDED/EJECTED or HIL finish")
+    p_w.add_argument("--timeout", type=int, default=900, help="Timeout in seconds (default 900)")
+    p_w.add_argument("--poll", type=float, default=6.0, help="GitHub API poll interval in seconds (default 6)")
+    p_w.add_argument("--format", choices=("json", "text"), default="json", help="Output format")
+    p_w.set_defaults(func=cmd_watch)
+
+    p_r = sub.add_parser("retry", help="Re-enqueue an ejected PR after pushing fixes")
+    p_r.add_argument("--pr", type=int, required=True, help="GitHub PR number")
+    p_r.set_defaults(func=cmd_retry)
+
+    p_st = sub.add_parser("status", help="Show live CI train queue and self-hosted runner health")
+    p_st.add_argument("--format", choices=("text", "json"), default="text")
+    p_st.set_defaults(func=cmd_status)
+
+    args = ap.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
