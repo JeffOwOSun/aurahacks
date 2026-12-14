@@ -387,7 +387,7 @@ static bool detect_sf_laser_udp_bound(void) {
     return found;
 }
 
-static bool detect_sf_fov_hook_active(void) {
+static int detect_sf_mod_version(void) {
     bool mounted = false;
     FILE *fp = fopen("/proc/mounts", "r");
     if (fp) {
@@ -400,9 +400,9 @@ static bool detect_sf_fov_hook_active(void) {
         }
         fclose(fp);
     }
-    if (!mounted) return false;
+    if (!mounted) return 0;
     FILE *mp = fopen("/data/adb/modules/xreal_spaceflinger_mods/module.prop", "r");
-    if (!mp) return false;
+    if (!mp) return 0;
     int vcode = 0;
     char line[256];
     while (fgets(line, sizeof(line), mp)) {
@@ -412,7 +412,18 @@ static bool detect_sf_fov_hook_active(void) {
         }
     }
     fclose(mp);
-    return vcode >= 300;
+    return vcode;
+}
+
+static bool detect_sf_fov_hook_active(void) {
+    return detect_sf_mod_version() >= 300;
+}
+
+static bool detect_sf_laser_capable(void) {
+    // SpaceFlinger v3.2+ (versionCode >= 320) hooks AXRIF directly and binds UDP 19839
+    // on the first OpenXR frame once the glasses turn ON. Accept v3.2+ even while the
+    // display is asleep at boot/restart so laser_mode=1 is never downgraded to 0!
+    return detect_sf_laser_udp_bound() || (detect_sf_mod_version() >= 320);
 }
 
 static void panel_prop_set(const char *key, const char *val);
@@ -3895,8 +3906,8 @@ static void handle_client_command(const char *line) {
                 send_touch_overlay_frame(now_ms(), true);
             } else if (strcmp(key, "laser_mode") == 0) {
                 int req = (int)val != 0 ? 1 : 0;
-                if (req && !detect_sf_laser_udp_bound()) {
-                    fprintf(stderr, "[aura_inputd] laser_mode requested but UDP 19839 unbound (CPM XRMouseDevice active) -> forcing relative gyro Air Mouse\n");
+                if (req && !detect_sf_laser_capable()) {
+                    fprintf(stderr, "[aura_inputd] laser_mode requested but SpaceFlinger v3.2+ AXRIF hook not active -> disabling laser_mode\n");
                     g_cfg.laser_mode = 0;
                     g_cfg.laser_beam = 0;
                     send_laser_pose_udp(0.0f, 0.0f, false, false);
@@ -4063,7 +4074,7 @@ int main(void) {
 
     g_lra_fd = find_lra_haptics_device();
     g_sf_fov_hook_active = detect_sf_fov_hook_active();
-    if (g_cfg.laser_mode && !detect_sf_laser_udp_bound()) {
+    if (g_cfg.laser_mode && !detect_sf_laser_capable()) {
         g_cfg.laser_mode = 0;
         g_cfg.laser_beam = 0;
     }

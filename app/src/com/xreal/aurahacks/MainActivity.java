@@ -212,8 +212,8 @@ public class MainActivity extends Activity {
     }
 
     private void runOneTimeMigrations() {
-        if (!Prefs.getBool(this, "migrated_v3_3_laser_default", false)) {
-            Prefs.putBool(this, "migrated_v3_3_laser_default", true);
+        if (!Prefs.getBool(this, "migrated_v3_3_2_laser_default", false)) {
+            Prefs.putBool(this, "migrated_v3_3_2_laser_default", true);
             Prefs.putBool(this, Prefs.KEY_SHOW_BOUNDS, false);
             Prefs.putBool(this, Prefs.KEY_INPUT_V2, true);
             Prefs.putBool(this, Prefs.KEY_RIGHT_HANDED, true);

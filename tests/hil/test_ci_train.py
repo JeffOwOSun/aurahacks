@@ -235,6 +235,15 @@ class TestVerdictWorkflowAndEventPubSub(unittest.TestCase):
         ok, st, _ = run_hil.evaluate_input_pipeline_state(1, 1, 0, 0)
         self.assertTrue(ok)
         self.assertEqual(st, "PASS")
+        # Glasses OFF-head after restart: laser_mode=1 with SF v3.2+ mounted -> PASS (binds on wake)
+        ok, st, det = run_hil.evaluate_input_pipeline_state(1, 0, 0, 0, glasses_on=False, sf_laser_capable=True)
+        self.assertTrue(ok)
+        self.assertEqual(st, "PASS")
+        self.assertIn("sf_v3.2+_armed", det)
+        # Glasses OFF-head WITHOUT SF v3.2+ mounted -> FAIL!
+        ok, st, _ = run_hil.evaluate_input_pipeline_state(1, 0, 0, 0, glasses_on=False, sf_laser_capable=False)
+        self.assertFalse(ok)
+        self.assertEqual(st, "FAIL")
 
     def test_uinput_silence_catches_synthetic_plus_minus_one_spam_but_allows_human_motion(self):
         # Quiet idle -> PASS
