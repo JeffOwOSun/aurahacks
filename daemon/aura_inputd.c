@@ -2323,7 +2323,7 @@ static void send_wm_hid_status(void) {
     send_client_line(out);
 }
 
-static bool write_hidg_report(const uint8_t rep[8]) {
+static bool write_hidg_report_ex(const uint8_t rep[8], int max_wait_ms) {
     pthread_mutex_lock(&g_hidg_mu);
     if (g_hidg_fd < 0) {
         g_hidg_fd = open("/dev/hidg0", O_WRONLY | O_NONBLOCK);
@@ -2332,24 +2332,49 @@ static bool write_hidg_report(const uint8_t rep[8]) {
             return false;
         }
     }
-    ssize_t w = write(g_hidg_fd, rep, 8);
-    if (w < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+    int64_t deadline = (max_wait_ms > 0) ? (now_ms() + max_wait_ms) : 0;
+    for (;;) {
+        ssize_t w = write(g_hidg_fd, rep, 8);
+        if (w == 8) {
+            pthread_mutex_unlock(&g_hidg_mu);
+            return true;
+        }
+        if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            if (max_wait_ms <= 0) {
+                pthread_mutex_unlock(&g_hidg_mu);
+                return false;
+            }
+            int64_t rem = deadline - now_ms();
+            if (rem <= 0) {
+                pthread_mutex_unlock(&g_hidg_mu);
+                return false;
+            }
+            struct pollfd pfd = { .fd = g_hidg_fd, .events = POLLOUT, .revents = 0 };
+            int pr = poll(&pfd, 1, (int)rem);
+            if (pr <= 0 || (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))) {
+                pthread_mutex_unlock(&g_hidg_mu);
+                return false;
+            }
+            continue;
+        }
         // ESHUTDOWN when cable unplugged or awaiting host enumeration; close & retry next event
         close(g_hidg_fd);
         g_hidg_fd = -1;
         pthread_mutex_unlock(&g_hidg_mu);
         return false;
     }
-    pthread_mutex_unlock(&g_hidg_mu);
-    return (w == 8);
+}
+
+static bool write_hidg_report(const uint8_t rep[8]) {
+    return write_hidg_report_ex(rep, 0);
 }
 
 static void wm_hid_emit_right_click(void) {
     uint8_t down[8] = { 2, 0x02u, 0, 0, 0, 0, 0, 0 };
     uint8_t up[8]   = { 2, 0x00u, 0, 0, 0, 0, 0, 0 };
-    write_hidg_report(down);
+    write_hidg_report_ex(down, 30);
     usleep(36000);
-    write_hidg_report(up);
+    write_hidg_report_ex(up, 30);
     g_wm_last_btns = 0;
     g_wm_last_pkt_ms = now_ms();
 }
@@ -2359,7 +2384,7 @@ static void wm_hid_emit_scroll(int sv, int sh, int64_t now) {
         2, g_wm_last_btns, 0, 0, 0, 0,
         (uint8_t)(int8_t)sv, (uint8_t)(int8_t)sh
     };
-    write_hidg_report(rep);
+    write_hidg_report_ex(rep, 20);
     g_wm_last_direct_scroll_ms = now;
 }
 
@@ -2444,14 +2469,15 @@ static void handle_wm_udp_packet(const WmInputPacket *pkt, int64_t now) {
                     pkt->hit_x, pkt->hit_y, ox, oy, ww, wh, u, v, mx, my, btns);
         }
         wrote = write_hidg_report(rep);
-        // Collection 2 (Report ID 2): Emit buttons & scroll cleanly so macOS delivers 100% of clicks!
+        // Collection 2 (Report ID 2): Wait up to 30ms for f_hid POLLOUT after Report ID 1
+        // so Linux f_hid's single in-flight USB request NEVER drops a click/release with EAGAIN!
         if (btns != prev_btns || sv != 0 || sh != 0) {
             uint8_t rep2[8] = {
                 2, btns, 0, 0, 0, 0,
                 (uint8_t)(int8_t)sv, (uint8_t)(int8_t)sh
             };
-            bool wrote2 = write_hidg_report(rep2);
-            wrote = wrote && wrote2;
+            bool wrote2 = write_hidg_report_ex(rep2, (btns != prev_btns) ? 30 : 15);
+            wrote = wrote2;
         }
     } else {
         // Collection 2 (Report ID 2): Relative Mouse + Buttons + Scroll
@@ -2475,7 +2501,7 @@ static void handle_wm_udp_packet(const WmInputPacket *pkt, int64_t now) {
         rep[5] = (uint8_t)((dy >> 8) & 0xFF);
         rep[6] = (uint8_t)(int8_t)sv;
         rep[7] = (uint8_t)(int8_t)sh;
-        wrote = write_hidg_report(rep);
+        wrote = write_hidg_report_ex(rep, (btns != prev_btns) ? 30 : 0);
     }
 
     g_wm_last_btns = btns;
@@ -2503,7 +2529,7 @@ static void tick_wm_hid_watchdog(int64_t now) {
         // Safety auto-release always via Report ID 2 (button collection)
         uint8_t rep[8] = { 2, 0, 0, 0, 0, 0, 0, 0 };
         g_wm_last_btns = 0;
-        write_hidg_report(rep);
+        write_hidg_report_ex(rep, 30);
     }
 }
 
@@ -4475,7 +4501,7 @@ static void handle_client_command(const char *line) {
             if (g_wm_last_btns != 0) {
                 uint8_t zero[8] = { 2, 0, 0, 0, 0, 0, 0, 0 };
                 g_wm_last_btns = 0;
-                write_hidg_report(zero);
+                write_hidg_report_ex(zero, 30);
             }
         }
         trigger_panel_worker(false, false);
