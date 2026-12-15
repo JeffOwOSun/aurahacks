@@ -91,14 +91,14 @@ tramp_defs = re.findall(r'X\((SF_TRAMP_\w+),\s*(\w+),\s*"([^"]+)",\s*([01]),\s*(
 hook_defs  = re.findall(r'X\((SF_HOOK_\w+),\s*"([^"]+)",\s*(\w+),\s*(SF_PLUGIN_\w+)\)', mh)
 exp_total_tramps = len(tramp_defs)
 exp_total_hooks  = len(hook_defs)
-assert exp_total_tramps == 57, f"Expected 57 tramp defs, got {exp_total_tramps}"
+assert exp_total_tramps == 58, f"Expected 58 tramp defs, got {exp_total_tramps}"
 assert exp_total_hooks == 20, f"Expected 20 hook defs, got {exp_total_hooks}"
 
 hdr_vals = struct.unpack_from(f"<8I{exp_total_hooks}I", hooks_raw, 0)
 magic, ver, bss_delta, cave_alloc, tramp_off, num_tramps, num_entries, blob_sz = hdr_vals[:8]
 entry_offs = hdr_vals[8:8 + exp_total_hooks]
 assert magic == 0x34504653 and ver == 4
-assert cave_alloc == 0x8000, f"Expected 32KB cave_alloc_size (0x8000), got {cave_alloc:#x}"
+assert cave_alloc == 0xC000, f"Expected 48KB cave_alloc_size (0xC000), got {cave_alloc:#x}"
 assert num_tramps == exp_total_tramps and num_entries == exp_total_hooks and blob_sz == len(hooks_raw)
 
 O5_EXPECTED_HOOK_VAS = [
@@ -166,8 +166,8 @@ for key, path in [("o5", o5_in), ("dec", dec_in)]:
 
 MODE_EXPECT = {
     "curved":       (1, 40, 11, 11, 16, "ok",       "disabled"),
-    "input":        (2, 29,  9,  5,  9, "disabled", "ok"),
-    "curved,input": (3, 57, 20, 16, 25, "ok",       "ok"),
+    "input":        (2, 30,  9,  5,  9, "disabled", "ok"),
+    "curved,input": (3, 58, 20, 16, 25, "ok",       "ok"),
 }
 
 for bkey, blabel in [("o5", "Old O5"), ("dec", "Dec 14 OTA")]:
@@ -333,7 +333,7 @@ for key in ("o5", "dec"):
     with open(f"{w}/{key}_fb_input.json") as f:
         d = json.load(f)
     assert d["status"] == "partial" and d["active"] == "input"
-    assert d["callees_resolved"] == 29 and d["hooks_patched"] == 9 and d["abi_checks"] == 5
+    assert d["callees_resolved"] == 30 and d["hooks_patched"] == 9 and d["abi_checks"] == 5
     assert d["curved"]["status"] == "failed" and "HighlightVisual+0x4ec" in d["curved"]["reason"]
     assert d["input"]["status"] == "ok" and d["input"]["hooks_patched"] == 9 and d["input"]["abi_checks_passed"] is True
     assert os.path.exists(f"{w}/{key}_fb_input.so")
@@ -350,7 +350,7 @@ for key in ("o5", "dec"):
         d = json.load(f)
     assert d["status"] == "failed" and d["curved"]["status"] == "failed" and d["input"]["status"] == "failed"
 
-    print(f"  [PASS] {key.upper():3s} single-plugin fallback: curved-drift->input (9 hooks/29 tramps), input-drift->curved (11 hooks/40 tramps), both->fail-closed")
+    print(f"  [PASS] {key.upper():3s} single-plugin fallback: curved-drift->input (9 hooks/30 tramps), input-drift->curved (11 hooks/40 tramps), both->fail-closed")
 PY
 
 # Verify suite/post-fs-data.sh's exact sed JSON parsers work on our JSON output
@@ -389,11 +389,11 @@ grep -q '"already_patched:' "$TMP_WORK/dbl34.json"
 echo "  [PASS] Double-patch refusal (v3.4)"
 
 "$PATCHER" sf --in "$TMP_WORK/dec_stripped.so" --hooks "$HOOKS_BIN" --out "$TMP_WORK/dec_stripped_out.so" --json-out "$TMP_WORK/dec_stripped.json" >/dev/null
-grep -q '"callees_resolved":57,"hooks_patched":20,"abi_checks":16,"abi_checks_passed":true' "$TMP_WORK/dec_stripped.json"
-echo "  [PASS] Section-stripped ELF PT_DYNAMIC fallback (57/57 callees, 20/20 hooks, 16/16 ABI)"
+grep -q '"callees_resolved":58,"hooks_patched":20,"abi_checks":16,"abi_checks_passed":true' "$TMP_WORK/dec_stripped.json"
+echo "  [PASS] Section-stripped ELF PT_DYNAMIC fallback (58/58 callees, 20/20 hooks, 16/16 ABI)"
 
 "$PATCHER" sf --in "$TMP_WORK/dec_absl_future.so" --hooks "$HOOKS_BIN" --out "$TMP_WORK/dec_absl_future_out.so" --json-out "$TMP_WORK/dec_absl_future.json" >/dev/null
-grep -q '"callees_resolved":57,"hooks_patched":20,"abi_checks":16,"abi_checks_passed":true' "$TMP_WORK/dec_absl_future.json"
+grep -q '"callees_resolved":58,"hooks_patched":20,"abi_checks":16,"abi_checks_passed":true' "$TMP_WORK/dec_absl_future.json"
 echo "  [PASS] Future Abseil lts_20260601 wildcard resolution"
 
 echo "=== [7/7] Unified 'aurahacks-patcher all --modules ...' + Fail-Closed Isolation ==="

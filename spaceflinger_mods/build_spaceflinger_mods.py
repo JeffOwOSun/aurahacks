@@ -668,11 +668,11 @@ assert len(SF_HOOKS_BLOB) == 17564
 # v4.0 Position-Independent Code (PIC) ABI constants (must match sf_pic_manifest.h)
 SF_PIC_MAGIC = 0x34504653          # "SFP4" in little-endian bytes
 SF_PIC_VERSION = 4
-SF_PIC_BSS_DELTA = 0x2000          # 8 KB: cave_va - bss_va (both 4KB-aligned)
-SF_PIC_CAVE_ALLOC_SIZE = 0x8000    # 32 KB RX PT_LOAD allocation
+SF_PIC_BSS_DELTA = 0x4000          # 16 KB: cave_va - bss_va (both 4KB-aligned)
+SF_PIC_CAVE_ALLOC_SIZE = 0xC000    # 48 KB RX PT_LOAD allocation
 SF_PIC_HEADER_SIZE = 0x80          # 128 bytes
 SF_PIC_TRAMP_OFFSET = 0x80         # byte offset of .text.plt_tramp from cave_va
-SF_PIC_NUM_TRAMPS = 57             # 54 PLTs + fn_panel_update_mesh_all + fn_follow_create_globals + fn_reform_propose_local_trs
+SF_PIC_NUM_TRAMPS = 58             # 55 PLTs + fn_panel_update_mesh_all + fn_follow_create_globals + fn_reform_propose_local_trs
 SF_PIC_NUM_ENTRIES = 20            # All 20 hook sites
 SF_PIC_LINK_V_CAVE = 0x100000      # Dummy page-aligned base VA for PIC linking
 SF_PIC_BTI_C_INSN = 0xD503245F     # `bti c`
@@ -740,6 +740,7 @@ SF_PIC_TRAMP_PLUGINS = (
     SF_PLUGIN_CURVED,  # 54 fn_reform_propose_local_trs
     SF_PLUGIN_CURVED,  # 55 plt_reform_set_pose
     SF_PLUGIN_CURVED,  # 56 plt_compute_ray_depth
+    SF_PLUGIN_INPUT,   # 57 plt_node_set_enabled
 )
 assert len(SF_PIC_TRAMP_PLUGINS) == SF_PIC_NUM_TRAMPS
 
@@ -825,6 +826,7 @@ SF_PIC_TRAMP_C_SYMBOLS = (
     "fn_reform_propose_local_trs",
     "plt_reform_set_pose",
     "plt_compute_ray_depth",
+    "plt_node_set_enabled",
 )
 assert len(SF_PIC_TRAMP_C_SYMBOLS) == SF_PIC_NUM_TRAMPS
 

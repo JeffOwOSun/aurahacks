@@ -72,6 +72,7 @@ public class AuraService extends Service implements SensorEventListener {
     public static final String ACTION_SET_HAND = "com.xreal.aurahacks.SET_HAND";
     public static final String EXTRA_DISABLE_HAND = "disable_hand";
     public static final String ACTION_SET_HZ = "com.xreal.aurahacks.SET_HZ";
+    public static final String ACTION_QUERY_HZ = "com.xreal.aurahacks.QUERY_HZ";
     public static final String EXTRA_HZ_MODE = "hz_mode";
     public static final String ACTION_QUERY_BATT = "com.xreal.aurahacks.QUERY_BATT";
     public static final String ACTION_CAL_WM_HID = "com.xreal.aurahacks.CAL_WM_HID";
@@ -128,6 +129,7 @@ public class AuraService extends Service implements SensorEventListener {
     public static volatile float batteryTempC = 0f;
     public static volatile String wmHidTelemetry = "";
     public static volatile String activeHzMode = "auto";
+    public static volatile float liveHardwareHz = 0f;
     public static volatile boolean dpinConnected = false;
     public static volatile int dpinWidth = 0;
     public static volatile int dpinHeight = 0;
@@ -508,6 +510,8 @@ public class AuraService extends Service implements SensorEventListener {
             enqueueCmd("HAND " + (disable ? 1 : 0));
             overlayManager.showHandMuteToast(disable, false);
             mainHandler.postDelayed(this::notifyUi, 400);
+        } else if (ACTION_QUERY_HZ.equals(action)) {
+            enqueueCmd("HZ_GET");
         } else if (ACTION_SET_HZ.equals(action) && intent != null) {
             String hz = intent.getStringExtra(EXTRA_HZ_MODE);
             if (hz != null) {
@@ -1186,6 +1190,7 @@ public class AuraService extends Service implements SensorEventListener {
             if (p.length >= 4) {
                 isLraHardwareReady = "1".equals(p[2]);
                 isSfFovHookActive = "1".equals(p[3]);
+                enqueueCmd("HZ_GET");
                 notifyUi();
             }
             return;
@@ -1371,7 +1376,16 @@ public class AuraService extends Service implements SensorEventListener {
                 } catch (Throwable ignored) {}
             }
         } else if (line.startsWith("HZ_STATE ")) {
-            activeHzMode = line.substring(9).trim();
+            String[] p = line.substring(9).trim().split("\\s+");
+            if (p.length >= 1 && !p[0].isEmpty()) {
+                activeHzMode = p[0];
+                Prefs.putString(this, Prefs.KEY_REFRESH_MODE, p[0]);
+            }
+            if (p.length >= 2) {
+                try {
+                    liveHardwareHz = Float.parseFloat(p[1]);
+                } catch (Throwable ignored) {}
+            }
             notifyUi();
         } else if (line.startsWith("DPIN_STAT ")) {
             // DPIN_STAT <connected 0|1> <w> <h> <fps> <enhanced|stock> <can_switch 0|1>

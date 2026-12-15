@@ -2018,6 +2018,7 @@ public class MainActivity extends Activity {
         AuraService.onStatusChanged = this::refreshAllStatus;
         AuraService.addPanelListener(panelListener);
         if (AuraService.isDaemonConnected) {
+            sendServiceAction(AuraService.ACTION_QUERY_HZ);
             sendServiceAction(AuraService.ACTION_OTA_STATUS);
             sendServiceAction(AuraService.ACTION_DPIN_STATUS);
             AuraService.requestPanelState(this);
@@ -2325,7 +2326,16 @@ public class MainActivity extends Activity {
         int activeFollowCount = AuraService.getActiveFollowCount();
         String hzMode = AuraService.activeHzMode;
         if (hzMode == null || hzMode.isEmpty()) hzMode = Prefs.getString(this, Prefs.KEY_REFRESH_MODE, "auto");
+        float liveHz = AuraService.liveHardwareHz;
+        int liveHzInt = (liveHz > 10f) ? Math.round(liveHz) : 0;
+        int targetHzInt = ("60".equals(hzMode) || "72".equals(hzMode) || "90".equals(hzMode))
+                ? Integer.parseInt(hzMode) : 0;
+        boolean hzDrifted = (liveHzInt > 0 && targetHzInt > 0 && Math.abs(liveHzInt - targetHzInt) >= 2);
         String hzLabel = UiLabels.friendlyHzLabel(hzMode, loc);
+        String liveHzDisplay = (liveHzInt > 0)
+                ? (hzDrifted ? (liveHzInt + " Hz → " + targetHzInt + " Hz")
+                             : ("auto".equals(hzMode) ? (hzLabel + " · " + liveHzInt + " Hz") : (liveHzInt + " Hz")))
+                : hzLabel;
         int curveStr = Prefs.getInt(this, Prefs.KEY_CURVE_STRENGTH, 85);
 
         // Page 1 Quick Toggles sync
@@ -2337,10 +2347,10 @@ public class MainActivity extends Activity {
                     : getString(R.string.common_waiting_connection);
             quickHeaderChip.setState(daemonOk ? XrWidgets.STATUS_OK : XrWidgets.STATUS_NEUTRAL, chipTxt);
         }
-        boolean is90 = "90".equals(hzMode);
-        if (qtHzSwitch != null) qtHzSwitch.setCheckedQuiet(is90);
+        boolean is90 = "90".equals(hzMode) && !hzDrifted;
+        if (qtHzSwitch != null) qtHzSwitch.setCheckedQuiet("90".equals(hzMode));
         if (qtHzSub != null) {
-            qtHzSub.setText(is90 ? getString(R.string.quick_hz_sub_90) : getString(R.string.quick_hz_sub_other, hzLabel));
+            qtHzSub.setText(is90 ? getString(R.string.quick_hz_sub_90) : getString(R.string.quick_hz_sub_other, liveHzDisplay));
         }
         refreshQuickCurveRow(curveStr);
         if (qtAirSwitch != null) qtAirSwitch.setCheckedQuiet(airOn);
@@ -2357,9 +2367,14 @@ public class MainActivity extends Activity {
         if (qtVkbSwitch != null) qtVkbSwitch.setCheckedQuiet(vkbBoostOn);
         if (qtVkbSub != null) qtVkbSub.setText(formatQuickVkbSubtitle(vkbBoostOn));
 
-        // Page 2 Refresh Rate sync
-        if (hzHeaderChip != null) hzHeaderChip.setState(XrWidgets.STATUS_OK, hzLabel);
-        if (hzLiveVal != null) hzLiveVal.setText(hzLabel);
+        // Page 2 Refresh Rate sync (always shows real hardware Hz, warns on drift!)
+        if (hzHeaderChip != null) {
+            hzHeaderChip.setState(hzDrifted ? XrWidgets.STATUS_WARN : XrWidgets.STATUS_OK, liveHzDisplay);
+        }
+        if (hzLiveVal != null) {
+            hzLiveVal.setText(liveHzDisplay);
+            hzLiveVal.setTextColor(hzDrifted ? XrTheme.WARN_FG : XrTheme.PRIMARY);
+        }
         if (hzModeDesc != null) {
             hzModeDesc.setText("auto".equals(hzMode)
                     ? getString(R.string.hz_desc_auto)

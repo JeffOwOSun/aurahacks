@@ -431,7 +431,7 @@ show_status() {
             echo "DP-In (WiredMirror)     : disconnected [watcher: ${WATCH_STATE}]"
         fi
     fi
-    dumpsys display 2>/dev/null | grep -E 'HDMI Screen.*modeId' | sed 's/^  */DisplayManager          : /' | head -n 1 || true
+    dumpsys display 2>/dev/null | grep -E '(XREAL|3840 x 1200|HDMI).*modeId' | sed 's/^  */DisplayManager          : /' | head -n 1 || true
 }
 
 cmd="${1:-status}"

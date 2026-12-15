@@ -25,6 +25,7 @@
 
 #define _GNU_SOURCE
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -2552,12 +2553,286 @@ static void handle_wm_udp_packet(const WmInputPacket *pkt, int64_t now) {
 }
 
 static void handle_clap_udp_packet(const ClapEventPacket *ev) {
+    if (ev->source == 3u) {
+        // Clap 1/2 armed confirmation tick — tactile cue even while hands are muted
+        haptic_enqueue(HAP_SCROLL_TICK, 0.45f);
+        return;
+    }
     int muted = ev->hand_muted ? 1 : 0;
+    if (ev->source == 1u) {
+        haptic_enqueue(HAP_CLICK, 0.85f);
+    }
     fprintf(stderr, "[aura_inputd] SpaceFlinger hand_muted=%d dt=%ums src=%u\n",
             muted, ev->dt_ms, ev->source);
     char out[96];
     snprintf(out, sizeof(out), "CLAP_MUTE %d %u %u\n", muted, ev->dt_ms, ev->source);
     send_client_line(out);
+}
+
+// ---------------- Live Hardware Refresh-Rate Watchdog (60/72/90Hz) ----------------
+
+#define HZ_CONF_FILE "/data/adb/aurahacks/hz.conf"
+#define HZ_STATE_DIR "/dev/.xr_60_90_unlock_state"
+#define HZ_MANUAL_FILE "/dev/.xr_60_90_unlock_state/manual_hz"
+
+static pthread_mutex_t g_hz_mu = PTHREAD_MUTEX_INITIALIZER;
+static char  g_hz_target[16] = "auto";
+static float g_hz_live = 0.0f;
+static int   g_hz_force_check = 0;
+
+static bool is_valid_hz_mode(const char *m) {
+    return m && (strcmp(m, "auto") == 0 || strcmp(m, "60") == 0 ||
+                 strcmp(m, "72") == 0 || strcmp(m, "90") == 0);
+}
+
+static bool hz_module_enabled(void) {
+    if (access("/data/adb/aurahacks/disable_hz", F_OK) == 0) return false;
+    FILE *fp = fopen("/data/adb/aurahacks/modules.conf", "r");
+    if (!fp) return true;
+    char line[128];
+    bool en = true;
+    while (fgets(line, sizeof(line), fp)) {
+        if (strncmp(line, "enable_hz=0", 11) == 0) {
+            en = false;
+            break;
+        }
+    }
+    fclose(fp);
+    return en;
+}
+
+static void load_hz_conf(void) {
+    char mode[16] = "";
+    FILE *fp = fopen(HZ_CONF_FILE, "r");
+    if (fp) {
+        if (fscanf(fp, "%15s", mode) != 1) mode[0] = '\0';
+        fclose(fp);
+    }
+    if (!is_valid_hz_mode(mode)) {
+        fp = fopen(HZ_MANUAL_FILE, "r");
+        if (fp) {
+            if (fscanf(fp, "%15s", mode) != 1) mode[0] = '\0';
+            fclose(fp);
+        }
+    }
+    if (!is_valid_hz_mode(mode)) {
+        snprintf(mode, sizeof(mode), "auto");
+    }
+    pthread_mutex_lock(&g_hz_mu);
+    snprintf(g_hz_target, sizeof(g_hz_target), "%s", mode);
+    pthread_mutex_unlock(&g_hz_mu);
+}
+
+static void save_hz_conf(const char *mode) {
+    if (!is_valid_hz_mode(mode)) return;
+    mkdir("/data/adb/aurahacks", 0755);
+    mkdir(HZ_STATE_DIR, 0755);
+    char tmp[128];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", HZ_CONF_FILE);
+    FILE *fp = fopen(tmp, "w");
+    if (fp) {
+        fprintf(fp, "%s\n", mode);
+        fclose(fp);
+        rename(tmp, HZ_CONF_FILE);
+    }
+    if (strcmp(mode, "auto") == 0) {
+        unlink(HZ_MANUAL_FILE);
+    } else {
+        fp = fopen(HZ_MANUAL_FILE, "w");
+        if (fp) {
+            fprintf(fp, "%s\n", mode);
+            fclose(fp);
+        }
+    }
+}
+
+static float query_cpm_hz_live(void) {
+    FILE *fp = popen("service call cpm 47 2>/dev/null", "r");
+    if (!fp) return 0.0f;
+    char line[256];
+    float hz = 0.0f;
+    while (fgets(line, sizeof(line), fp)) {
+        char *p = strstr(line, "Parcel(");
+        if (!p) continue;
+        p += 7;
+        while (*p) {
+            while (*p == ' ' || *p == '\t') p++;
+            unsigned int word = 0;
+            int hex_cnt = 0;
+            while (hex_cnt < 8 && isxdigit((unsigned char)p[hex_cnt])) hex_cnt++;
+            if (hex_cnt == 8 && (p[8] == ' ' || p[8] == '\t' || p[8] == ')' || p[8] == '\'' || p[8] == '\0')) {
+                sscanf(p, "%8x", &word);
+                if (word != 0u) {
+                    float f = 0.0f;
+                    memcpy(&f, &word, sizeof(f));
+                    if (f >= 24.0f && f <= 240.0f) {
+                        hz = f;
+                        break;
+                    }
+                }
+                p += 8;
+            } else {
+                while (*p && *p != ' ' && *p != '\t') p++;
+            }
+        }
+        if (hz > 0.0f) break;
+    }
+    pclose(fp);
+    return hz;
+}
+
+/* Locale-independent hardware display readout (matches XREAL 1 Ultra / 3840 x 1200 in any UI language). */
+static void query_live_display_hz(float *out_hz, bool *out_screen_on) {
+    float disp_hz = 0.0f;
+    bool screen_on = false;
+    bool found_disp = false;
+    FILE *fp = popen("dumpsys display 2>/dev/null", "r");
+    if (fp) {
+        char line[4096];
+        while (fgets(line, sizeof(line), fp)) {
+            if (strstr(line, "DisplayDeviceInfo{") == NULL) continue;
+            if (strstr(line, "XREAL") == NULL && strstr(line, "3840 x 1200") == NULL &&
+                strstr(line, "type EXTERNAL") == NULL) {
+                continue;
+            }
+            found_disp = true;
+            char *rp = strstr(line, "renderFrameRate ");
+            if (rp) {
+                float f = 0.0f;
+                if (sscanf(rp, "renderFrameRate %f", &f) == 1 && f >= 24.0f && f <= 240.0f) {
+                    disp_hz = f;
+                }
+            }
+            if (strstr(line, "state ON") != NULL || strstr(line, "committedState ON") != NULL) {
+                screen_on = true;
+            }
+            break;
+        }
+        pclose(fp);
+    }
+    if (disp_hz <= 0.0f) {
+        disp_hz = query_cpm_hz_live();
+        if (!found_disp && disp_hz > 0.0f) screen_on = true;
+    }
+    if (out_hz) *out_hz = disp_hz;
+    if (out_screen_on) *out_screen_on = screen_on;
+}
+
+static void send_hz_state(void) {
+    char target[16];
+    float live;
+    pthread_mutex_lock(&g_hz_mu);
+    snprintf(target, sizeof(target), "%s", g_hz_target);
+    live = g_hz_live;
+    pthread_mutex_unlock(&g_hz_mu);
+    char out[64];
+    if (live > 10.0f) {
+        snprintf(out, sizeof(out), "HZ_STATE %s %.1f\n", target, live);
+    } else {
+        snprintf(out, sizeof(out), "HZ_STATE %s 0\n", target);
+    }
+    send_client_line(out);
+}
+
+static void enforce_hz_target_cpm(const char *mode, bool nudge_reset) {
+    char cmd[256];
+    if (strcmp(mode, "auto") == 0) {
+        snprintf(cmd, sizeof(cmd),
+                 "service call cpm 49 f 0 >/dev/null 2>&1; "
+                 "if [ -x /data/adb/ksu/bin/xr-dpin-watch ]; then /data/adb/ksu/bin/xr-dpin-watch --reapply >/dev/null 2>&1; "
+                 "else service call cpm 53 i32 0 >/dev/null 2>&1; fi");
+        system(cmd);
+        return;
+    }
+    if (nudge_reset) {
+        // CPM sometimes caches the previous target after unlock/SystemUI restart and ignores a duplicate call;
+        // briefly nudge via 0 (auto) or alternate rate before locking target Hz.
+        const char *alt = (strcmp(mode, "60") == 0) ? "72" : "60";
+        snprintf(cmd, sizeof(cmd),
+                 "service call cpm 53 i32 0 >/dev/null 2>&1; "
+                 "service call cpm 49 f %s >/dev/null 2>&1; "
+                 "sleep 0.2; "
+                 "service call cpm 49 f %s >/dev/null 2>&1",
+                 alt, mode);
+    } else {
+        snprintf(cmd, sizeof(cmd),
+                 "service call cpm 53 i32 0 >/dev/null 2>&1; "
+                 "service call cpm 49 f %s >/dev/null 2>&1",
+                 mode);
+    }
+    system(cmd);
+}
+
+static void *hz_watchdog_worker_main(void *arg) {
+    (void)arg;
+    load_hz_conf();
+    bool prev_screen_on = false;
+    float last_sent_live = -1.0f;
+    char last_sent_target[16] = "";
+    int64_t last_poll_ms = 0;
+    int64_t last_reapply_ms = 0;
+
+    usleep(800000); // let boot/startup settle 800ms
+    while (g_running) {
+        int force = 0;
+        char target[16];
+        pthread_mutex_lock(&g_hz_mu);
+        force = g_hz_force_check;
+        g_hz_force_check = 0;
+        snprintf(target, sizeof(target), "%s", g_hz_target);
+        pthread_mutex_unlock(&g_hz_mu);
+
+        int64_t now = now_ms();
+        if (force || last_poll_ms == 0 || (now - last_poll_ms) >= 3000) {
+            last_poll_ms = now;
+            if (force == 2) {
+                // Explicit user command: apply immediately (no extra wait)
+                enforce_hz_target_cpm(target, false);
+                usleep(450000);
+            }
+            float live_hz = 0.0f;
+            bool screen_on = false;
+            query_live_display_hz(&live_hz, &screen_on);
+
+            bool woke_up = (screen_on && !prev_screen_on);
+            prev_screen_on = screen_on;
+
+            if (hz_module_enabled() && screen_on && strcmp(target, "auto") != 0) {
+                float target_f = (float)atoi(target);
+                if (target_f >= 50.0f && live_hz > 10.0f && fabsf(live_hz - target_f) > 1.5f) {
+                    if (force || woke_up || (now - last_reapply_ms) >= 5000) {
+                        last_reapply_ms = now;
+                        fprintf(stderr, "[aura_inputd] HZ_WATCHDOG drift live=%.1fHz != target=%sHz (woke=%d force=%d) -> enforcing\n",
+                                live_hz, target, woke_up ? 1 : 0, force);
+                        enforce_hz_target_cpm(target, false);
+                        usleep(450000);
+                        query_live_display_hz(&live_hz, &screen_on);
+                        if (screen_on && live_hz > 10.0f && fabsf(live_hz - target_f) > 1.5f) {
+                            fprintf(stderr, "[aura_inputd] HZ_WATCHDOG still %.1fHz -> applying reset nudge to %sHz\n",
+                                    live_hz, target);
+                            enforce_hz_target_cpm(target, true);
+                            usleep(450000);
+                            query_live_display_hz(&live_hz, &screen_on);
+                        }
+                        fprintf(stderr, "[aura_inputd] HZ_WATCHDOG verified live=%.1fHz (target=%sHz)\n",
+                                live_hz, target);
+                    }
+                }
+            }
+
+            pthread_mutex_lock(&g_hz_mu);
+            g_hz_live = live_hz;
+            pthread_mutex_unlock(&g_hz_mu);
+
+            if (force || fabsf(live_hz - last_sent_live) > 0.5f || strcmp(target, last_sent_target) != 0) {
+                last_sent_live = live_hz;
+                snprintf(last_sent_target, sizeof(last_sent_target), "%s", target);
+                send_hz_state();
+            }
+        }
+        usleep(200000); // 200ms responsive sleep for user HZ switches
+    }
+    return NULL;
 }
 
 static void tick_wm_hid_watchdog(int64_t now) {
@@ -5310,19 +5585,25 @@ static void handle_client_command(const char *line) {
         return;
     }
 
-    // Root 60/72/90Hz refresh rate switcher via KernelSU xr-hz: "HZ <auto|60|72|90>"
+    // Root 60/72/90Hz refresh rate switcher + live hardware readout: "HZ <auto|60|72|90>" / "HZ_GET"
+    if (strcmp(line, "HZ_GET") == 0) {
+        pthread_mutex_lock(&g_hz_mu);
+        if (g_hz_force_check == 0) g_hz_force_check = 1;
+        pthread_mutex_unlock(&g_hz_mu);
+        send_hz_state();
+        return;
+    }
     if (strncmp(line, "HZ ", 3) == 0) {
         char mode[16] = "auto";
         if (sscanf(line + 3, "%15s", mode) == 1) {
-            if (strcmp(mode, "auto") == 0 || strcmp(mode, "60") == 0 ||
-                strcmp(mode, "72") == 0 || strcmp(mode, "90") == 0) {
+            if (is_valid_hz_mode(mode)) {
                 fprintf(stderr, "[aura_inputd] HZ %s\n", mode);
-                char hz_cmd[64];
-                snprintf(hz_cmd, sizeof(hz_cmd), "/data/adb/ksu/bin/xr-hz %s", mode);
-                run_shell_bg(hz_cmd);
-                char out[48];
-                snprintf(out, sizeof(out), "HZ_STATE %s\n", mode);
-                send_client_line(out);
+                save_hz_conf(mode);
+                pthread_mutex_lock(&g_hz_mu);
+                snprintf(g_hz_target, sizeof(g_hz_target), "%s", mode);
+                g_hz_force_check = 2; // apply & verify live hardware Hz in watchdog worker
+                pthread_mutex_unlock(&g_hz_mu);
+                send_hz_state();
             }
         }
         return;
@@ -5713,6 +5994,10 @@ int main(void) {
     if (pthread_create(&wm_cal_tid, NULL, wm_cal_worker_main, NULL) == 0) {
         pthread_detach(wm_cal_tid);
     }
+    pthread_t hz_wd_tid;
+    if (pthread_create(&hz_wd_tid, NULL, hz_watchdog_worker_main, NULL) == 0) {
+        pthread_detach(hz_wd_tid);
+    }
 
     int64_t last_rescan = now_ms();
 
@@ -5762,6 +6047,7 @@ int main(void) {
                     snprintf(hello, sizeof(hello), "HELLO 2 %d %d\n",
                              g_lra_fd >= 0 ? 1 : 0, g_sf_fov_hook_active ? 1 : 0);
                     send_client_line(hello);
+                    send_hz_state();
                     send_viewport_frame(now, true);
                 }
             }
