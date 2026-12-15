@@ -1274,6 +1274,46 @@ static bool verify_abi_curved(const ElfCtx *e, int *out_passed,
         passed++;
     }
 
+    /* C10. Spatial Tiling & Pill-Drag Pose ABI: ProposeCpmNodeLocalTransform (x8 indirect ret, +0x38) & SetPose (+0x28, Transform +0x00/+0x08/+0x0c) */
+    if (!fn_code_range(e, "_ZN12spaceflinger13ReformHandler28ProposeCpmNodeLocalTransformERKN8filament4math7details6TMat44IfEE",
+                       &code, &sz, err, err_cap, "ReformHandler_Pose")) return false;
+    {
+        bool has_x8_ret = find_prologue_saved_reg_for_x(code, sz, 8u) >= 0;
+        bool has_cst_38 = has_load_at_reg_off(code, sz, 0u, 0x38);
+        if (!has_x8_ret || !has_cst_38) {
+            set_err(err, err_cap, "abi[ReformHandler_Pose]: ProposeCpmNodeLocalTransform failed (x8=%d off38=%d)",
+                    has_x8_ret, has_cst_38);
+            return false;
+        }
+    }
+    if (!fn_code_range(e, "_ZN12spaceflinger13ReformHandler7SetPoseERKN3imp9TransformIfffEE",
+                       &code, &sz, err, err_cap, "ReformHandler_Pose")) return false;
+    {
+        int trs_reg = find_prologue_saved_reg_for_x(code, sz, 1u);
+        bool has_node_28 = has_load_at_reg_off(code, sz, 0u, 0x28);
+        bool rd_00 = has_load_at_reg_off(code, sz, 1u, 0x00) ||
+                     (trs_reg >= 0 && has_load_at_reg_off(code, sz, (uint32_t)trs_reg, 0x00));
+        bool rd_08 = has_load_at_reg_off(code, sz, 1u, 0x08) ||
+                     (trs_reg >= 0 && has_load_at_reg_off(code, sz, (uint32_t)trs_reg, 0x08));
+        bool has_rot_0c = false;
+        for (uint64_t off = 0; off + 4u <= sz; off += 4u) {
+            uint32_t insn = patcher_rd32le(code + off);
+            if ((insn & 0xFFC00000u) == 0x91000000u && ((insn >> 10) & 0xFFFu) == 0x0cu) {
+                uint32_t rn = (insn >> 5) & 31u;
+                if (rn == 1u || (trs_reg >= 0 && rn == (uint32_t)trs_reg)) {
+                    has_rot_0c = true;
+                    break;
+                }
+            }
+        }
+        if (!has_node_28 || !rd_00 || !rd_08 || !has_rot_0c) {
+            set_err(err, err_cap, "abi[ReformHandler_Pose]: SetPose failed (node28=%d rd00=%d rd08=%d rot0c=%d)",
+                    has_node_28, rd_00, rd_08, has_rot_0c);
+            return false;
+        }
+        passed++;
+    }
+
     if (out_passed) *out_passed = passed;
     return true;
 }
@@ -1328,7 +1368,7 @@ static bool verify_abi_input(const ElfCtx *e, int *out_passed,
         passed++;
     }
 
-    /* I3. HOOK_WM_ONGOING stack NodeHandle at [sp+0x08] (`stp x0, x1, [sp, #0x8]`) */
+    /* I3. HOOK_WM_ONGOING stack NodeHandle at [sp+0x08] (`stp x0, x1, [sp, #0x8]`) + x19=Pointer* */
     if (!fn_code_range(e, "_ZN12spaceflinger15InputDispatcher22dispatchOngoingGestureERKN7android13XRMotionEvent7PointerENS1_3gui17XRInputDeviceTypeERKNS_9TargetHitESA_NS1_20MotionClassificationE",
                        &code, &sz, err, err_cap, "WM_ONGOING_sp08")) return false;
     {
@@ -1339,14 +1379,16 @@ static bool verify_abi_input(const ElfCtx *e, int *out_passed,
                 break;
             }
         }
-        if (!found) {
-            set_err(err, err_cap, "abi[WM_ONGOING_sp08]: stp x0, x1, [sp, #0x8] missing");
+        bool has_ptr_x19 = scan_prologue_mov_x_from_x(code, sz, 19u, 1u);
+        if (!found || !has_ptr_x19) {
+            set_err(err, err_cap, "abi[WM_ONGOING_sp08]: failed (sp08=%d x19_ptr=%d)",
+                    found, has_ptr_x19);
             return false;
         }
         passed++;
     }
 
-    /* I4. HOOK_WM_HOVER stack NodeHandle at [sp+0x10] (`stp x0, x1, [sp, #0x10]`) */
+    /* I4. HOOK_WM_HOVER stack NodeHandle at [sp+0x10] (`stp x0, x1, [sp, #0x10]`) + x22=Pointer* */
     if (!fn_code_range(e, "_ZN12spaceflinger15InputDispatcher29dispatchWithoutOngoingGestureERKN7android13XRMotionEvent7PointerENS1_3gui17XRInputDeviceTypeEbRKNS_9TargetHitENS1_20MotionClassificationE",
                        &code, &sz, err, err_cap, "WM_HOVER_sp10")) return false;
     {
@@ -1357,8 +1399,10 @@ static bool verify_abi_input(const ElfCtx *e, int *out_passed,
                 break;
             }
         }
-        if (!found) {
-            set_err(err, err_cap, "abi[WM_HOVER_sp10]: stp x0, x1, [sp, #0x10] missing");
+        bool has_ptr_x22 = scan_prologue_mov_x_from_x(code, sz, 22u, 1u);
+        if (!found || !has_ptr_x22) {
+            set_err(err, err_cap, "abi[WM_HOVER_sp10]: failed (sp10=%d x22_ptr=%d)",
+                    found, has_ptr_x22);
             return false;
         }
         passed++;

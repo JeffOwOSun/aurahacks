@@ -2082,7 +2082,8 @@ static void apply_bypass_charging(int enable, int end_pct) {
 #define PANEL_CONF_DIR  "/data/adb/aurahacks"
 #define PANEL_CONF_FILE "/data/adb/aurahacks/panel.conf"
 #define PANEL_OV_FILE   "/data/adb/aurahacks/panel_overrides.conf"
-#define VKB_CONF_FILE   "/data/adb/aurahacks/vkb.conf"
+#define VKB_CONF_FILE       "/data/adb/aurahacks/vkb.conf"
+#define WORKSPACE_CONF_FILE "/data/adb/aurahacks/workspace.conf"
 #define MAX_PANEL_RULES 48
 #define MAX_PANEL_TASKS 32
 #define MAX_FOLLOW_TASKS 8
@@ -2103,6 +2104,15 @@ static pthread_mutex_t g_follow_mu = PTHREAD_MUTEX_INITIALIZER;
 static FollowTaskEntry g_follow_tasks[MAX_FOLLOW_TASKS];
 static int g_follow_task_count = 0;
 static char g_last_follow_csv[96] = "";
+
+static pthread_mutex_t g_tile_mu = PTHREAD_MUTEX_INITIALIZER;
+static int g_tile_preset = 2;      // 1=1+1, 2=1+2 Focus, 3=3-Up, 4=2x2, 5=1+2V
+static int g_tile_dist_cm = 165;   // [100..240]
+static int g_tile_gap_cm = 3;      // [1..10]
+static int g_tile_wrap_pct = 85;   // [0..100]
+static int g_tile_last_count = 0;
+static unsigned int g_tile_seq = 0;
+static char g_last_tiled_csv[64] = "";
 
 typedef struct {
     char key[128]; // package name or "task:<id>"
@@ -2955,6 +2965,214 @@ static void follow_prune_dead_tasks(const PanelTaskInfo *tasks, int task_count, 
     if (pruned) {
         follow_sync_prop_and_maybe_send(notify_if_pruned, false);
     }
+}
+
+static bool follow_is_task_followed(int task_id) {
+    if (task_id <= 0) return false;
+    bool found = false;
+    pthread_mutex_lock(&g_follow_mu);
+    for (int i = 0; i < g_follow_task_count; i++) {
+        if (g_follow_tasks[i].task_id == task_id && g_follow_tasks[i].mode > 0) {
+            found = true;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_follow_mu);
+    return found;
+}
+
+// ---------------- Spatial Window Tiling Option A Engine (workspace.conf + tile_cmd) ----------------
+
+static void save_workspace_conf(int preset, int dist_cm, int gap_cm, int wrap_pct) {
+    mkdir(PANEL_CONF_DIR, 0755);
+    char tmp_path[128];
+    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", WORKSPACE_CONF_FILE);
+    FILE *fp = fopen(tmp_path, "w");
+    if (!fp) return;
+    fprintf(fp, "preset=%d\ndist_cm=%d\ngap_cm=%d\nwrap_pct=%d\n",
+            preset, dist_cm, gap_cm, wrap_pct);
+    fclose(fp);
+    rename(tmp_path, WORKSPACE_CONF_FILE);
+}
+
+static void load_workspace_conf(void) {
+    int preset = 2, dist_cm = 165, gap_cm = 3, wrap_pct = 85;
+    FILE *fp = fopen(WORKSPACE_CONF_FILE, "r");
+    if (fp) {
+        char line[128];
+        while (fgets(line, sizeof(line), fp)) {
+            if (strncmp(line, "preset=", 7) == 0) preset = atoi(line + 7);
+            else if (strncmp(line, "dist_cm=", 8) == 0) dist_cm = atoi(line + 8);
+            else if (strncmp(line, "gap_cm=", 7) == 0) gap_cm = atoi(line + 7);
+            else if (strncmp(line, "wrap_pct=", 9) == 0) wrap_pct = atoi(line + 9);
+        }
+        fclose(fp);
+    }
+    preset = clamp_int_range(preset, 1, 5);
+    dist_cm = clamp_int_range(dist_cm, 100, 240);
+    gap_cm = clamp_int_range(gap_cm, 1, 10);
+    wrap_pct = clamp_int_range(wrap_pct, 0, 100);
+
+    pthread_mutex_lock(&g_tile_mu);
+    g_tile_preset = preset;
+    g_tile_dist_cm = dist_cm;
+    g_tile_gap_cm = gap_cm;
+    g_tile_wrap_pct = wrap_pct;
+    g_tile_last_count = 0;
+    g_last_tiled_csv[0] = '\0';
+    pthread_mutex_unlock(&g_tile_mu);
+    panel_prop_set("debug.aurahacks.tile_cmd", "");
+}
+
+static void send_tile_stat(void) {
+    int preset, dist_cm, gap_cm, wrap_pct, count;
+    pthread_mutex_lock(&g_tile_mu);
+    preset = g_tile_preset;
+    dist_cm = g_tile_dist_cm;
+    gap_cm = g_tile_gap_cm;
+    wrap_pct = g_tile_wrap_pct;
+    count = g_tile_last_count;
+    pthread_mutex_unlock(&g_tile_mu);
+    char line[96];
+    snprintf(line, sizeof(line), "TILE_STAT %d %d %d %d %d\n",
+             preset, dist_cm, gap_cm, wrap_pct, count);
+    send_client_line(line);
+}
+
+typedef struct {
+    int preset;
+    int dist_cm;
+    int gap_cm;
+    int wrap_pct;
+    int exclude_tid;
+} TileApplyReq;
+
+static int query_home_space_tasks(PanelTaskInfo *tasks, int max_tasks,
+                                  const PanelRule *rules, int rule_count);
+
+static void *tile_apply_worker(void *arg) {
+    TileApplyReq *req = (TileApplyReq *)arg;
+    if (!req) return NULL;
+    int preset = clamp_int_range(req->preset, 1, 5);
+    int dist_cm = clamp_int_range(req->dist_cm, 100, 240);
+    int gap_cm = clamp_int_range(req->gap_cm, 1, 10);
+    int wrap_pct = clamp_int_range(req->wrap_pct, 0, 100);
+    int exclude_tid = req->exclude_tid;
+    free(req);
+
+    PanelTaskInfo tasks[MAX_PANEL_TASKS];
+    int n = query_home_space_tasks(tasks, MAX_PANEL_TASKS, NULL, 0);
+
+    // Collect visible Home Space tasks, skipping exclude_tid & body-anchored Follow windows
+    PanelTaskInfo eligible[MAX_PANEL_TASKS];
+    int elig_n = 0;
+    bool has_other_app = false;
+    for (int i = 0; i < n && elig_n < MAX_PANEL_TASKS; i++) {
+        if (!tasks[i].visible || tasks[i].task_id <= 0) continue;
+        if (exclude_tid > 0 && tasks[i].task_id == exclude_tid) continue;
+        if (follow_is_task_followed(tasks[i].task_id)) continue;
+        if (strcmp(tasks[i].pkg, "com.xreal.aurahacks") != 0) {
+            has_other_app = true;
+        }
+        eligible[elig_n++] = tasks[i];
+    }
+
+    // If any non-AuraHacks workspace app is open, exclude AuraHacks windows from tiling
+    PanelTaskInfo ordered[MAX_PANEL_TASKS];
+    int ord_n = 0;
+    for (int i = 0; i < elig_n; i++) {
+        if (has_other_app && strcmp(eligible[i].pkg, "com.xreal.aurahacks") == 0) continue;
+        ordered[ord_n++] = eligible[i];
+    }
+
+    // Smart Hero Ordering: spotlight Mac WiredMirrorGen3 at slot 0 whenever visible
+    int wm_idx = -1;
+    for (int i = 0; i < ord_n; i++) {
+        if (strcmp(ordered[i].pkg, "com.google.android.apps.vr.wiredmirror") == 0) {
+            wm_idx = i;
+            break;
+        }
+    }
+    if (wm_idx > 0) {
+        PanelTaskInfo hero = ordered[wm_idx];
+        for (int i = wm_idx; i > 0; i--) {
+            ordered[i] = ordered[i - 1];
+        }
+        ordered[0] = hero;
+    }
+
+    int take = ord_n > 4 ? 4 : ord_n;
+    char tids_csv[64] = "";
+    size_t used = 0;
+    for (int i = 0; i < take; i++) {
+        char piece[16];
+        int pn = snprintf(piece, sizeof(piece), "%s%d", (i > 0) ? "," : "", ordered[i].task_id);
+        if (pn <= 0 || used + (size_t)pn >= sizeof(tids_csv)) break;
+        memcpy(tids_csv + used, piece, (size_t)pn);
+        used += (size_t)pn;
+        tids_csv[used] = '\0';
+    }
+
+    unsigned int seq = 0;
+    pthread_mutex_lock(&g_tile_mu);
+    g_tile_preset = preset;
+    g_tile_dist_cm = dist_cm;
+    g_tile_gap_cm = gap_cm;
+    g_tile_wrap_pct = wrap_pct;
+    g_tile_last_count = take;
+    snprintf(g_last_tiled_csv, sizeof(g_last_tiled_csv), "%s", tids_csv);
+    if (take > 0) seq = ++g_tile_seq;
+    pthread_mutex_unlock(&g_tile_mu);
+
+    save_workspace_conf(preset, dist_cm, gap_cm, wrap_pct);
+    if (take > 0) {
+        char prop_val[92];
+        snprintf(prop_val, sizeof(prop_val), "%u:%d:%d:%d:%d:%s",
+                 seq, preset, dist_cm, gap_cm, wrap_pct, tids_csv);
+        panel_prop_set("debug.aurahacks.tile_cmd", prop_val);
+        haptic_enqueue(HAP_CLICK, 0.75f);
+    }
+    fprintf(stderr, "[aura_inputd] TILE_APPLY seq=%u preset=%d dist=%dcm gap=%dcm wrap=%d%% n=%d tids=%s\n",
+            seq, preset, dist_cm, gap_cm, wrap_pct, take, tids_csv);
+    send_tile_stat();
+    return NULL;
+}
+
+static void handle_tile_group(int dyaw_mrad, int dpitch_mrad, int ddist_cm) {
+    dyaw_mrad = clamp_int_range(dyaw_mrad, -3142, 3142);
+    dpitch_mrad = clamp_int_range(dpitch_mrad, -1000, 1000);
+    ddist_cm = clamp_int_range(ddist_cm, -140, 140);
+
+    char tids_csv[64] = "";
+    int preset = 2, dist_cm = 165, gap_cm = 3, wrap_pct = 85;
+    int actual_ddist = 0;
+    unsigned int seq = 0;
+
+    pthread_mutex_lock(&g_tile_mu);
+    if (g_last_tiled_csv[0] != '\0') {
+        int next_dist = clamp_int_range(g_tile_dist_cm + ddist_cm, 100, 240);
+        actual_ddist = next_dist - g_tile_dist_cm;
+        g_tile_dist_cm = next_dist;
+        preset = g_tile_preset;
+        dist_cm = g_tile_dist_cm;
+        gap_cm = g_tile_gap_cm;
+        wrap_pct = g_tile_wrap_pct;
+        snprintf(tids_csv, sizeof(tids_csv), "%s", g_last_tiled_csv);
+        seq = ++g_tile_seq;
+    }
+    pthread_mutex_unlock(&g_tile_mu);
+
+    if (tids_csv[0] != '\0') {
+        save_workspace_conf(preset, dist_cm, gap_cm, wrap_pct);
+        char prop_val[92];
+        snprintf(prop_val, sizeof(prop_val), "%u:G:%d:%d:%d:%s",
+                 seq, dyaw_mrad, dpitch_mrad, actual_ddist, tids_csv);
+        panel_prop_set("debug.aurahacks.tile_cmd", prop_val);
+        haptic_enqueue(HAP_CLICK, 0.55f);
+        fprintf(stderr, "[aura_inputd] TILE_GROUP seq=%u dyaw=%d dpitch=%d ddist=%d dist=%dcm tids=%s\n",
+                seq, dyaw_mrad, dpitch_mrad, actual_ddist, dist_cm, tids_csv);
+    }
+    send_tile_stat();
 }
 
 static int query_home_space_tasks(PanelTaskInfo *tasks, int max_tasks,
@@ -4913,6 +5131,41 @@ static void handle_client_command(const char *line) {
         return;
     }
 
+    // Spatial Window Tiling Option A:
+    // "TILE_APPLY <preset> <dist_cm> <gap_cm> <wrap_pct> [exclude_tid]"
+    // "TILE_GROUP <dyaw_mrad> <dpitch_mrad> <ddist_cm>"
+    // "TILE_GET"
+    if (strncmp(line, "TILE_APPLY ", 11) == 0) {
+        int preset = 2, dist_cm = 165, gap_cm = 3, wrap_pct = 85, exclude_tid = 0;
+        int parsed = sscanf(line + 11, "%d %d %d %d %d",
+                            &preset, &dist_cm, &gap_cm, &wrap_pct, &exclude_tid);
+        if (parsed >= 4) {
+            TileApplyReq *req = (TileApplyReq *)malloc(sizeof(TileApplyReq));
+            if (req) {
+                req->preset = preset;
+                req->dist_cm = dist_cm;
+                req->gap_cm = gap_cm;
+                req->wrap_pct = wrap_pct;
+                req->exclude_tid = (parsed >= 5) ? exclude_tid : 0;
+                if (!spawn_detached_worker(tile_apply_worker, req)) {
+                    free(req);
+                }
+            }
+        }
+        return;
+    }
+    if (strncmp(line, "TILE_GROUP ", 11) == 0) {
+        int dyaw = 0, dpitch = 0, ddist = 0;
+        if (sscanf(line + 11, "%d %d %d", &dyaw, &dpitch, &ddist) == 3) {
+            handle_tile_group(dyaw, dpitch, ddist);
+        }
+        return;
+    }
+    if (strcmp(line, "TILE_GET") == 0) {
+        send_tile_stat();
+        return;
+    }
+
     // Root 60/72/90Hz refresh rate switcher via KernelSU xr-hz: "HZ <auto|60|72|90>"
     if (strncmp(line, "HZ ", 3) == 0) {
         char mode[16] = "auto";
@@ -5272,6 +5525,7 @@ int main(void) {
     g_wm_udp_fd = setup_wm_udp_server();
     load_wm_hid_conf();
     load_and_apply_vkb_conf();
+    load_workspace_conf();
     panel_prop_set("debug.aurahacks.follow_tasks", "");
     if (g_wm_hid_enabled) {
         ensure_usb_hid_gadget_attached(true);

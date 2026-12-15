@@ -8,8 +8,8 @@
  *   Hook 6  (InputTransitionManager::Update):               MOUSE lock / hand unmute transition
  *   Hook 7  (Hand::Update):                                 hide 3D hand glow when muted
  *   Hook 8  (GestureNavigationInput::updateState):          suppress palm gnav while muted
- *   Hook 9  (InputDispatcher::dispatchOngoingGesture):      Gboard Swype finger glide & WiredMirror HID
- *   Hook 10 (InputDispatcher::dispatchWithoutOngoingGesture): 90Hz touch-swipe, VKB Swype & WiredMirror HID
+ *   Hook 9  (InputDispatcher::dispatchOngoingGesture):      Top Pill Direct Drag, Gboard Swype & WiredMirror HID
+ *   Hook 10 (InputDispatcher::dispatchWithoutOngoingGesture): Top Pill Direct Drag, 90Hz touch-swipe, VKB Swype & HID
  *   Hook 11 (AxrifInputManager::updateSourceStates mouse):  3DoF waist laser, optical FOV leash & auto-sleep
  *   Hook 12 (MousePlatform::Update):                        proximal fading 3D Vulkan laser beam
  *   Hook 18 (VkbLayoutHelper::ApplyHeadRelativeLayout):     larger/higher/closer Virtual Keyboard transform
@@ -70,9 +70,6 @@ _Static_assert(__builtin_offsetof(XrHandJointLocation, pos) == 0x18, "pos offset
 
 /* External trampolines exclusive to SF_PLUGIN_INPUT */
 extern float plt_asinf(float x);
-extern float plt_sinf(float x);
-extern float plt_cosf(float x);
-extern Quat4 plt_node_get_world_rot(const NodeHandle *nh);
 extern void plt_handle_input_mode_changes(void *itm);
 extern void plt_hand_set_draw_mode(void *renderer, int draw_mode);
 extern int plt_is_gnav_displayed(void *gnav, const void *hand_actions);
@@ -151,13 +148,6 @@ static float g_vkb_y_off;
 static float g_vkb_z_off;
 static uint64_t g_vkb_cfg_poll_ms;
 #endif
-
-/* Forward declarations for shared quaternion/camera math used by both Hook 5 (6DoF Clap) & Hook 11 (3DoF Laser) */
-static vec3f vec3_norm(vec3f v);
-static Quat4 quat_norm(Quat4 q);
-static inline Quat4 quat_conj(Quat4 q);
-static vec3f quat_rotate(Quat4 q, vec3f v);
-static int get_eye_world_rot(Quat4 *out_q);
 
 /* ============================================================================
  * 3D Two-Hand Strict Double/Triple-Clap Hand Tracking Mute/Unmute (Hooks 5..8)
@@ -278,17 +268,6 @@ static int get_openxr_hand_joints(const XrHandJointLocation **out_l, const XrHan
     *out_l = vl[0];
     *out_r = vr[0];
     return 1;
-}
-
-static inline float vec3_dot(vec3f a, vec3f b) {
-    return a.x * b.x + a.y * b.y + a.z * b.z;
-}
-
-static inline float vec3_dist(vec3f a, vec3f b) {
-    float dx = a.x - b.x;
-    float dy = a.y - b.y;
-    float dz = a.z - b.z;
-    return sqrtf_inline(dx * dx + dy * dy + dz * dz);
 }
 
 /* Verify index, middle, and ring fingers are extended straight & coplanar with flat palm. */
@@ -789,15 +768,170 @@ static int is_vkb_node(const NodeHandle *start_nh) {
     }
     return 0;
 }
+
+/*
+ * Top Collapsed Pill Direct Drag (Horizon OS Window Chrome) — Input Side (Hooks 9 & 10)
+ * Supports BOTH Hand Pinch (dev_type == 1) and Air Mouse / Mouse (dev_type == 4):
+ *   - Quick taps (< 24px and < 0.016 rad ray sweep) pass through untouched so the stock
+ *     pill expands and Close/Minimize buttons remain 100% responsive.
+ *   - Once drag slop is exceeded, sends one clean outside-release cancel to Caption UI and
+ *     streams the live 3D world ray (from XRMotionEvent::Pointer +0x08 origin / +0x24 dir)
+ *     + Air Mouse wrist-twist depth offset into shared g_pill_drag for Hook 19 to move the
+ *     owning window smoothly via ProposeCpmNodeLocalTransform -> SetPose.
+ */
+static int extract_pointer_ray(const uint8_t *xr_ptr, uint32_t dev_type,
+                               vec3f *out_o, vec3f *out_d) {
+    if (xr_ptr) {
+        vec3f o = *(const vec3f *)(xr_ptr + 0x08);
+        vec3f d = *(const vec3f *)(xr_ptr + 0x24);
+        float l2 = vec3_dot(d, d);
+        if (l2 > 1e-6f) {
+            *out_o = o;
+            *out_d = vec3_norm(d);
+            return 1;
+        }
+    }
+    if (dev_type == 4u && g_was_laser_live) {
+        *out_o = g_last_beam_origin;
+        *out_d = vec3_norm(g_last_beam_dir);
+        return 1;
+    }
+    return 0;
+}
+
+typedef void (*WmAddPtrFn)(void *, uint32_t, const void *);
+
+static int handle_pill_drag_input(void *proxy, uint32_t dev_type, const uint8_t *args,
+                                  WmAddPtrFn add_ptr, const NodeHandle *nh,
+                                  const uint8_t *xr_ptr, uint64_t now_ms) {
+    if (!g_pill_drag.curved_ready || !args || !nh) {
+        return 0;
+    }
+    if (dev_type != 1u && dev_type != 4u) {
+        return 0;
+    }
+
+    uint8_t clicking = args[0x04];
+    int is_caption = (resolve_task_id(nh) == TASK_ID_CAPTION);
+
+    /* Release on matching device ends active drag or restores quick-tap pass-through */
+    if (g_pill_drag.down && g_pill_drag.dev_type == (uint8_t)dev_type && clicking == 0u) {
+        int was_dragging = (g_pill_drag.dragging != 0u);
+        g_pill_drag.dragging = 0u;
+        g_pill_drag.down = 0u;
+        g_pill_drag.drag_inited = 0u;
+        g_pill_drag.cancel_sent = 0u;
+        if (was_dragging) {
+            /* Already sent clean outside-cancel to Caption UI when drag began */
+            return 1;
+        }
+        return 0;
+    }
+
+    /* If pointer moved onto a non-caption panel before crossing drag slop, disarm cleanly */
+    if (!is_caption) {
+        if (g_pill_drag.down && !g_pill_drag.dragging && g_pill_drag.dev_type == (uint8_t)dev_type) {
+            g_pill_drag.down = 0u;
+        }
+        return 0;
+    }
+
+    if (clicking == 0u) {
+        return 0;
+    }
+
+    if (dev_type == 4u) {
+        g_last_caption_hover_ms = now_ms;
+    }
+
+    vec3f ray_o = {0.0f, 0.0f, 0.0f};
+    vec3f ray_d = {0.0f, 0.0f, -1.0f};
+    int got_ray = extract_pointer_ray(xr_ptr, dev_type, &ray_o, &ray_d);
+    float hx = *(const float *)(args + 0x10);
+    float hy = *(const float *)(args + 0x14);
+
+    if (!g_pill_drag.down) {
+        int32_t owner = resolve_owner_task_id(nh);
+        if (owner <= 0) {
+            return 0;
+        }
+        g_pill_drag.down = 1u;
+        g_pill_drag.dragging = 0u;
+        g_pill_drag.drag_inited = 0u;
+        g_pill_drag.cancel_sent = 0u;
+        g_pill_drag.dev_type = (uint8_t)dev_type;
+        g_pill_drag.owner_tid = owner;
+        g_pill_drag.down_ms = now_ms;
+        g_pill_drag.last_seen_ms = now_ms;
+        g_pill_drag.anchor_x = hx;
+        g_pill_drag.anchor_y = hy;
+        g_pill_drag.has_ray = (uint8_t)got_ray;
+        if (got_ray) {
+            g_pill_drag.start_dir = ray_d;
+            g_pill_drag.ray_origin = ray_o;
+            g_pill_drag.ray_dir = ray_d;
+        }
+        g_pill_drag.depth_off = (dev_type == 4u) ? g_drag_depth_off : 0.0f;
+        /* Pass initial press through so quick taps still open the pill menu */
+        return 0;
+    }
+
+    if (g_pill_drag.dev_type != (uint8_t)dev_type) {
+        return 0;
+    }
+
+    g_pill_drag.last_seen_ms = now_ms;
+    if (got_ray) {
+        g_pill_drag.ray_origin = ray_o;
+        g_pill_drag.ray_dir = ray_d;
+        g_pill_drag.has_ray = 1u;
+    }
+    g_pill_drag.depth_off = (dev_type == 4u) ? g_drag_depth_off : 0.0f;
+
+    if (!g_pill_drag.dragging) {
+        float dx = hx - g_pill_drag.anchor_x;
+        float dy = hy - g_pill_drag.anchor_y;
+        float d2 = dx * dx + dy * dy;
+        /* 24px 2D slop OR > 0.016 rad (~0.92 deg) 3D ray sweep (cos(0.016) == 0.999872) */
+        int px_slop = (d2 >= 576.0f);
+        int ray_slop = (got_ray && vec3_dot(g_pill_drag.start_dir, ray_d) < 0.999872f);
+        if (!px_slop && !ray_slop) {
+            return 0;
+        }
+        g_pill_drag.dragging = 1u;
+        g_pill_drag.drag_inited = 0u;
+        if (!g_pill_drag.cancel_sent) {
+            uint8_t cancel_args[0x68];
+            for (int i = 0; i < 0x68; ++i) cancel_args[i] = args[i];
+            cancel_args[0x04] = 0u;                 /* is_clicking = 0 (ACTION_UP) */
+            *(uint32_t *)(cancel_args + 0x08) = 0u; /* buttons = 0 */
+            cancel_args[0x18] = 0u;                 /* is_inside = 0 */
+            cancel_args[0x64] = 1u;                 /* is_outside = 1 -> cancels pill tap cleanly */
+            add_ptr(proxy, dev_type, cancel_args);
+            g_pill_drag.cancel_sent = 1u;
+        }
+        if (!g_pill_drag.logged) {
+            g_pill_drag.logged = 1u;
+            plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                          "pill_drag v4.0 active: task=%d dev=%u",
+                          g_pill_drag.owner_tid, dev_type);
+        }
+        return 1;
+    }
+
+    return 1;
+}
 #endif /* !SF_LEGACY_FIXED_VA */
 
 /*
  * HOOK 9: InputDispatcher::dispatchOngoingGesture (replaces `blr x8` -> addPointer)
- * Caller stack: [sp+0x08] = NodeHandle of hit panel; x0=proxy, w1=device_type, x2=PointerArgs*, x8=fn.
- * Drives Gboard Swype finger-glide streaming on VKB + WiredMirror HID forwarding.
+ * Caller stack: [sp+0x08] = NodeHandle of hit panel; x0=proxy, w1=device_type, x2=PointerArgs*,
+ *               x8=fn, x19=const XRMotionEvent::Pointer*.
+ * Drives Top Pill Direct Drag, Gboard Swype finger-glide streaming on VKB + WiredMirror HID.
  */
 static void aurahacks_wm_ongoing_impl(void *proxy, uint32_t dev_type, const uint8_t *args,
-                                      void *add_ptr_fn, const NodeHandle *nh)
+                                      void *add_ptr_fn, const NodeHandle *nh,
+                                      const uint8_t *xr_ptr)
     __attribute__((used, noinline));
 
 __attribute__((section(".text.entry_wm_ongoing"), naked, used))
@@ -806,20 +940,26 @@ void aurahacks_wm_input_ongoing(void) {
         "bti c\n"
         "add x4, sp, #0x08\n"
         "mov x3, x8\n"
+        "mov x5, x19\n"
         "b aurahacks_wm_ongoing_impl\n"
     );
 }
 
 static void aurahacks_wm_ongoing_impl(void *proxy, uint32_t dev_type, const uint8_t *args,
-                                      void *add_ptr_fn, const NodeHandle *nh) {
+                                      void *add_ptr_fn, const NodeHandle *nh,
+                                      const uint8_t *xr_ptr) {
     typedef void (*AddPtrFn)(void *, uint32_t, const void *);
     AddPtrFn add_ptr = (AddPtrFn)add_ptr_fn;
 
     cache_base_view_from_node(nh);
 
 #ifndef SF_LEGACY_FIXED_VA
+    uint64_t now_ms = now_monotonic_ms();
+    if (handle_pill_drag_input(proxy, dev_type, args, add_ptr, nh, xr_ptr, now_ms)) {
+        return;
+    }
     if (dev_type == 4u && args && nh) {
-        refresh_vkb_props(now_monotonic_ms());
+        refresh_vkb_props(now_ms);
         if ((g_vkb_swype || g_vkb_swype_gesture_active) && is_vkb_node(nh)) {
             uint8_t vkb_args[0x68];
             for (int i = 0; i < 0x68; ++i) vkb_args[i] = args[i];
@@ -830,6 +970,8 @@ static void aurahacks_wm_ongoing_impl(void *proxy, uint32_t dev_type, const uint
             return;
         }
     }
+#else
+    (void)xr_ptr;
 #endif
 
     add_ptr(proxy, dev_type, args);
@@ -838,11 +980,13 @@ static void aurahacks_wm_ongoing_impl(void *proxy, uint32_t dev_type, const uint
 
 /*
  * HOOK 10: InputDispatcher::dispatchWithoutOngoingGesture (replaces `blr x8` -> addPointer)
- * Caller stack: [sp+0x10] = NodeHandle of hit panel; x0=proxy, w1=device_type, x2=PointerArgs*, x8=fn.
- * Drives Direct Touchscreen Finger-Swipe, VKB Swype Glide Typing & WiredMirror HID forwarding.
+ * Caller stack: [sp+0x10] = NodeHandle of hit panel; x0=proxy, w1=device_type, x2=PointerArgs*,
+ *               x8=fn, x22=const XRMotionEvent::Pointer*.
+ * Drives Top Pill Direct Drag, Direct Touchscreen Finger-Swipe, VKB Swype & WiredMirror HID.
  */
 static void aurahacks_wm_hover_impl(void *proxy, uint32_t dev_type, const uint8_t *args,
-                                    void *add_ptr_fn, const NodeHandle *nh)
+                                    void *add_ptr_fn, const NodeHandle *nh,
+                                    const uint8_t *xr_ptr)
     __attribute__((used, noinline));
 
 __attribute__((section(".text.entry_wm_hover"), naked, used))
@@ -851,16 +995,28 @@ void aurahacks_wm_input_hover(void) {
         "bti c\n"
         "add x4, sp, #0x10\n"
         "mov x3, x8\n"
+        "mov x5, x22\n"
         "b aurahacks_wm_hover_impl\n"
     );
 }
 
 static void aurahacks_wm_hover_impl(void *proxy, uint32_t dev_type, const uint8_t *args,
-                                    void *add_ptr_fn, const NodeHandle *nh) {
+                                    void *add_ptr_fn, const NodeHandle *nh,
+                                    const uint8_t *xr_ptr) {
     typedef void (*AddPtrFn)(void *, uint32_t, const void *);
     AddPtrFn add_ptr = (AddPtrFn)add_ptr_fn;
 
     cache_base_view_from_node(nh);
+
+#ifndef SF_LEGACY_FIXED_VA
+    uint64_t hover_now_ms = now_monotonic_ms();
+    if (!g_swipe_active &&
+        handle_pill_drag_input(proxy, dev_type, args, add_ptr, nh, xr_ptr, hover_now_ms)) {
+        return;
+    }
+#else
+    (void)xr_ptr;
+#endif
 
     if (dev_type == 4u && args && nh) {
         uint64_t now_ms = now_monotonic_ms();
@@ -943,44 +1099,6 @@ static void aurahacks_wm_hover_impl(void *proxy, uint32_t dev_type, const uint8_
  * Unified Absolute 3DoF Laser Pointer + Real Optical FOV Soft Leash + Auto-Off.
  * ============================================================================ */
 
-static __attribute__((noinline)) vec3f vec3_norm(vec3f v) {
-    float l2 = v.x * v.x + v.y * v.y + v.z * v.z;
-    if (l2 < 1e-10f) {
-        vec3f fb = {0.0f, 0.0f, -1.0f};
-        return fb;
-    }
-    float inv = 1.0f / sqrtf_inline(l2);
-    vec3f o = {v.x * inv, v.y * inv, v.z * inv};
-    return o;
-}
-
-static __attribute__((noinline)) Quat4 quat_norm(Quat4 q) {
-    float l2 = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
-    if (l2 < 1e-10f) {
-        Quat4 id = {0.0f, 0.0f, 0.0f, 1.0f};
-        return id;
-    }
-    float inv = 1.0f / sqrtf_inline(l2);
-    Quat4 o = {q.x * inv, q.y * inv, q.z * inv, q.w * inv};
-    return o;
-}
-
-static inline Quat4 quat_conj(Quat4 q) {
-    Quat4 c = {-q.x, -q.y, -q.z, q.w};
-    return c;
-}
-
-static __attribute__((noinline)) vec3f quat_rotate(Quat4 q, vec3f v) {
-    float tx = 2.0f * (q.y * v.z - q.z * v.y);
-    float ty = 2.0f * (q.z * v.x - q.x * v.z);
-    float tz = 2.0f * (q.x * v.y - q.y * v.x);
-    vec3f out;
-    out.x = v.x + q.w * tx + (q.y * tz - q.z * ty);
-    out.y = v.y + q.w * ty + (q.z * tx - q.x * tz);
-    out.z = v.z + q.w * tz + (q.x * ty - q.y * tx);
-    return out;
-}
-
 static inline Quat4 quat_shortest_arc(vec3f a, vec3f b) {
     float d = a.x * b.x + a.y * b.y + a.z * b.z;
     if (d < -0.9999f) {
@@ -994,24 +1112,6 @@ static inline Quat4 quat_shortest_arc(vec3f a, vec3f b) {
     q.z = a.x * b.y - a.y * b.x;
     q.w = 1.0f + d;
     return quat_norm(q);
-}
-
-static int get_eye_world_rot(Quat4 *out_q) {
-    void *base_view = g_cached_base_view;
-    if (!base_view) return 0;
-    void *const *vtable = *(void *const *const *)base_view;
-    if (!vtable) return 0;
-    typedef void *(*GetCamMgrFn)(void *);
-    GetCamMgrFn get_cm = (GetCamMgrFn)vtable[0x70 / 8];
-    if (!get_cm) return 0;
-    void *cam_mgr = get_cm(base_view);
-    if (!cam_mgr) return 0;
-    CompHandle32 cam_h = plt_camera_mgr_get_camera(cam_mgr);
-    if (!cam_h.comp_ptr) return 0;
-    NodeHandle cam_nh = *(const NodeHandle *)cam_h.comp_ptr;
-    if (!cam_nh.node_impl) return 0;
-    *out_q = quat_norm(plt_node_get_world_rot(&cam_nh));
-    return 1;
 }
 
 typedef struct {

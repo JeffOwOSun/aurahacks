@@ -2,7 +2,8 @@
  * AuraHacks SpaceFlinger Plugin: aura-curved-panels (sf_plugin_curved.c)
  *
  * Feature 3 — Adaptive Curved Panels, 2x-4K Precomposition Supersampling,
- * Native Curved Resize Handles & Body-Anchored Follow Mode (Hooks 1..4, 13..17, 19):
+ * Native Curved Resize Handles, Body-Anchored Follow Mode, Spatial Window Tiling
+ * & Top Collapsed Pill Direct Drag (Hooks 1..4, 13..17, 19):
  *   Hook 1  (PrecompositedPanelController::Update): 1.0x..3.0x supersampling (clamped 4096x4096)
  *   Hook 2  (PanelRenderer::UpdateMesh(int)):       100-seg adaptive cylindrical mesh
  *   Hook 3  (PanelCollider::HasIntersection):       exact curved raycast collider (1/R_world)
@@ -12,7 +13,7 @@
  *   Hook 15 (ReformHandler::SetOptions):            preserve curved radius & capture ReformOptions
  *   Hook 16 (ReformController::GetCurrentRenderState): cylindrical arc-length corner hit-test unwrap
  *   Hook 17 (ReformController::UpdateCursorPosition):  cylindrical arc-length hover glow unwrap
- *   Hook 19 (ReformHandler::Update):                live per-task Body-Anchored Follow / MiniMode
+ *   Hook 19 (ReformHandler::Update):                live Follow Mode, Spatial Tiling & Pill Direct Drag
  *
  * Strictly zero dependencies on sf_plugin_input.c; only uses sf_core.h and
  * SF_PLUGIN_CURVED / SF_PLUGIN_ALL trampolines.
@@ -142,6 +143,34 @@ static uint8_t g_follow_globals_ready;
 static uint8_t g_follow_logged;
 static uint64_t g_follow_globals_buf[16]; /* 128 B (>= 0x70 B FollowMode::Globals) */
 static ReformFollowSlot g_reform_slots[MAX_REFORM_SLOTS];
+
+/* Spatial Window Tiling Option A (Hook 19, debug.aurahacks.tile_cmd) .bss state */
+#define TILE_POLL_MS       120ULL
+#define MAX_TILE_TASKS     4
+
+typedef struct {
+    uint8_t valid;
+    uint8_t pad[3];
+    int32_t preset;
+    float   dist_m;
+    float   gap_m;
+    float   wrap_frac;
+    vec3f   anchor_head_pos;
+    float   anchor_yaw;
+    float   pitch_y_off;
+    int32_t count;
+    int32_t tids[MAX_TILE_TASKS];
+} TileClusterState;
+
+static TileClusterState g_tile_cluster;
+static uint32_t g_last_tile_seq;
+static uint64_t g_tile_poll_ms;
+
+/* Top Collapsed Pill Direct Drag (Hook 19 pose driver) .bss state */
+static float g_pdrag_dist;
+static float g_pdrag_y_off;
+static float g_pdrag_lat_off;
+static float g_pdrag_base_depth_off;
 #endif /* !SF_LEGACY_FIXED_VA */
 
 /* External trampolines exclusive to SF_PLUGIN_CURVED */
@@ -175,6 +204,8 @@ extern void fn_follow_create_globals(void);        /* indirect x8 return: 0x70-b
 extern void *plt_get_follow_mode_pool(void *comp_mgr);
 extern void plt_follow_mode_setup(void *fm_comp, const void *globals);
 extern void plt_pool_post_setup(void *pool, void *comp, int is_active);
+extern void fn_reform_propose_local_trs(void); /* indirect x8 return: ImpTransformF (40B) */
+extern void plt_reform_set_pose(void *rh, const ImpTransformF *local_trs);
 #endif
 
 static void parse_overrides_str(const char *s) {
@@ -1391,10 +1422,559 @@ static vec3f aurahacks_rc_unwrap_local_point_impl(const NodeHandle *rc_nh, const
 }
 
 #ifndef SF_LEGACY_FIXED_VA
+/* ============================================================================
+ * Authoritative World Pose Setter, Spatial Window Tiling Option A &
+ * Top Collapsed Pill Direct Drag (Hook 19)
+ * ============================================================================ */
+
+static int set_reform_handler_world_pose(void *rh, vec3f world_pos,
+                                         vec3f right_v, vec3f up_v, vec3f back_v) {
+    if (!rh) return 0;
+    NodeHandle rh_nh = *(const NodeHandle *)rh;
+    if (!rh_nh.node_impl || !plt_node_is_valid(&rh_nh)) {
+        return 0;
+    }
+
+    /* Preserve exact current world scale so tiling & pill-drag never squash window sizes */
+    vec3f sc = plt_node_get_world_scale(&rh_nh);
+    float sx = fabsf_inline(sc.x);
+    float sy = fabsf_inline(sc.y);
+    float sz = fabsf_inline(sc.z);
+    if (sx < 0.05f || sx > 20.0f) sx = 1.0f;
+    if (sy < 0.05f || sy > 20.0f) sy = 1.0f;
+    if (sz < 0.05f || sz > 20.0f) sz = 1.0f;
+
+    /* Column-major filament::math::mat4f: col0=right*sx, col1=up*sy, col2=back*sz, col3=(pos,1) */
+    float mat[16];
+    mat[0]  = right_v.x * sx; mat[1]  = right_v.y * sx; mat[2]  = right_v.z * sx; mat[3]  = 0.0f;
+    mat[4]  = up_v.x * sy;    mat[5]  = up_v.y * sy;    mat[6]  = up_v.z * sy;    mat[7]  = 0.0f;
+    mat[8]  = back_v.x * sz;  mat[9]  = back_v.y * sz;  mat[10] = back_v.z * sz;  mat[11] = 0.0f;
+    mat[12] = world_pos.x;    mat[13] = world_pos.y;    mat[14] = world_pos.z;    mat[15] = 1.0f;
+
+    ImpTransformF local_trs;
+    __asm__ volatile(
+        "mov x8, %0\n"
+        "mov x0, %1\n"
+        "mov x1, %2\n"
+        "bl fn_reform_propose_local_trs\n"
+        :
+        : "r"(&local_trs), "r"(rh), "r"(mat)
+        : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+          "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x30",
+          "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "memory"
+    );
+    plt_reform_set_pose(rh, &local_trs);
+    return 1;
+}
+
+static void lookup_task_world_dims(int32_t tid, float *out_w, float *out_h) {
+    float best_w = 0.0f;
+    float best_h = 0.0f;
+    if (tid > 0) {
+        for (int i = 0; i < MAX_TRACKED_PANELS; ++i) {
+            if (g_panels[i].valid && g_panels[i].task_id == tid && g_panels[i].w_world > best_w) {
+                best_w = g_panels[i].w_world;
+                best_h = g_panels[i].h_world;
+            }
+        }
+    }
+    if (best_w >= 0.25f && best_h >= 0.14f) {
+        *out_w = best_w;
+        *out_h = best_h;
+    } else {
+        *out_w = 0.90f;
+        *out_h = 0.56f;
+    }
+}
+
+static int get_head_world_pose_yaw(const NodeHandle *any_nh, vec3f *out_pos, float *out_yaw) {
+    if (!get_eye_world_pos(any_nh, out_pos)) {
+        return 0;
+    }
+    Quat4 cam_q;
+    if (!get_eye_world_rot(&cam_q)) {
+        *out_yaw = 0.0f;
+        return 1;
+    }
+    const vec3f fwd_local = {0.0f, 0.0f, -1.0f};
+    vec3f cam_fwd = quat_rotate(cam_q, fwd_local);
+    float fh2 = cam_fwd.x * cam_fwd.x + cam_fwd.z * cam_fwd.z;
+    if (fh2 > 1e-4f) {
+        *out_yaw = plt_atan2f(cam_fwd.x, -cam_fwd.z);
+    } else {
+        *out_yaw = 0.0f;
+    }
+    return 1;
+}
+
+static ReformFollowSlot *find_live_reform_slot_by_tid(int32_t tid, uint64_t now_ms) {
+    if (tid <= 0) return 0;
+    ReformFollowSlot *best = 0;
+    uint64_t best_ms = 0ULL;
+    for (int i = 0; i < MAX_REFORM_SLOTS; ++i) {
+        ReformFollowSlot *s = &g_reform_slots[i];
+        if (!s->valid || !s->rh || s->task_id != tid) {
+            continue;
+        }
+        if (now_ms > 0 && s->last_seen_ms > 0 && (now_ms - s->last_seen_ms) > 1500ULL) {
+            continue;
+        }
+        if (!best || s->last_seen_ms >= best_ms) {
+            best = s;
+            best_ms = s->last_seen_ms;
+        }
+    }
+    return best;
+}
+
+static int parse_signed_int_token(const char *s, int *pos, int32_t *out_val) {
+    int i = *pos;
+    int neg = 0;
+    if (s[i] == '-') {
+        neg = 1;
+        ++i;
+    } else if (s[i] == '+') {
+        ++i;
+    }
+    int32_t v = 0;
+    int has = 0;
+    while (s[i] >= '0' && s[i] <= '9') {
+        v = v * 10 + (int32_t)(s[i] - '0');
+        has = 1;
+        ++i;
+    }
+    if (!has) return 0;
+    *pos = i;
+    *out_val = neg ? -v : v;
+    return 1;
+}
+
+static int parse_csv_tids(const char *s, int pos, int32_t out_tids[MAX_TILE_TASKS]) {
+    int cnt = 0;
+    while (s[pos] != '\0' && cnt < MAX_TILE_TASKS) {
+        while (s[pos] == ',' || s[pos] == ' ' || s[pos] == ':') ++pos;
+        if (s[pos] == '\0') break;
+        int32_t tid = 0;
+        if (!parse_signed_int_token(s, &pos, &tid)) {
+            while (s[pos] != '\0' && s[pos] != ',') ++pos;
+            continue;
+        }
+        if (tid > 0) {
+            int dup = 0;
+            for (int k = 0; k < cnt; ++k) {
+                if (out_tids[k] == tid) { dup = 1; break; }
+            }
+            if (!dup) {
+                out_tids[cnt++] = tid;
+            }
+        }
+    }
+    return cnt;
+}
+
+/*
+ * Compute flush, zero-overlap (x_arc, y_off) centers for all 5 Option A tiling presets:
+ *   1 = 1+1 Side-by-Side
+ *   2 = 1+2 Focus Cockpit (slot 0 dead-center hero, slot 1 left wing, slot 2 right wing)
+ *   3 = 3-Up Panorama Row (contiguous left-to-right centered row)
+ *   4 = 2x2 Cinema Grid
+ *   5 = 1+2V Hero + Vertical Right Stack
+ */
+static void compute_tile_preset_slots(int32_t preset, int n,
+                                      const float W[MAX_TILE_TASKS],
+                                      const float H[MAX_TILE_TASKS],
+                                      float gap,
+                                      float out_x[MAX_TILE_TASKS],
+                                      float out_y[MAX_TILE_TASKS]) {
+    for (int i = 0; i < n; ++i) {
+        out_x[i] = 0.0f;
+        out_y[i] = 0.0f;
+    }
+    if (n <= 1) {
+        return;
+    }
+
+    if (preset == 2) {
+        /* 1+2 Focus Cockpit: slot 0 centered hero, slot 1 left, slot 2 right, optional slot 3 top */
+        if (n == 2) {
+            out_x[0] = 0.0f;
+            out_x[1] = 0.5f * W[0] + gap + 0.5f * W[1];
+            return;
+        }
+        out_x[0] = 0.0f;
+        out_x[1] = -(0.5f * W[0] + gap + 0.5f * W[1]);
+        out_x[2] = +(0.5f * W[0] + gap + 0.5f * W[2]);
+        if (n >= 4) {
+            float max_base_h = H[0];
+            if (W[3] > W[0]) {
+                if (H[1] > max_base_h) max_base_h = H[1];
+                if (H[2] > max_base_h) max_base_h = H[2];
+            }
+            out_x[3] = 0.0f;
+            out_y[3] = 0.5f * max_base_h + gap + 0.5f * H[3];
+        }
+        return;
+    }
+
+    if (preset == 4 && n >= 3) {
+        /* 2x2 Cinema Grid: top row [0, 1], bottom row [2] or [2, 3] */
+        float top_h = (H[0] > H[1]) ? H[0] : H[1];
+        float bot_h = (n >= 4) ? ((H[2] > H[3]) ? H[2] : H[3]) : H[2];
+        float y_top = +0.5f * (bot_h + gap);
+        float y_bot = -0.5f * (top_h + gap);
+        float t_top = W[0] + gap + W[1];
+        out_x[0] = -0.5f * t_top + 0.5f * W[0];
+        out_x[1] = +0.5f * t_top - 0.5f * W[1];
+        out_y[0] = y_top;
+        out_y[1] = y_top;
+        if (n == 3) {
+            out_x[2] = 0.0f;
+            out_y[2] = y_bot;
+        } else {
+            float t_bot = W[2] + gap + W[3];
+            out_x[2] = -0.5f * t_bot + 0.5f * W[2];
+            out_x[3] = +0.5f * t_bot - 0.5f * W[3];
+            out_y[2] = y_bot;
+            out_y[3] = y_bot;
+        }
+        return;
+    }
+
+    if (preset == 5 && n >= 3) {
+        /* 1+2V Hero + Stacked Side: slot 0 hero, slots [1, 2] stacked right, optional slot 3 left */
+        float w_stack = (W[1] > W[2]) ? W[1] : W[2];
+        float y_top = +0.5f * (H[2] + gap);
+        float y_bot = -0.5f * (H[1] + gap);
+        if (n == 3) {
+            float tot = W[0] + gap + w_stack;
+            out_x[0] = -0.5f * tot + 0.5f * W[0];
+            float stack_left = out_x[0] + 0.5f * W[0] + gap;
+            out_x[1] = stack_left + 0.5f * W[1];
+            out_x[2] = stack_left + 0.5f * W[2];
+            out_y[1] = y_top;
+            out_y[2] = y_bot;
+        } else {
+            float tot = W[3] + gap + W[0] + gap + w_stack;
+            out_x[3] = -0.5f * tot + 0.5f * W[3];
+            out_x[0] = out_x[3] + 0.5f * W[3] + gap + 0.5f * W[0];
+            float stack_left = out_x[0] + 0.5f * W[0] + gap;
+            out_x[1] = stack_left + 0.5f * W[1];
+            out_x[2] = stack_left + 0.5f * W[2];
+            out_y[1] = y_top;
+            out_y[2] = y_bot;
+        }
+        return;
+    }
+
+    /* Preset 1 (1+1 Side-by-Side) & Preset 3 (3-Up Panorama Row) & fallback: centered horizontal row */
+    float tot_w = gap * (float)(n - 1);
+    for (int i = 0; i < n; ++i) {
+        tot_w += W[i];
+    }
+    float cursor = -0.5f * tot_w;
+    for (int i = 0; i < n; ++i) {
+        out_x[i] = cursor + 0.5f * W[i];
+        cursor += W[i] + gap;
+    }
+}
+
+static int apply_tile_cluster(uint64_t now_ms) {
+    if (!g_tile_cluster.valid || g_tile_cluster.count <= 0) {
+        return 0;
+    }
+
+    /* Resolve live non-followed ReformHandlers for listed task IDs */
+    ReformFollowSlot *slots[MAX_TILE_TASKS];
+    float W[MAX_TILE_TASKS];
+    float H[MAX_TILE_TASKS];
+    int n = 0;
+    for (int i = 0; i < g_tile_cluster.count && n < MAX_TILE_TASKS; ++i) {
+        int32_t tid = g_tile_cluster.tids[i];
+        if (lookup_desired_follow(tid) != 0u) {
+            continue; /* Body-Anchored Follow windows stay untouched */
+        }
+        ReformFollowSlot *s = find_live_reform_slot_by_tid(tid, now_ms);
+        if (!s || !s->rh || s->applied_follow != 0u) {
+            continue;
+        }
+        slots[n] = s;
+        lookup_task_world_dims(tid, &W[n], &H[n]);
+        n++;
+    }
+    if (n <= 0) {
+        return 0;
+    }
+
+    float xs[MAX_TILE_TASKS];
+    float ys[MAX_TILE_TASKS];
+    compute_tile_preset_slots(g_tile_cluster.preset, n, W, H, g_tile_cluster.gap_m, xs, ys);
+
+    float cy = plt_cosf(g_tile_cluster.anchor_yaw);
+    float sy = plt_sinf(g_tile_cluster.anchor_yaw);
+    vec3f fwd_h   = { sy, 0.0f, -cy };
+    vec3f right_h = { cy, 0.0f,  sy };
+    vec3f up_w    = { 0.0f, 1.0f, 0.0f };
+
+    float R = g_tile_cluster.dist_m;
+    float w_frac = g_tile_cluster.wrap_frac;
+    vec3f head = g_tile_cluster.anchor_head_pos;
+
+    int moved = 0;
+    for (int i = 0; i < n; ++i) {
+        float x_arc = xs[i];
+        float y_val = ys[i] + g_tile_cluster.pitch_y_off;
+        float lateral = x_arc;
+        float forward = R;
+        float alpha = 0.0f;
+
+        if (w_frac > 0.005f) {
+            float r_eff = R / w_frac;
+            alpha = x_arc / r_eff;
+            if (alpha > 1.25f) alpha = 1.25f;
+            if (alpha < -1.25f) alpha = -1.25f;
+            float ca = plt_cosf(alpha);
+            float sa = plt_sinf(alpha);
+            lateral = r_eff * sa;
+            forward = R - r_eff * (1.0f - ca);
+        }
+
+        float ca = plt_cosf(alpha);
+        float sa = plt_sinf(alpha);
+        vec3f pos = {
+            head.x + fwd_h.x * forward + right_h.x * lateral,
+            head.y + y_val,
+            head.z + fwd_h.z * forward + right_h.z * lateral
+        };
+        vec3f p_right = {
+            right_h.x * ca - fwd_h.x * sa,
+            0.0f,
+            right_h.z * ca - fwd_h.z * sa
+        };
+        vec3f p_back = {
+            -(fwd_h.x * ca + right_h.x * sa),
+            0.0f,
+            -(fwd_h.z * ca + right_h.z * sa)
+        };
+        if (set_reform_handler_world_pose(slots[i]->rh, pos, p_right, up_w, p_back)) {
+            moved++;
+        }
+    }
+    return moved;
+}
+
+static void poll_and_execute_tile_cmd(uint64_t now_ms, const NodeHandle *any_nh) {
+    if (g_tile_poll_ms != 0ULL && now_ms > 0 && (now_ms - g_tile_poll_ms) < TILE_POLL_MS) {
+        return;
+    }
+    g_tile_poll_ms = now_ms ? now_ms : 1ULL;
+
+    char buf[96];
+    int len = plt_property_get("debug.aurahacks.tile_cmd", buf);
+    if (len <= 0 || buf[0] == '\0') {
+        return;
+    }
+
+    int p = 0;
+    int32_t seq_i = 0;
+    if (!parse_signed_int_token(buf, &p, &seq_i) || seq_i <= 0 || buf[p] != ':') {
+        return;
+    }
+    uint32_t seq = (uint32_t)seq_i;
+    if (seq == g_last_tile_seq) {
+        return;
+    }
+    g_last_tile_seq = seq;
+    ++p; /* skip ':' */
+
+    if (buf[p] == 'G' && buf[p + 1] == ':') {
+        /* Format 2: <seq>:G:<dyaw_mrad>:<dpitch_mrad>:<ddist_cm>:<tid0>,<tid1>,... */
+        p += 2;
+        int32_t dyaw_mrad = 0, dpitch_mrad = 0, ddist_cm = 0;
+        if (!parse_signed_int_token(buf, &p, &dyaw_mrad) || buf[p] != ':') return;
+        ++p;
+        if (!parse_signed_int_token(buf, &p, &dpitch_mrad) || buf[p] != ':') return;
+        ++p;
+        if (!parse_signed_int_token(buf, &p, &ddist_cm)) return;
+        if (buf[p] == ':') ++p;
+
+        int32_t tids[MAX_TILE_TASKS];
+        int n_tids = parse_csv_tids(buf, p, tids);
+
+        if (!g_tile_cluster.valid) {
+            vec3f hp = {0.0f, 0.0f, 0.0f};
+            float hy = 0.0f;
+            if (!get_head_world_pose_yaw(any_nh, &hp, &hy)) return;
+            g_tile_cluster.valid = 1u;
+            g_tile_cluster.preset = 2;
+            g_tile_cluster.dist_m = 1.65f;
+            g_tile_cluster.gap_m = 0.03f;
+            g_tile_cluster.wrap_frac = 0.85f;
+            g_tile_cluster.anchor_head_pos = hp;
+            g_tile_cluster.anchor_yaw = hy;
+            g_tile_cluster.pitch_y_off = 0.0f;
+        }
+        if (n_tids > 0) {
+            g_tile_cluster.count = n_tids;
+            for (int i = 0; i < n_tids; ++i) g_tile_cluster.tids[i] = tids[i];
+        }
+        if (dyaw_mrad == 0 && dpitch_mrad == 0 && ddist_cm == 0) {
+            /* Re-center cluster cleanly in front of current head pose */
+            vec3f hp = {0.0f, 0.0f, 0.0f};
+            float hy = 0.0f;
+            if (get_head_world_pose_yaw(any_nh, &hp, &hy)) {
+                g_tile_cluster.anchor_head_pos = hp;
+                g_tile_cluster.anchor_yaw = hy;
+                g_tile_cluster.pitch_y_off = 0.0f;
+            }
+        } else {
+            g_tile_cluster.anchor_yaw += (float)dyaw_mrad * 0.001f;
+            float new_r = g_tile_cluster.dist_m + (float)ddist_cm * 0.01f;
+            if (new_r < 1.00f) new_r = 1.00f;
+            if (new_r > 2.40f) new_r = 2.40f;
+            g_tile_cluster.dist_m = new_r;
+            float new_py = g_tile_cluster.pitch_y_off + ((float)dpitch_mrad * 0.001f) * new_r;
+            if (new_py < -0.65f) new_py = -0.65f;
+            if (new_py > 0.65f) new_py = 0.65f;
+            g_tile_cluster.pitch_y_off = new_py;
+        }
+
+        int moved = apply_tile_cluster(now_ms);
+        plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                      "tile seq=%u group n=%d R=%.2fm dy=%d dp=%d dd=%d",
+                      seq, moved, (double)g_tile_cluster.dist_m,
+                      dyaw_mrad, dpitch_mrad, ddist_cm);
+        return;
+    }
+
+    /* Format 1: <seq>:<preset>:<dist_cm>:<gap_cm>:<wrap_pct>:<tid0>,<tid1>,... */
+    int32_t preset = 2, dist_cm = 165, gap_cm = 3, wrap_pct = 85;
+    if (!parse_signed_int_token(buf, &p, &preset) || buf[p] != ':') return;
+    ++p;
+    if (!parse_signed_int_token(buf, &p, &dist_cm) || buf[p] != ':') return;
+    ++p;
+    if (!parse_signed_int_token(buf, &p, &gap_cm) || buf[p] != ':') return;
+    ++p;
+    if (!parse_signed_int_token(buf, &p, &wrap_pct) || buf[p] != ':') return;
+    ++p;
+
+    if (preset < 1) preset = 1;
+    if (preset > 5) preset = 5;
+    if (dist_cm < 100) dist_cm = 100;
+    if (dist_cm > 240) dist_cm = 240;
+    if (gap_cm < 1) gap_cm = 1;
+    if (gap_cm > 10) gap_cm = 10;
+    if (wrap_pct < 0) wrap_pct = 0;
+    if (wrap_pct > 100) wrap_pct = 100;
+
+    int32_t tids[MAX_TILE_TASKS];
+    int n_tids = parse_csv_tids(buf, p, tids);
+    if (n_tids <= 0) {
+        return;
+    }
+
+    vec3f hp = {0.0f, 0.0f, 0.0f};
+    float hy = 0.0f;
+    if (!get_head_world_pose_yaw(any_nh, &hp, &hy)) {
+        return;
+    }
+
+    g_tile_cluster.valid = 1u;
+    g_tile_cluster.preset = preset;
+    g_tile_cluster.dist_m = (float)dist_cm * 0.01f;
+    g_tile_cluster.gap_m = (float)gap_cm * 0.01f;
+    g_tile_cluster.wrap_frac = (float)wrap_pct * 0.01f;
+    g_tile_cluster.anchor_head_pos = hp;
+    g_tile_cluster.anchor_yaw = hy;
+    g_tile_cluster.pitch_y_off = 0.0f;
+    g_tile_cluster.count = n_tids;
+    for (int i = 0; i < n_tids; ++i) {
+        g_tile_cluster.tids[i] = tids[i];
+    }
+
+    int moved = apply_tile_cluster(now_ms);
+    plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                  "tile seq=%u preset=%d n=%d R=%.2fm wrap=%d%%",
+                  seq, preset, moved, (double)g_tile_cluster.dist_m, wrap_pct);
+}
+
+static void step_pill_direct_drag(void *rh, const NodeHandle *rh_nh, int32_t tid, uint64_t now_ms) {
+    g_pill_drag.curved_ready = 1u;
+    if (!g_pill_drag.dragging) {
+        return;
+    }
+    if (now_ms > 0 && g_pill_drag.last_seen_ms > 0 &&
+        (now_ms - g_pill_drag.last_seen_ms) > 220ULL) {
+        g_pill_drag.dragging = 0u;
+        g_pill_drag.down = 0u;
+        g_pill_drag.drag_inited = 0u;
+        g_pill_drag.cancel_sent = 0u;
+        return;
+    }
+    if (!g_pill_drag.has_ray || tid <= 0 || tid != g_pill_drag.owner_tid) {
+        return;
+    }
+
+    vec3f head_pos;
+    if (!get_eye_world_pos(rh_nh, &head_pos)) {
+        return;
+    }
+    vec3f ray_o = g_pill_drag.ray_origin;
+    vec3f ray_d = vec3_norm(g_pill_drag.ray_dir);
+    vec3f up_w = {0.0f, 1.0f, 0.0f};
+
+    if (!g_pill_drag.drag_inited) {
+        vec3f win_pos = plt_node_get_world_pos(rh_nh);
+        vec3f rel = { win_pos.x - ray_o.x, win_pos.y - ray_o.y, win_pos.z - ray_o.z };
+        float t_ray = vec3_dot(rel, ray_d);
+        if (t_ray < 0.45f) t_ray = 0.45f;
+        if (t_ray > 4.50f) t_ray = 4.50f;
+        vec3f grab_pt = {
+            ray_o.x + ray_d.x * t_ray,
+            ray_o.y + ray_d.y * t_ray,
+            ray_o.z + ray_d.z * t_ray
+        };
+        vec3f to_head0 = { head_pos.x - grab_pt.x, 0.0f, head_pos.z - grab_pt.z };
+        vec3f back0 = vec3_norm(to_head0);
+        vec3f right0 = { back0.z, 0.0f, -back0.x };
+        vec3f delta = { win_pos.x - grab_pt.x, win_pos.y - grab_pt.y, win_pos.z - grab_pt.z };
+        g_pdrag_dist = t_ray;
+        g_pdrag_y_off = delta.y;
+        g_pdrag_lat_off = vec3_dot(delta, right0);
+        g_pdrag_base_depth_off = g_pill_drag.depth_off;
+        g_pill_drag.drag_inited = 1u;
+    }
+
+    float d = g_pdrag_dist + (g_pill_drag.depth_off - g_pdrag_base_depth_off);
+    if (d < 0.45f) d = 0.45f;
+    if (d > 4.50f) d = 4.50f;
+
+    vec3f target_grab = {
+        ray_o.x + ray_d.x * d,
+        ray_o.y + ray_d.y * d,
+        ray_o.z + ray_d.z * d
+    };
+    vec3f to_head = { head_pos.x - target_grab.x, 0.0f, head_pos.z - target_grab.z };
+    float th2 = to_head.x * to_head.x + to_head.z * to_head.z;
+    vec3f back_v = { 0.0f, 0.0f, 1.0f };
+    if (th2 > 1e-4f) {
+        float inv = 1.0f / sqrtf_inline(th2);
+        back_v.x = to_head.x * inv;
+        back_v.z = to_head.z * inv;
+    }
+    vec3f right_v = { back_v.z, 0.0f, -back_v.x };
+    vec3f target_pos = {
+        target_grab.x + right_v.x * g_pdrag_lat_off,
+        target_grab.y + g_pdrag_y_off,
+        target_grab.z + right_v.z * g_pdrag_lat_off
+    };
+
+    (void)set_reform_handler_world_pose(rh, target_pos, right_v, up_w, back_v);
+}
+
 /* HOOK 19: ReformHandler::Update(const imp::FrameTime&)
  * Replaces unique `bl ReformHandler::MaybeUpdatePositionFromWallPinning@plt`
  * at the very top of ReformHandler::Update (before FollowMode::MaybeComputeNewState runs).
- * Polls `debug.aurahacks.follow_tasks` every 250ms and applies Follow / MiniMode live! */
+ * Drives live Body-Anchored Follow Mode, Spatial Window Tiling Option A & Top Pill Direct Drag! */
 __attribute__((section(".text.entry_reform_update"), used))
 void aurahacks_reform_update_hook(void *rh, const void *frame_time) {
     plt_reform_wall_pinning(rh, frame_time);
@@ -1419,20 +1999,20 @@ void aurahacks_reform_update_hook(void *rh, const void *frame_time) {
 
     uint32_t eid = (uint32_t)rh_nh.entity;
     ReformFollowSlot *slot = find_or_alloc_reform_slot(rh, eid, now_ms);
-    if (!slot || !slot->has_opts) {
-        return;
-    }
-    if (slot->task_id <= 0) {
-        slot->task_id = resolve_task_id(&rh_nh);
-    }
-    if (slot->task_id <= 0) {
-        return;
+    if (slot) {
+        if (slot->task_id <= 0) {
+            slot->task_id = resolve_task_id(&rh_nh);
+        }
+        if (slot->has_opts && slot->task_id > 0) {
+            uint8_t desired = lookup_desired_follow(slot->task_id);
+            int needs_attach = (desired > 0u && *(void *const *)((const uint8_t *)rh + 0x90) == 0);
+            if (desired != slot->applied_follow || needs_attach) {
+                apply_follow_to_slot(slot, desired);
+            }
+        }
+        step_pill_direct_drag(rh, &rh_nh, slot->task_id, now_ms);
     }
 
-    uint8_t desired = lookup_desired_follow(slot->task_id);
-    int needs_attach = (desired > 0u && *(void *const *)((const uint8_t *)rh + 0x90) == 0);
-    if (desired != slot->applied_follow || needs_attach) {
-        apply_follow_to_slot(slot, desired);
-    }
+    poll_and_execute_tile_cmd(now_ms, &rh_nh);
 }
 #endif /* !SF_LEGACY_FIXED_VA */

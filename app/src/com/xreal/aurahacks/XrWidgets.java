@@ -215,6 +215,7 @@ public final class XrWidgets {
         private int[] ticks = new int[0];
         private boolean hovered;
         private boolean dragging;
+        private boolean compact;
         private OnValueChangeListener listener;
 
         private final Paint trackBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -252,6 +253,12 @@ public final class XrWidgets {
             this.listener = l;
         }
 
+        public void setCompact(boolean compact) {
+            this.compact = compact;
+            requestLayout();
+            invalidate();
+        }
+
         public void setValueQuiet(int v) {
             int clamped = clampStep(v);
             if (this.value != clamped) {
@@ -281,7 +288,7 @@ public final class XrWidgets {
         @Override
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
             int w = MeasureSpec.getSize(widthMeasureSpec);
-            int h = XrTheme.dp(getContext(), 48);
+            int h = XrTheme.dp(getContext(), compact ? 34 : 48);
             setMeasuredDimension(w, h);
         }
 
@@ -342,7 +349,7 @@ public final class XrWidgets {
             float h = getHeight();
             float cy = h * 0.5f;
             float pad = XrTheme.dpf(c, 6f);
-            float trackH = XrTheme.dpf(c, 12f);
+            float trackH = XrTheme.dpf(c, compact ? 10f : 12f);
             float trackR = trackH * 0.5f;
             float trackL = pad;
             float trackRgt = w - pad;
@@ -377,7 +384,7 @@ public final class XrWidgets {
             float clampedX = Math.max(trackL + XrTheme.dpf(c, 3f),
                     Math.min(trackRgt - XrTheme.dpf(c, 3f), handleX));
             float hw = XrTheme.dpf(c, dragging ? 3.8f : 3.0f);
-            float hh = XrTheme.dpf(c, 15f);
+            float hh = XrTheme.dpf(c, compact ? 12f : 15f);
             float border = XrTheme.dpf(c, 2.2f);
 
             if (hovered || dragging) {

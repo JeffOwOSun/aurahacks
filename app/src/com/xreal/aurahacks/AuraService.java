@@ -83,6 +83,16 @@ public class AuraService extends Service implements SensorEventListener {
     public static final String ACTION_FOLLOW_SET = "com.xreal.aurahacks.FOLLOW_SET";
     public static final String EXTRA_TASK_ID = "task_id";
     public static final String EXTRA_FOLLOW_MODE = "follow_mode";
+    public static final String ACTION_TILE_APPLY = "com.xreal.aurahacks.TILE_APPLY";
+    public static final String ACTION_TILE_GROUP = "com.xreal.aurahacks.TILE_GROUP";
+    public static final String EXTRA_TILE_PRESET = "tile_preset";
+    public static final String EXTRA_TILE_DIST_CM = "tile_dist_cm";
+    public static final String EXTRA_TILE_GAP_CM = "tile_gap_cm";
+    public static final String EXTRA_TILE_WRAP_PCT = "tile_wrap_pct";
+    public static final String EXTRA_TILE_EXCLUDE_TID = "tile_exclude_tid";
+    public static final String EXTRA_TILE_DYAW = "tile_dyaw";
+    public static final String EXTRA_TILE_DPITCH = "tile_dpitch";
+    public static final String EXTRA_TILE_DDIST = "tile_ddist";
     public static final String EXTRA_PANEL_STRENGTH = "panel_strength";
     public static final String EXTRA_PANEL_ASPECT = "panel_aspect";
     public static final String EXTRA_PANEL_SS = "panel_ss";
@@ -126,6 +136,11 @@ public class AuraService extends Service implements SensorEventListener {
     public static volatile boolean dpinSwitchBusy = false;
     public static volatile String dpinSwitchMessage = "";
     public static volatile PanelState latestPanelState = new PanelState();
+    public static volatile int lastTilePreset = 2;
+    public static volatile int lastTileDistCm = 165;
+    public static volatile int lastTileGapCm = 3;
+    public static volatile int lastTileWrapPct = 85;
+    public static volatile int lastTiledCount = 0;
     public static volatile OtaState.OtaStatus latestOtaStatus = new OtaState.OtaStatus();
     public static volatile boolean otaPrepareBusy = false;
     public static volatile String otaPrepareMessage = "";
@@ -183,6 +198,52 @@ public class AuraService extends Service implements SensorEventListener {
             i.setAction(ACTION_FOLLOW_SET);
             i.putExtra(EXTRA_TASK_ID, taskId);
             i.putExtra(EXTRA_FOLLOW_MODE, clamped);
+            try { ctx.startForegroundService(i); } catch (Throwable ignored) {}
+        }
+    }
+
+    public static void sendTileApply(Context ctx, int preset, int distCm, int gapCm, int wrapPct, int excludeTid) {
+        int p = Math.max(1, Math.min(5, preset));
+        int d = Math.max(100, Math.min(240, distCm));
+        int g = Math.max(1, Math.min(10, gapCm));
+        int w = Math.max(0, Math.min(100, wrapPct));
+        lastTilePreset = p;
+        lastTileDistCm = d;
+        lastTileGapCm = g;
+        lastTileWrapPct = w;
+        if (ctx != null) {
+            Prefs.putInt(ctx, Prefs.KEY_TILE_PRESET, p);
+            Prefs.putInt(ctx, Prefs.KEY_TILE_DIST_CM, d);
+            Prefs.putInt(ctx, Prefs.KEY_TILE_GAP_CM, g);
+            Prefs.putInt(ctx, Prefs.KEY_TILE_WRAP_PCT, w);
+        }
+        AuraService svc = activeInstance;
+        if (svc != null) {
+            svc.enqueueCmd("TILE_APPLY " + p + " " + d + " " + g + " " + w + " " + Math.max(0, excludeTid));
+            svc.notifyPanelListeners();
+            svc.notifyUi();
+        } else if (ctx != null) {
+            Intent i = new Intent(ctx, AuraService.class);
+            i.setAction(ACTION_TILE_APPLY);
+            i.putExtra(EXTRA_TILE_PRESET, p);
+            i.putExtra(EXTRA_TILE_DIST_CM, d);
+            i.putExtra(EXTRA_TILE_GAP_CM, g);
+            i.putExtra(EXTRA_TILE_WRAP_PCT, w);
+            i.putExtra(EXTRA_TILE_EXCLUDE_TID, Math.max(0, excludeTid));
+            try { ctx.startForegroundService(i); } catch (Throwable ignored) {}
+        }
+    }
+
+    public static void sendTileGroup(Context ctx, int dyawMrad, int dpitchMrad, int ddistCm) {
+        AuraService svc = activeInstance;
+        if (svc != null) {
+            svc.enqueueCmd("TILE_GROUP " + dyawMrad + " " + dpitchMrad + " " + ddistCm);
+        } else if (ctx != null) {
+            Intent i = new Intent(ctx, AuraService.class);
+            i.setAction(ACTION_TILE_GROUP);
+            i.putExtra(EXTRA_TILE_DYAW, dyawMrad);
+            i.putExtra(EXTRA_TILE_DPITCH, dpitchMrad);
+            i.putExtra(EXTRA_TILE_DDIST, ddistCm);
             try { ctx.startForegroundService(i); } catch (Throwable ignored) {}
         }
     }
@@ -483,6 +544,18 @@ public class AuraService extends Service implements SensorEventListener {
                 notifyPanelListeners();
                 notifyUi();
             }
+        } else if (ACTION_TILE_APPLY.equals(action) && intent != null) {
+            int p = Math.max(1, Math.min(5, intent.getIntExtra(EXTRA_TILE_PRESET, Prefs.getInt(this, Prefs.KEY_TILE_PRESET, 2))));
+            int d = Math.max(100, Math.min(240, intent.getIntExtra(EXTRA_TILE_DIST_CM, Prefs.getInt(this, Prefs.KEY_TILE_DIST_CM, 165))));
+            int g = Math.max(1, Math.min(10, intent.getIntExtra(EXTRA_TILE_GAP_CM, Prefs.getInt(this, Prefs.KEY_TILE_GAP_CM, 3))));
+            int w = Math.max(0, Math.min(100, intent.getIntExtra(EXTRA_TILE_WRAP_PCT, Prefs.getInt(this, Prefs.KEY_TILE_WRAP_PCT, 85))));
+            int ex = Math.max(0, intent.getIntExtra(EXTRA_TILE_EXCLUDE_TID, 0));
+            enqueueCmd("TILE_APPLY " + p + " " + d + " " + g + " " + w + " " + ex);
+        } else if (ACTION_TILE_GROUP.equals(action) && intent != null) {
+            int dyaw = intent.getIntExtra(EXTRA_TILE_DYAW, 0);
+            int dpitch = intent.getIntExtra(EXTRA_TILE_DPITCH, 0);
+            int ddist = intent.getIntExtra(EXTRA_TILE_DDIST, 0);
+            enqueueCmd("TILE_GROUP " + dyaw + " " + dpitch + " " + ddist);
         } else if (ACTION_OTA_STATUS.equals(action)) {
             enqueueCmd("OTA_STATUS");
         } else if (ACTION_OTA_PREPARE.equals(action)) {
@@ -575,6 +648,7 @@ public class AuraService extends Service implements SensorEventListener {
         try {
             TileService.requestListeningState(this, new ComponentName(this, AirMouseTileService.class));
             TileService.requestListeningState(this, new ComponentName(this, HandGestureTileService.class));
+            TileService.requestListeningState(this, new ComponentName(this, WorkspaceDockTileService.class));
         } catch (Throwable ignored) {}
         notifyUi();
     }
@@ -1044,6 +1118,7 @@ public class AuraService extends Service implements SensorEventListener {
                     enqueueCmd("L_SLEEP");
                     enqueueCmd("PANEL_GET");
                     enqueueCmd("FOLLOW_GET");
+                    enqueueCmd("TILE_GET");
                     enqueueCmd("DIM_QUERY");
                     enqueueCmd("OTA_STATUS");
                     enqueueCmd("DPIN_EDID_STATUS");
@@ -1368,6 +1443,23 @@ public class AuraService extends Service implements SensorEventListener {
             notifyUi();
         } else if (line.startsWith("VKB_STAT ")) {
             notifyUi();
+        } else if (line.startsWith("TILE_STAT ")) {
+            String[] p = line.substring(10).trim().split("\\s+");
+            if (p.length >= 5) {
+                try {
+                    lastTilePreset = Math.max(1, Math.min(5, Integer.parseInt(p[0])));
+                    lastTileDistCm = Math.max(100, Math.min(240, Integer.parseInt(p[1])));
+                    lastTileGapCm = Math.max(1, Math.min(10, Integer.parseInt(p[2])));
+                    lastTileWrapPct = Math.max(0, Math.min(100, Integer.parseInt(p[3])));
+                    lastTiledCount = Math.max(0, Integer.parseInt(p[4]));
+                    Prefs.putInt(this, Prefs.KEY_TILE_PRESET, lastTilePreset);
+                    Prefs.putInt(this, Prefs.KEY_TILE_DIST_CM, lastTileDistCm);
+                    Prefs.putInt(this, Prefs.KEY_TILE_GAP_CM, lastTileGapCm);
+                    Prefs.putInt(this, Prefs.KEY_TILE_WRAP_PCT, lastTileWrapPct);
+                    notifyPanelListeners();
+                    notifyUi();
+                } catch (Throwable ignored) {}
+            }
         }
     }
 

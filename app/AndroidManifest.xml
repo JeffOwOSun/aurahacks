@@ -36,6 +36,22 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".WorkspaceDockActivity"
+            android:exported="true"
+            android:label="@string/dock_title"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.xreal.aurahacks.dock"
+            android:resizeableActivity="true"
+            android:theme="@style/Theme.AuraXR">
+            <layout
+                android:defaultWidth="540dp"
+                android:defaultHeight="310dp"
+                android:gravity="bottom|end"
+                android:minWidth="420dp"
+                android:minHeight="280dp" />
+        </activity>
+
         <service
             android:name=".AuraService"
             android:exported="false"
@@ -85,6 +101,17 @@
             android:exported="true"
             android:icon="@drawable/ic_tile_curve"
             android:label="@string/tile_curved_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".WorkspaceDockTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_xr_dock"
+            android:label="@string/tile_dock_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
