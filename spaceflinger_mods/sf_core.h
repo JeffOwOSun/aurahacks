@@ -1,10 +1,11 @@
 /*
  * AuraHacks SpaceFlinger Native Hooks v4.0 — Shared Core (sf_core.h)
  *
- * Shared freestanding ARM64 types, PIC binary header & 54-slot trampoline table,
- * shared BaseView cache, and shared property/time/NodeHandle helpers used by BOTH:
- *   - sf_plugin_curved.c (Feature 3: aura-curved-panels + Follow Mode, Hooks 1-4, 13-17, 19)
- *   - sf_plugin_input.c  (Feature 4: aura-spatial-mouse + VKB/Swype, Hooks 5-12, 18)
+ * Shared freestanding ARM64 types, PIC binary header & 56-slot trampoline table,
+ * shared BaseView cache, shared quaternion/camera/Pill-Drag state, and shared
+ * property/time/NodeHandle helpers used by BOTH:
+ *   - sf_plugin_curved.c (Feature 3: aura-curved-panels + Follow Mode + Tiling/Pill-Drag, Hooks 1-4, 13-17, 19)
+ *   - sf_plugin_input.c  (Feature 4: aura-spatial-mouse + VKB/Swype + Pill-Drag, Hooks 5-12, 18)
  */
 
 #ifndef SF_CORE_H
@@ -35,7 +36,7 @@ const SfPicHeader sf_pic_header = {
 };
 
 /*
- * 54 x 4-byte ARM64 trampoline table at exact offset 0x0080 (.text.plt_tramp).
+ * 56 x 4-byte ARM64 trampoline table at exact offset 0x0080 (.text.plt_tramp).
  * Each slot holds `udf #0` (0x00000000) in the precompiled blob and is overwritten
  * at on-device patch time with `b <resolved_target_va>` (100% ASLR- & BTI-safe).
  */
@@ -112,12 +113,44 @@ typedef struct {
  * so `--enable input` works 100% standalone even when `curved` is disabled. */
 static void *g_cached_base_view;
 
+#ifndef SF_LEGACY_FIXED_VA
+/*
+ * Shared zero-initialized Top Collapsed Pill Direct Drag state (Hooks 9/10 -> Hook 19).
+ * `curved_ready` is stamped to 1 by Hook 19 so `--enable input` standalone never swallows
+ * Caption clicks when `curved` is disabled.
+ */
+typedef struct {
+    uint8_t  curved_ready;  /* 1 when sf_plugin_curved.c Hook 19 is active */
+    uint8_t  down;          /* 1 while pointer pressed on a Caption* top pill */
+    uint8_t  dragging;      /* 1 once slop exceeded -> active 3D direct drag */
+    uint8_t  drag_inited;   /* 1 once Hook 19 captured initial grab geometry */
+    uint8_t  cancel_sent;   /* 1 once synthetic outside-release sent to Caption UI */
+    uint8_t  dev_type;      /* 1=HAND, 4=MOUSE */
+    uint8_t  has_ray;       /* 1 when ray_origin/ray_dir are valid */
+    uint8_t  logged;        /* one-shot diagnostic flag */
+    int32_t  owner_tid;     /* owning window TaskId (>0) */
+    uint64_t down_ms;       /* press start timestamp */
+    uint64_t last_seen_ms;  /* last pointer update timestamp (220ms safety watchdog) */
+    float    anchor_x;      /* initial 2D hit_x (px) */
+    float    anchor_y;      /* initial 2D hit_y (px) */
+    vec3f    start_dir;     /* initial 3D ray unit direction at press start */
+    vec3f    ray_origin;    /* live 3D world ray origin */
+    vec3f    ray_dir;       /* live 3D world ray unit direction */
+    float    depth_off;     /* live Air Mouse wrist-twist depth push/pull (m) */
+} SfPillDragState;
+
+static SfPillDragState g_pill_drag;
+#endif /* !SF_LEGACY_FIXED_VA */
+
 /* Shared external PLT trampolines (SF_PLUGIN_ALL: called by both curved and input plugins) */
 extern int plt_property_get(const char *key, char *val);
 extern double plt_atof(const char *s);
 extern float plt_atan2f(float y, float x);
+extern float plt_sinf(float x);
+extern float plt_cosf(float x);
 extern NodeHandle plt_node_get_parent(const NodeHandle *nh);
 extern int plt_node_is_valid(const NodeHandle *nh);
+extern Quat4 plt_node_get_world_rot(const NodeHandle *nh);
 extern CompHandle32 plt_camera_mgr_get_camera(void *cam_mgr);
 extern int plt_clock_gettime(int clk_id, Timespec64 *tp);
 extern int plt_log_print(int prio, const char *tag, const char *fmt, ...);
@@ -137,6 +170,73 @@ static inline void cache_base_view_from_node(const NodeHandle *nh) {
     if (!g_cached_base_view && nh && nh->node_impl) {
         g_cached_base_view = *(void *const *)nh->node_impl;
     }
+}
+
+static inline float vec3_dot(vec3f a, vec3f b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+static inline float vec3_dist(vec3f a, vec3f b) {
+    float dx = a.x - b.x;
+    float dy = a.y - b.y;
+    float dz = a.z - b.z;
+    return sqrtf_inline(dx * dx + dy * dy + dz * dz);
+}
+
+static __attribute__((noinline, unused)) vec3f vec3_norm(vec3f v) {
+    float l2 = v.x * v.x + v.y * v.y + v.z * v.z;
+    if (l2 < 1e-10f) {
+        vec3f fb = {0.0f, 0.0f, -1.0f};
+        return fb;
+    }
+    float inv = 1.0f / sqrtf_inline(l2);
+    vec3f o = {v.x * inv, v.y * inv, v.z * inv};
+    return o;
+}
+
+static __attribute__((noinline, unused)) Quat4 quat_norm(Quat4 q) {
+    float l2 = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+    if (l2 < 1e-10f) {
+        Quat4 id = {0.0f, 0.0f, 0.0f, 1.0f};
+        return id;
+    }
+    float inv = 1.0f / sqrtf_inline(l2);
+    Quat4 o = {q.x * inv, q.y * inv, q.z * inv, q.w * inv};
+    return o;
+}
+
+static inline Quat4 quat_conj(Quat4 q) {
+    Quat4 c = {-q.x, -q.y, -q.z, q.w};
+    return c;
+}
+
+static __attribute__((noinline, unused)) vec3f quat_rotate(Quat4 q, vec3f v) {
+    float tx = 2.0f * (q.y * v.z - q.z * v.y);
+    float ty = 2.0f * (q.z * v.x - q.x * v.z);
+    float tz = 2.0f * (q.x * v.y - q.y * v.x);
+    vec3f out;
+    out.x = v.x + q.w * tx + (q.y * tz - q.z * ty);
+    out.y = v.y + q.w * ty + (q.z * tx - q.x * tz);
+    out.z = v.z + q.w * tz + (q.x * ty - q.y * tx);
+    return out;
+}
+
+static __attribute__((unused)) int get_eye_world_rot(Quat4 *out_q) {
+    void *base_view = g_cached_base_view;
+    if (!base_view) return 0;
+    void *const *vtable = *(void *const *const *)base_view;
+    if (!vtable) return 0;
+    typedef void *(*GetCamMgrFn)(void *);
+    GetCamMgrFn get_cm = (GetCamMgrFn)vtable[0x70 / 8];
+    if (!get_cm) return 0;
+    void *cam_mgr = get_cm(base_view);
+    if (!cam_mgr) return 0;
+    CompHandle32 cam_h = plt_camera_mgr_get_camera(cam_mgr);
+    if (!cam_h.comp_ptr) return 0;
+    NodeHandle cam_nh = *(const NodeHandle *)cam_h.comp_ptr;
+    if (!cam_nh.node_impl) return 0;
+    *out_q = quat_norm(plt_node_get_world_rot(&cam_nh));
+    return 1;
 }
 
 static uint64_t now_monotonic_ms(void) {
@@ -245,6 +345,26 @@ static int32_t resolve_task_id(const NodeHandle *start_nh) {
         if (tid == TASK_ID_CAPTION && hop == 0) {
             return TASK_ID_CAPTION;
         }
+        if (tid > 0) {
+            return tid;
+        }
+        NodeHandle parent = plt_node_get_parent(&cur);
+        if (!parent.node_impl || !plt_node_is_valid(&parent)) {
+            break;
+        }
+        cur = parent;
+    }
+    return TASK_ID_UNKNOWN;
+}
+
+/* Walk past Caption* child nodes to recover the owning Home Space window TaskId (>0). */
+static __attribute__((unused)) int32_t resolve_owner_task_id(const NodeHandle *start_nh) {
+    if (!start_nh || !start_nh->node_impl) return TASK_ID_UNKNOWN;
+    NodeHandle cur = *start_nh;
+    for (int hop = 0; hop < 8; ++hop) {
+        uint64_t nlen = 0;
+        const char *name = node_get_name(&cur, &nlen);
+        int32_t tid = parse_task_id_from_name(name, nlen);
         if (tid > 0) {
             return tid;
         }

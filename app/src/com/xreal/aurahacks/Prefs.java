@@ -75,6 +75,12 @@ public final class Prefs {
     public static final String KEY_VKB_Z_CM = "vkb_z_offset_cm";
     public static final String KEY_VKB_SWYPE = "vkb_swype_enabled";
 
+    // Spatial Window Tiling Option A defaults
+    public static final String KEY_TILE_PRESET = "tile_preset";
+    public static final String KEY_TILE_DIST_CM = "tile_dist_cm";
+    public static final String KEY_TILE_GAP_CM = "tile_gap_cm";
+    public static final String KEY_TILE_WRAP_PCT = "tile_wrap_pct";
+
     private static SharedPreferences sp(Context c) {
         return c.getSharedPreferences(NAME, Context.MODE_PRIVATE);
     }

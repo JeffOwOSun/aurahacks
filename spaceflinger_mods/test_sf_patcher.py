@@ -850,11 +850,16 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
         elf_syms = [r[2] for r in tramp_rows]
         self.assertEqual(len(set(elf_syms)), mod.SF_PIC_NUM_TRAMPS, "Duplicate ELF symbol in SF_TRAMP_SYMBOLS")
         local_indices = [i for i, r in enumerate(tramp_rows) if int(r[3]) == 1]
-        self.assertEqual(local_indices, [18, 50])
+        self.assertEqual(local_indices, [18, 50, 54])
         self.assertEqual(tramp_rows[18][1], "fn_panel_update_mesh_all")
         self.assertEqual(tramp_rows[18][2], "_ZN12spaceflinger13PanelRenderer10UpdateMeshEv")
         self.assertEqual(tramp_rows[50][1], "fn_follow_create_globals")
         self.assertEqual(tramp_rows[50][2], "_ZN2ix6moohan5sysui10FollowMode13CreateGlobalsERN3imp4ViewE")
+        self.assertEqual(tramp_rows[54][1], "fn_reform_propose_local_trs")
+        self.assertEqual(
+            tramp_rows[54][2],
+            "_ZN12spaceflinger13ReformHandler28ProposeCpmNodeLocalTransformERKN8filament4math7details6TMat44IfEE",
+        )
 
         # Parse all 19 hook entries from SF_PIC_HOOK_LIST(X)
         hook_rows = re.findall(
@@ -869,7 +874,7 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
         self.assertEqual(sum(1 for p in mod.SF_PIC_HOOK_PLUGINS if p == mod.SF_PLUGIN_INPUT), 9)
 
         # Verify 128-byte SfPicHeader parser roundtrip
-        entries = [0x158 + i * 0x10 for i in range(mod.SF_PIC_NUM_ENTRIES)]
+        entries = [0x160 + i * 0x10 for i in range(mod.SF_PIC_NUM_ENTRIES)]
         fake_hdr = struct.pack(
             "<8I19I5I",
             mod.SF_PIC_MAGIC,
@@ -879,7 +884,7 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
             mod.SF_PIC_TRAMP_OFFSET,
             mod.SF_PIC_NUM_TRAMPS,
             mod.SF_PIC_NUM_ENTRIES,
-            0x5200,
+            0x5A00,
             *entries,
             *([0] * 5),
         )
@@ -890,9 +895,9 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
         self.assertEqual(parsed["bss_delta"], 0x2000)
         self.assertEqual(parsed["cave_alloc_size"], 0x8000)
         self.assertEqual(parsed["tramp_offset"], 0x80)
-        self.assertEqual(parsed["num_tramps"], 54)
+        self.assertEqual(parsed["num_tramps"], 56)
         self.assertEqual(parsed["num_entries"], 19)
-        self.assertEqual(parsed["blob_size"], 0x5200)
+        self.assertEqual(parsed["blob_size"], 0x5A00)
         self.assertEqual(parsed["entry_offsets"], entries)
         self.assertEqual(parsed["reserved"], [0] * 5)
 
@@ -963,8 +968,8 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
                     "int check_manifest(void) {\n"
                     "    return (int)(sizeof(SfPicHeader) + SF_TRAMP_COUNT + SF_HOOK_COUNT +\n"
                     "                 SF_PLUGIN_ALL + SF_HOOK_PLUGIN[0] + SF_HOOK_PLUGIN[18] +\n"
-                    "                 SF_TRAMP_PLUGINS[0] + SF_TRAMP_PLUGINS[53] +\n"
-                    "                 (SF_TRAMP_SYMBOLS[53][0] != 0) + (SF_HOOK_IDS[18][0] != 0));\n"
+                    "                 SF_TRAMP_PLUGINS[0] + SF_TRAMP_PLUGINS[55] +\n"
+                    "                 (SF_TRAMP_SYMBOLS[55][0] != 0) + (SF_HOOK_IDS[18][0] != 0));\n"
                     "}\n"
                 )
             subprocess.check_call(
@@ -1121,6 +1126,174 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
         self.assertEqual(parse_follow_tasks("bad,93:9,42:2; 55:1"), {42: 2, 55: 1})
         self.assertEqual(parse_follow_tasks(""), {})
         self.assertEqual(len(parse_follow_tasks(",".join(f"{i}:2" for i in range(1, 15)))), 8)
+
+    def test_v4_spatial_tiling_presets_and_arc_wrap_invariants(self):
+        """Reference check for Hook 19 Spatial Tiling Option A: all 5 presets, zero overlap, flat vs curved wrap."""
+        def compute_slots(preset, W, H, gap):
+            n = len(W)
+            xs = [0.0] * n
+            ys = [0.0] * n
+            if n <= 1:
+                return xs, ys
+            if preset == 2:
+                if n == 2:
+                    xs[0] = 0.0
+                    xs[1] = 0.5 * W[0] + gap + 0.5 * W[1]
+                    return xs, ys
+                xs[0] = 0.0
+                xs[1] = -(0.5 * W[0] + gap + 0.5 * W[1])
+                xs[2] = +(0.5 * W[0] + gap + 0.5 * W[2])
+                if n >= 4:
+                    base_h = max(H[0], H[1], H[2]) if W[3] > W[0] else H[0]
+                    xs[3] = 0.0
+                    ys[3] = 0.5 * base_h + gap + 0.5 * H[3]
+                return xs, ys
+            if preset == 4 and n >= 3:
+                top_h = max(H[0], H[1])
+                bot_h = max(H[2], H[3]) if n >= 4 else H[2]
+                y_top = +0.5 * (bot_h + gap)
+                y_bot = -0.5 * (top_h + gap)
+                t_top = W[0] + gap + W[1]
+                xs[0], xs[1] = -0.5 * t_top + 0.5 * W[0], +0.5 * t_top - 0.5 * W[1]
+                ys[0] = ys[1] = y_top
+                if n == 3:
+                    xs[2], ys[2] = 0.0, y_bot
+                else:
+                    t_bot = W[2] + gap + W[3]
+                    xs[2], xs[3] = -0.5 * t_bot + 0.5 * W[2], +0.5 * t_bot - 0.5 * W[3]
+                    ys[2] = ys[3] = y_bot
+                return xs, ys
+            if preset == 5 and n >= 3:
+                w_stack = max(W[1], W[2])
+                y_top = +0.5 * (H[2] + gap)
+                y_bot = -0.5 * (H[1] + gap)
+                if n == 3:
+                    tot = W[0] + gap + w_stack
+                    xs[0] = -0.5 * tot + 0.5 * W[0]
+                    sl = xs[0] + 0.5 * W[0] + gap
+                    xs[1], xs[2] = sl + 0.5 * W[1], sl + 0.5 * W[2]
+                    ys[1], ys[2] = y_top, y_bot
+                else:
+                    tot = W[3] + gap + W[0] + gap + w_stack
+                    xs[3] = -0.5 * tot + 0.5 * W[3]
+                    xs[0] = xs[3] + 0.5 * W[3] + gap + 0.5 * W[0]
+                    sl = xs[0] + 0.5 * W[0] + gap
+                    xs[1], xs[2] = sl + 0.5 * W[1], sl + 0.5 * W[2]
+                    ys[1], ys[2] = y_top, y_bot
+                return xs, ys
+            tot_w = sum(W) + gap * (n - 1)
+            cur = -0.5 * tot_w
+            for i in range(n):
+                xs[i] = cur + 0.5 * W[i]
+                cur += W[i] + gap
+            return xs, ys
+
+        def project_arc(head, yaw, R, wrap_frac, x_arc, y_val):
+            cy, sy = math.cos(yaw), math.sin(yaw)
+            fwd_h = (sy, 0.0, -cy)
+            right_h = (cy, 0.0, sy)
+            up_w = (0.0, 1.0, 0.0)
+            if wrap_frac > 0.005:
+                r_eff = R / wrap_frac
+                alpha = max(-1.25, min(1.25, x_arc / r_eff))
+                ca, sa = math.cos(alpha), math.sin(alpha)
+                lat = r_eff * sa
+                fwd = R - r_eff * (1.0 - ca)
+            else:
+                alpha = 0.0
+                ca, sa = 1.0, 0.0
+                lat, fwd = x_arc, R
+            pos = (head[0] + fwd_h[0] * fwd + right_h[0] * lat, head[1] + y_val, head[2] + fwd_h[2] * fwd + right_h[2] * lat)
+            p_right = (right_h[0] * ca - fwd_h[0] * sa, 0.0, right_h[2] * ca - fwd_h[2] * sa)
+            p_back = (-(fwd_h[0] * ca + right_h[0] * sa), 0.0, -(fwd_h[2] * ca + right_h[2] * sa))
+            return pos, p_right, up_w, p_back
+
+        # 1. Exhaustive zero-overlap check across all 5 presets and n=1..4 with heterogeneous real window sizes
+        W_all = [1.45, 0.92, 0.74, 0.68]
+        H_all = [0.62, 0.56, 0.48, 0.52]
+        gap = 0.03
+        for preset in (1, 2, 3, 4, 5):
+            for n in (1, 2, 3, 4):
+                W, H = W_all[:n], H_all[:n]
+                xs, ys = compute_slots(preset, W, H, gap)
+                for i in range(n):
+                    for j in range(i + 1, n):
+                        sep_x = abs(xs[i] - xs[j]) - 0.5 * (W[i] + W[j])
+                        sep_y = abs(ys[i] - ys[j]) - 0.5 * (H[i] + H[j])
+                        self.assertGreaterEqual(
+                            max(sep_x, sep_y),
+                            gap - 1e-5,
+                            f"Overlap/tight gap in preset={preset} n={n} pair=({i},{j}): sep=({sep_x:.4f},{sep_y:.4f})",
+                        )
+
+        # 2. Symmetric arc for equal-width 1+1, 1+2, 3-Up, and 2x2
+        xs2, _ = compute_slots(2, [1.2, 0.8, 0.8], [0.6, 0.5, 0.5], 0.04)
+        self.assertAlmostEqual(xs2[0], 0.0, places=6)
+        self.assertAlmostEqual(xs2[1], -xs2[2], places=6)
+        self.assertAlmostEqual(xs2[2] - 0.4 - (xs2[0] + 0.6), 0.04, places=6)
+
+        xs4, ys4 = compute_slots(4, [0.9, 0.9, 0.9, 0.9], [0.5, 0.5, 0.5, 0.5], 0.05)
+        self.assertAlmostEqual(ys4[0] - 0.25 - (ys4[2] + 0.25), 0.05, places=6)
+        self.assertAlmostEqual(xs4[1] - 0.45 - (xs4[0] + 0.45), 0.05, places=6)
+
+        xs5, ys5 = compute_slots(5, [1.3, 0.7, 0.7], [0.7, 0.34, 0.34], 0.03)
+        self.assertAlmostEqual((xs5[1] - 0.35) - (xs5[0] + 0.65), 0.03, places=6)
+        self.assertAlmostEqual((ys5[1] - 0.17) - (ys5[2] + 0.17), 0.03, places=6)
+
+        # 3. Flat (0%) vs Concentric Cylinder (100%) & right-handed orthonormal frame (det == +1)
+        head = (0.2, 1.5, -0.3)
+        R = 1.65
+        for yaw in (0.0, 0.75, -1.2):
+            pos_f, r_f, u_f, b_f = project_arc(head, yaw, R, 0.0, 0.85, 0.0)
+            det_f = (
+                r_f[0] * (u_f[1] * b_f[2] - u_f[2] * b_f[1])
+                - r_f[1] * (u_f[0] * b_f[2] - u_f[2] * b_f[0])
+                + r_f[2] * (u_f[0] * b_f[1] - u_f[1] * b_f[0])
+            )
+            self.assertAlmostEqual(det_f, 1.0, places=5)
+            # 100% wrap: center sits at exact distance R from head and +back points directly at head!
+            pos_c, r_c, u_c, b_c = project_arc(head, yaw, R, 1.0, 0.85, 0.0)
+            self.assertAlmostEqual(math.dist(pos_c, head), R, places=5)
+            to_head = _vec_norm((head[0] - pos_c[0], 0.0, head[2] - pos_c[2]))
+            for a, b in zip(b_c, to_head):
+                self.assertAlmostEqual(a, b, places=5)
+            self.assertLess(math.dist(pos_c, head), math.dist(pos_f, head))  # curved wings wrap closer than flat tangent
+
+    def test_v4_pill_direct_drag_slop_and_pose_invariants(self):
+        """Reference check for Top Collapsed Pill Direct Drag slop gate & gravity-level ray glide."""
+        COS_SLOP = 0.999872  # cos(0.016 rad)
+
+        def check_slop(dx, dy, dir0, dir1):
+            px_slop = (dx * dx + dy * dy) >= 576.0
+            d0, d1 = _vec_norm(dir0), _vec_norm(dir1)
+            ray_slop = (d0[0] * d1[0] + d0[1] * d1[1] + d0[2] * d1[2]) < COS_SLOP
+            return px_slop or ray_slop
+
+        # 1. Quick tap with minor jitter (<24px & <0.5 deg) stays False -> stock pill menu expands cleanly!
+        d_fwd = (0.0, 0.0, -1.0)
+        d_jit = (math.sin(math.radians(0.4)), 0.0, -math.cos(math.radians(0.4)))
+        self.assertFalse(check_slop(10.0, -8.0, d_fwd, d_jit))
+
+        # 2. 2D travel >= 24px OR 3D ray sweep > 1.0 deg immediately triggers direct drag!
+        self.assertTrue(check_slop(24.0, 0.0, d_fwd, d_fwd))
+        d_drag = (math.sin(math.radians(1.5)), 0.0, -math.cos(math.radians(1.5)))
+        self.assertTrue(check_slop(2.0, 1.0, d_fwd, d_drag))
+
+        # 3. Gravity-level billboard right-handed basis (det == +1) facing head at any ray sweep
+        head = (0.0, 1.50, 0.0)
+        for deg in (-60, -25, 0, 30, 75):
+            r = math.radians(deg)
+            target_grab = (1.5 * math.sin(r), 1.80, -1.5 * math.cos(r))
+            back_v = _vec_norm((head[0] - target_grab[0], 0.0, head[2] - target_grab[2]))
+            right_v = (back_v[2], 0.0, -back_v[0])
+            up_v = (0.0, 1.0, 0.0)
+            det = (
+                right_v[0] * (up_v[1] * back_v[2] - up_v[2] * back_v[1])
+                - right_v[1] * (up_v[0] * back_v[2] - up_v[2] * back_v[0])
+                + right_v[2] * (up_v[0] * back_v[1] - up_v[1] * back_v[0])
+            )
+            self.assertAlmostEqual(det, 1.0, places=5)
+            self.assertAlmostEqual(right_v[0] * back_v[0] + right_v[2] * back_v[2], 0.0, places=5)
 
 
 if __name__ == "__main__":

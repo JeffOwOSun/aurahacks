@@ -3,8 +3,8 @@
  *
  * Shared contract between:
  *   - spaceflinger_mods/sf_core.h                 (shared freestanding types, header, trampolines)
- *   - spaceflinger_mods/sf_plugin_curved.c        (Feature 3: aura-curved-panels + Follow Mode, Hooks 1-4, 13-17, 19)
- *   - spaceflinger_mods/sf_plugin_input.c         (Feature 4: aura-spatial-mouse + VKB/Swype, Hooks 5-12, 18)
+ *   - spaceflinger_mods/sf_plugin_curved.c        (Feature 3: aura-curved-panels + Follow Mode + Tiling/Pill-Drag, Hooks 1-4, 13-17, 19)
+ *   - spaceflinger_mods/sf_plugin_input.c         (Feature 4: aura-spatial-mouse + VKB/Swype + Pill-Drag, Hooks 5-12, 18)
  *   - spaceflinger_mods/sf_hooks.c                (unified PIC translation unit)
  *   - spaceflinger_mods/build_spaceflinger_mods.py (NDK PIC compiler & header stamper)
  *   - patcher/sf_patcher.c                        (on-device pure-C ELF64 ARM64 relocator)
@@ -13,10 +13,10 @@
  * with zero-initialized RW .bss at bss_va = cave_va - hdr.bss_delta):
  *
  *   [0x0000 .. 0x007F]  128-byte SfPicHeader (.text.pic_header)
- *   [0x0080 .. 0x0157]  54 x 4-byte ARM64 trampoline stubs (.text.plt_tramp)
+ *   [0x0080 .. 0x015F]  56 x 4-byte ARM64 trampoline stubs (.text.plt_tramp)
  *                       (each slot initialized to `udf #0` == 0x00000000;
  *                        overwritten at patch time with `b <resolved_target_va>`)
- *   [0x0158 .. blob_sz] All 19 hook entries (.text.entry_*) + helpers (.text) + .rodata
+ *   [0x0160 .. blob_sz] All 19 hook entries (.text.entry_*) + helpers (.text) + .rodata
  *
  * Position-Independence Invariant:
  *   - Linked at dummy 4KB-aligned base V_CAVE = 0x100000, V_BSS = V_CAVE - SF_PIC_BSS_DELTA.
@@ -36,7 +36,7 @@
 #define SF_PIC_CAVE_ALLOC_SIZE 0x8000u     /* 32 KB RX PT_LOAD allocation */
 #define SF_PIC_HEADER_SIZE     0x80u       /* 128 bytes */
 #define SF_PIC_TRAMP_OFFSET    0x80u       /* byte offset of .text.plt_tramp from cave_va */
-#define SF_PIC_NUM_TRAMPS      54u         /* 52 .plt stubs + 2 local .dynsym helpers */
+#define SF_PIC_NUM_TRAMPS      56u         /* 53 .plt stubs + 3 local .dynsym helpers */
 #define SF_PIC_NUM_ENTRIES     19u         /* All 19 hook sites */
 #define SF_PIC_LINK_V_CAVE     0x100000u   /* Dummy 4KB-aligned link base VA */
 #define SF_PIC_LINK_V_BSS      (SF_PIC_LINK_V_CAVE - SF_PIC_BSS_DELTA)
@@ -57,7 +57,7 @@ typedef struct {
     uint32_t bss_delta;        /* 0x2000 (cave_va - bss_va) */
     uint32_t cave_alloc_size;  /* 0x8000 (32 KB RX PT_LOAD) */
     uint32_t tramp_offset;     /* 0x80 (byte offset of .text.plt_tramp from cave_va) */
-    uint32_t num_tramps;       /* 54 (52 PLTs + fn_panel_update_mesh_all + fn_follow_create_globals) */
+    uint32_t num_tramps;       /* 56 (53 PLTs + 3 local .dynsym helpers) */
     uint32_t num_entries;      /* 19 */
     uint32_t blob_size;        /* actual byte size of sf_hooks_pic.bin */
     uint32_t entry_offsets[SF_PIC_NUM_ENTRIES]; /* byte offset of each of the 19 hook entries from cave_va */
@@ -67,13 +67,13 @@ typedef struct {
 _Static_assert(sizeof(SfPicHeader) == SF_PIC_HEADER_SIZE, "SfPicHeader must be 128 bytes");
 
 /*
- * Canonical ordered X-macro table of all 54 external call trampolines.
+ * Canonical ordered X-macro table of all 56 external call trampolines.
  * Fields: (ENUM_ID, C_STUB_SYM, ELF_SYMBOL_NAME, IS_DYNSYM_LOCAL, PLUGIN_MASK)
  *   IS_DYNSYM_LOCAL == 0: resolve via .plt stub (ADRP+LDR GOT -> .rela.plt -> .dynsym)
  *   IS_DYNSYM_LOCAL == 1: resolve directly as defined symbol VA in .dynsym
  *   PLUGIN_MASK: bitmask of SfPluginMask indicating which plugin(s) call this trampoline.
  *
- * CRITICAL: Both .text.plt_tramp in sf_core.h and SF_TRAMP_SYMBOLS[54] / SF_TRAMP_PLUGINS[54]
+ * CRITICAL: Both .text.plt_tramp in sf_core.h and SF_TRAMP_SYMBOLS[56] / SF_TRAMP_PLUGINS[56]
  * below are generated from this single list so indices and plugin masks can never drift.
  */
 #define SF_PIC_TRAMP_LIST(X) \
@@ -81,15 +81,15 @@ _Static_assert(sizeof(SfPicHeader) == SF_PIC_HEADER_SIZE, "SfPicHeader must be 1
     X(SF_TRAMP_ATOF, plt_atof, "atof", 0, SF_PLUGIN_ALL) \
     X(SF_TRAMP_ATAN2F, plt_atan2f, "atan2f", 0, SF_PLUGIN_ALL) \
     X(SF_TRAMP_ASINF, plt_asinf, "asinf", 0, SF_PLUGIN_INPUT) \
-    X(SF_TRAMP_SINF, plt_sinf, "sinf", 0, SF_PLUGIN_INPUT) \
-    X(SF_TRAMP_COSF, plt_cosf, "cosf", 0, SF_PLUGIN_INPUT) \
+    X(SF_TRAMP_SINF, plt_sinf, "sinf", 0, SF_PLUGIN_ALL) \
+    X(SF_TRAMP_COSF, plt_cosf, "cosf", 0, SF_PLUGIN_ALL) \
     X(SF_TRAMP_CREATE_SPLIT_PANEL_MESH, plt_create_split_panel_mesh, "_ZN12spaceflinger20CreateSplitPanelMeshERN3imp11MeshFactoryERKNS_20SplitPanelMeshConfigE", 0, SF_PLUGIN_CURVED) \
     X(SF_TRAMP_CREATE_PANEL, plt_create_panel, "_ZN3imp11MeshFactory11CreatePanelENS_18CreateQuadSettingsEN8filament4math7details5TVec3IfEENS0_19MeshDataStorageModeE", 0, SF_PLUGIN_CURVED) \
     X(SF_TRAMP_HAS_RAY_INPUT_INTERSECTION, plt_has_ray_input_intersection, "_ZN7android23hasRayInputIntersectionERKNS_4LineERKNS_7details6TMat44IfEERKNS3_5TVec3IfEEfbPfSC_PS9_SD_", 0, SF_PLUGIN_CURVED) \
     X(SF_TRAMP_NODE_GET_PARENT, plt_node_get_parent, "_ZNK3imp4Node9GetParentEv", 0, SF_PLUGIN_ALL) \
     X(SF_TRAMP_NODE_IS_VALID, plt_node_is_valid, "_ZNK3imp10NodeHandle7IsValidEv", 0, SF_PLUGIN_ALL) \
     X(SF_TRAMP_NODE_GET_WORLD_POS, plt_node_get_world_pos, "_ZNK3imp4Node16GetWorldPositionEv", 0, SF_PLUGIN_CURVED) \
-    X(SF_TRAMP_NODE_GET_WORLD_ROT, plt_node_get_world_rot, "_ZNK3imp4Node16GetWorldRotationEv", 0, SF_PLUGIN_INPUT) \
+    X(SF_TRAMP_NODE_GET_WORLD_ROT, plt_node_get_world_rot, "_ZNK3imp4Node16GetWorldRotationEv", 0, SF_PLUGIN_ALL) \
     X(SF_TRAMP_NODE_GET_WORLD_SCALE, plt_node_get_world_scale, "_ZNK3imp4Node13GetWorldScaleEv", 0, SF_PLUGIN_CURVED) \
     X(SF_TRAMP_CAMERA_MGR_GET_CAMERA, plt_camera_mgr_get_camera, "_ZNK3imp13CameraManager9GetCameraEv", 0, SF_PLUGIN_ALL) \
     X(SF_TRAMP_MESH_GET_PRIM_COUNT, plt_mesh_get_prim_count, "_ZNK3imp12MeshRenderer17GetPrimitiveCountEv", 0, SF_PLUGIN_CURVED) \
@@ -130,7 +130,9 @@ _Static_assert(sizeof(SfPicHeader) == SF_PIC_HEADER_SIZE, "SfPicHeader must be 1
     X(SF_TRAMP_FN_FOLLOW_CREATE_GLOBALS, fn_follow_create_globals, "_ZN2ix6moohan5sysui10FollowMode13CreateGlobalsERN3imp4ViewE", 1, SF_PLUGIN_CURVED) \
     X(SF_TRAMP_GET_FOLLOW_MODE_POOL, plt_get_follow_mode_pool, "_ZN3imp16ComponentManager16GetComponentPoolIN2ix6moohan5sysui10FollowModeEEERNS_13ComponentPoolIT_EEv", 0, SF_PLUGIN_CURVED) \
     X(SF_TRAMP_FOLLOW_MODE_SETUP, plt_follow_mode_setup, "_ZN2ix6moohan5sysui10FollowMode5SetupEPKNS2_7GlobalsE", 0, SF_PLUGIN_CURVED) \
-    X(SF_TRAMP_POOL_POST_SETUP, plt_pool_post_setup, "_ZN3imp17BaseComponentPool9PostSetupERNS_9ComponentEb", 0, SF_PLUGIN_CURVED)
+    X(SF_TRAMP_POOL_POST_SETUP, plt_pool_post_setup, "_ZN3imp17BaseComponentPool9PostSetupERNS_9ComponentEb", 0, SF_PLUGIN_CURVED) \
+    X(SF_TRAMP_FN_REFORM_PROPOSE_LOCAL_TRS, fn_reform_propose_local_trs, "_ZN12spaceflinger13ReformHandler28ProposeCpmNodeLocalTransformERKN8filament4math7details6TMat44IfEE", 1, SF_PLUGIN_CURVED) \
+    X(SF_TRAMP_REFORM_SET_POSE, plt_reform_set_pose, "_ZN12spaceflinger13ReformHandler7SetPoseERKN3imp9TransformIfffEE", 0, SF_PLUGIN_CURVED)
 
 /*
  * Canonical ordered X-macro table of all 19 SpaceFlinger hook sites.
@@ -173,7 +175,7 @@ enum SfHookId {
     SF_HOOK_COUNT
 };
 
-_Static_assert(SF_TRAMP_COUNT == SF_PIC_NUM_TRAMPS, "SF_TRAMP_COUNT must equal 54");
+_Static_assert(SF_TRAMP_COUNT == SF_PIC_NUM_TRAMPS, "SF_TRAMP_COUNT must equal 56");
 _Static_assert(SF_HOOK_COUNT == SF_PIC_NUM_ENTRIES, "SF_HOOK_COUNT must equal 19");
 
 /*

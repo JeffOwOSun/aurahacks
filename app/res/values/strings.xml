@@ -529,9 +529,9 @@
     <string name="vkb_scale_title">Keyboard size</string>
     <string name="vkb_y_title">Vertical lift</string>
     <string name="vkb_z_title">Pull closer</string>
-    <string name="vkb_z_closer_fmt">%1$d cm (closer)</string>
-    <string name="vkb_z_farther_fmt">+%1$d cm (farther)</string>
-    <string name="vkb_z_zero">0 cm</string>
+    <string name="vkb_z_closer_fmt">%1$d cm closer</string>
+    <string name="vkb_z_farther_fmt">%1$d cm farther</string>
+    <string name="vkb_z_zero">Default</string>
     <string name="vkb_cm_pos_fmt">+%1$d cm</string>
     <string name="vkb_cm_neg_fmt">%1$d cm</string>
     <string name="vkb_swype_title">Swype glide typing</string>
@@ -546,4 +546,39 @@
     <string name="quick_vkb_sub_on">Size %1$d%% · Lift %2$s · Swype %3$s</string>
     <string name="quick_vkb_sub_off">Off · Stock keyboard size and placement</string>
     <string name="quick_header_followed_fmt">%1$s · %2$d following</string>
+
+    <!-- Spatial Window Tiling & Near Body-Anchored Workspace Dock (PR #25) -->
+    <string name="dock_title">Workspace Dock</string>
+    <string name="tile_dock_label">Workspace Dock</string>
+    <string name="tile_dock_sub">Tile &amp; follow windows</string>
+    <string name="dock_win_count">%1$d windows</string>
+    <string name="dock_tiled_count">Tiled %1$d</string>
+    <string name="dock_walk_with_me">Walk with me</string>
+    <string name="dock_walk_on">Following you</string>
+    <string name="dock_preset_1x1">1+1</string>
+    <string name="dock_preset_1x2">1+2</string>
+    <string name="dock_preset_3up">3-Up</string>
+    <string name="dock_preset_2x2">2×2</string>
+    <string name="dock_preset_1x2v">1+2V</string>
+    <string name="dock_dist_label">Distance</string>
+    <string name="dock_wrap_label">Arc wrap</string>
+    <string name="dock_gap_label">Spacing</string>
+    <string name="dock_gap_tight">Tight</string>
+    <string name="dock_gap_std">Standard</string>
+    <string name="dock_gap_airy">Airy</string>
+    <string name="dock_btn_recenter">Re-center</string>
+    <string name="dock_btn_pull">Pull</string>
+    <string name="dock_btn_push">Push</string>
+    <string name="dock_windows_label">Open windows · Tap to toggle Arm\'s reach</string>
+    <string name="dock_windows_hdr">Open windows</string>
+    <string name="dock_win_state_wall">Wall-anchored</string>
+    <string name="dock_win_state_walking">Walking with you</string>
+    <string name="dock_windows_empty">No other open windows</string>
+    <string name="dock_toast_tiled">Arranged %1$d windows</string>
+    <string name="dock_toast_no_windows">Open 1 or more apps to arrange</string>
+    <string name="quick_act_workspace_dock">Open Workspace Dock</string>
+    <string name="curved_sec_tiling">Spatial window tiling</string>
+    <string name="curved_tiling_sub">Arrange open windows in a flush arc around your gaze; Mac display takes center hero</string>
+    <string name="curved_tiling_launch_dock">Launch Floating Dock</string>
+    <string name="curved_tiling_apply_now">Arrange now</string>
 </resources>

@@ -529,9 +529,9 @@
     <string name="vkb_scale_title">键盘尺寸</string>
     <string name="vkb_y_title">高度抬升</string>
     <string name="vkb_z_title">前后距离</string>
-    <string name="vkb_z_closer_fmt">%1$d cm（更近）</string>
-    <string name="vkb_z_farther_fmt">+%1$d cm（更远）</string>
-    <string name="vkb_z_zero">0 cm</string>
+    <string name="vkb_z_closer_fmt">靠近 %1$d cm</string>
+    <string name="vkb_z_farther_fmt">推远 %1$d cm</string>
+    <string name="vkb_z_zero">默认</string>
     <string name="vkb_cm_pos_fmt">+%1$d cm</string>
     <string name="vkb_cm_neg_fmt">%1$d cm</string>
     <string name="vkb_swype_title">滑行输入（Swype）</string>
@@ -546,4 +546,39 @@
     <string name="quick_vkb_sub_on">尺寸 %1$d%% · 抬高 %2$s · 滑行%3$s</string>
     <string name="quick_vkb_sub_off">已关闭 · 恢复系统默认键盘尺寸与位置</string>
     <string name="quick_header_followed_fmt">%1$s · %2$d 窗口随行</string>
+
+    <!-- Spatial Window Tiling & Near Body-Anchored Workspace Dock (PR #25) -->
+    <string name="dock_title">空间控制台</string>
+    <string name="tile_dock_label">空间控制台</string>
+    <string name="tile_dock_sub">多窗排版与随行</string>
+    <string name="dock_win_count">%1$d 个窗口</string>
+    <string name="dock_tiled_count">已排版 %1$d 窗</string>
+    <string name="dock_walk_with_me">随身携带</string>
+    <string name="dock_walk_on">随身携带中</string>
+    <string name="dock_preset_1x1">1+1 并排</string>
+    <string name="dock_preset_1x2">1+2 聚焦</string>
+    <string name="dock_preset_3up">三窗全景</string>
+    <string name="dock_preset_2x2">2×2 网格</string>
+    <string name="dock_preset_1x2v">主副堆叠</string>
+    <string name="dock_dist_label">远景距离</string>
+    <string name="dock_wrap_label">曲面包裹</string>
+    <string name="dock_gap_label">窗距</string>
+    <string name="dock_gap_tight">紧凑</string>
+    <string name="dock_gap_std">标准</string>
+    <string name="dock_gap_airy">宽松</string>
+    <string name="dock_btn_recenter">居中</string>
+    <string name="dock_btn_pull">拉近</string>
+    <string name="dock_btn_push">推远</string>
+    <string name="dock_windows_label">已打开窗口 · 点按切换随身携带</string>
+    <string name="dock_windows_hdr">已打开窗口</string>
+    <string name="dock_win_state_wall">固定于墙面</string>
+    <string name="dock_win_state_walking">随身跟随中</string>
+    <string name="dock_windows_empty">暂无其他打开的窗口</string>
+    <string name="dock_toast_tiled">已排列 %1$d 个窗口</string>
+    <string name="dock_toast_no_windows">请先打开至少 1 个应用窗口</string>
+    <string name="quick_act_workspace_dock">打开空间控制台</string>
+    <string name="curved_sec_tiling">多窗口空间拼贴</string>
+    <string name="curved_tiling_sub">一键将已打开窗口无缝排布在视野前方，Mac 投屏自动居中为主屏</string>
+    <string name="curved_tiling_launch_dock">弹出随身控制台</string>
+    <string name="curved_tiling_apply_now">立即排版</string>
 </resources>

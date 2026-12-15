@@ -672,7 +672,7 @@ SF_PIC_BSS_DELTA = 0x2000          # 8 KB: cave_va - bss_va (both 4KB-aligned)
 SF_PIC_CAVE_ALLOC_SIZE = 0x8000    # 32 KB RX PT_LOAD allocation
 SF_PIC_HEADER_SIZE = 0x80          # 128 bytes
 SF_PIC_TRAMP_OFFSET = 0x80         # byte offset of .text.plt_tramp from cave_va
-SF_PIC_NUM_TRAMPS = 54             # 52 PLTs + fn_panel_update_mesh_all + fn_follow_create_globals
+SF_PIC_NUM_TRAMPS = 56             # 53 PLTs + fn_panel_update_mesh_all + fn_follow_create_globals + fn_reform_propose_local_trs
 SF_PIC_NUM_ENTRIES = 19            # All 19 hook sites
 SF_PIC_LINK_V_CAVE = 0x100000      # Dummy page-aligned base VA for PIC linking
 SF_PIC_BTI_C_INSN = 0xD503245F     # `bti c`
@@ -687,15 +687,15 @@ SF_PIC_TRAMP_PLUGINS = (
     SF_PLUGIN_ALL,     # 1  plt_atof
     SF_PLUGIN_ALL,     # 2  plt_atan2f
     SF_PLUGIN_INPUT,   # 3  plt_asinf
-    SF_PLUGIN_INPUT,   # 4  plt_sinf
-    SF_PLUGIN_INPUT,   # 5  plt_cosf
+    SF_PLUGIN_ALL,     # 4  plt_sinf
+    SF_PLUGIN_ALL,     # 5  plt_cosf
     SF_PLUGIN_CURVED,  # 6  plt_create_split_panel_mesh
     SF_PLUGIN_CURVED,  # 7  plt_create_panel
     SF_PLUGIN_CURVED,  # 8  plt_has_ray_input_intersection
     SF_PLUGIN_ALL,     # 9  plt_node_get_parent
     SF_PLUGIN_ALL,     # 10 plt_node_is_valid
     SF_PLUGIN_CURVED,  # 11 plt_node_get_world_pos
-    SF_PLUGIN_INPUT,   # 12 plt_node_get_world_rot
+    SF_PLUGIN_ALL,     # 12 plt_node_get_world_rot
     SF_PLUGIN_CURVED,  # 13 plt_node_get_world_scale
     SF_PLUGIN_ALL,     # 14 plt_camera_mgr_get_camera
     SF_PLUGIN_CURVED,  # 15 plt_mesh_get_prim_count
@@ -737,6 +737,8 @@ SF_PIC_TRAMP_PLUGINS = (
     SF_PLUGIN_CURVED,  # 51 plt_get_follow_mode_pool
     SF_PLUGIN_CURVED,  # 52 plt_follow_mode_setup
     SF_PLUGIN_CURVED,  # 53 plt_pool_post_setup
+    SF_PLUGIN_CURVED,  # 54 fn_reform_propose_local_trs
+    SF_PLUGIN_CURVED,  # 55 plt_reform_set_pose
 )
 assert len(SF_PIC_TRAMP_PLUGINS) == SF_PIC_NUM_TRAMPS
 
@@ -818,6 +820,8 @@ SF_PIC_TRAMP_C_SYMBOLS = (
     "plt_get_follow_mode_pool",
     "plt_follow_mode_setup",
     "plt_pool_post_setup",
+    "fn_reform_propose_local_trs",
+    "plt_reform_set_pose",
 )
 assert len(SF_PIC_TRAMP_C_SYMBOLS) == SF_PIC_NUM_TRAMPS
 
