@@ -2376,12 +2376,21 @@ static void handle_wm_udp_packet(const WmInputPacket *pkt, int64_t now) {
 
     if (!en || ww < 10.0f || wh < 10.0f) return;
 
-    // Auto-lock to the exact screen displayed inside WiredMirrorGen3 on hover if not yet
-    // calibrated, but NEVER interrupt active clicking/dragging and back off retries to 45s.
+    // Auto-lock to the exact screen displayed inside WiredMirrorGen3 only after sustained
+    // real hover (>= 15 consecutive frames) if not yet calibrated; NEVER interrupt active
+    // clicking/dragging or brief transient hover / probes, and back off retries to 45s.
+    static int s_wm_hover_streak = 0;
     bool is_clicking = ((pkt->buttons & 7u) != 0u) || ((pkt->flags & 1u) != 0u);
-    if (!is_clicking && mode == 0 && (cal_st == WM_CAL_IDLE || cal_st == WM_CAL_NEED_RETRY) &&
+    if (!is_clicking && g_wm_last_pkt_ms > 0 && (now - g_wm_last_pkt_ms) <= 120) {
+        if (s_wm_hover_streak < 100) s_wm_hover_streak++;
+    } else {
+        s_wm_hover_streak = 0;
+    }
+    if (!is_clicking && s_wm_hover_streak >= 15 && mode == 0 &&
+        (cal_st == WM_CAL_IDLE || cal_st == WM_CAL_NEED_RETRY) &&
         (now - g_wm_last_cal_try_ms) >= 45000) {
         g_wm_last_cal_try_ms = now;
+        s_wm_hover_streak = 0;
         trigger_wm_hid_calibrate(false);
     }
 

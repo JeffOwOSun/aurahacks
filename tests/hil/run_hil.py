@@ -1291,8 +1291,8 @@ echo "HIDG=$HIDG WM_TID=$WM_TID WM_EN=$WM_EN WM_MODE=$WM_MODE WM_BOUNDS=$WM_BOUN
     saw_btn_down = False
     saw_btn_up = False
     try:
-        # Retry once if aura_inputd just started and WM_CAL is transiently busy (~0.8s)
-        for attempt in range(2):
+        # Retry up to 3x if aura_inputd just started and startup WM_CAL is transiently busy (~2s)
+        for attempt in range(3):
             _send_wm_udp(*p1)
             time.sleep(0.14)
             c1, _ = _mac_get_cursor_and_displays()
@@ -1302,7 +1302,7 @@ echo "HIDG=$HIDG WM_TID=$WM_TID WM_EN=$WM_EN WM_MODE=$WM_MODE WM_BOUNDS=$WM_BOUN
             if c1 and c2 and (c2[0] - c1[0]) >= 150.0 and (c2[1] - c1[1]) >= 80.0:
                 move_ok = True
                 break
-            if attempt == 0:
+            if attempt < 2:
                 time.sleep(1.5)
 
         if move_ok:
