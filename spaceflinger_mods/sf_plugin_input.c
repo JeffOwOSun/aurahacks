@@ -125,6 +125,14 @@ static float g_swipe_anchor_x;
 static float g_swipe_anchor_y;
 static uint8_t g_swipe_args[0x68];
 
+/* Wrist-twist window drag distance (Hook 11) & Reform/Caption handle hover detection (Hooks 9, 10, 12 -> UDP 19840) */
+static float g_laser_drag_depth;
+static float g_drag_depth_off;
+static uint64_t g_last_panel_hover_ms;
+static uint64_t g_last_caption_hover_ms;
+static uint8_t g_last_handle_sent;
+static uint64_t g_last_handle_tx_ms;
+
 /* Forward declarations for shared quaternion/camera math used by both Hook 5 (6DoF Clap) & Hook 11 (3DoF Laser) */
 static vec3f vec3_norm(vec3f v);
 static Quat4 quat_norm(Quat4 q);
@@ -183,7 +191,7 @@ static int clap_read_prop_raw(const char *key, char *buf) {
 static uint8_t clap_read_need_claps(void) {
     char buf[96];
     if (!clap_read_prop_raw("debug.aurahacks.clap_toggle", buf)) {
-        return 0u; /* Default OFF (opt-in via AuraHacks toggle or xr-panel clap on) */
+        return 2u; /* Default ON: 26-joint 6DoF flat-palm double-clap */
     }
     if (buf[0] == '0' || buf[0] == 'f' || buf[0] == 'F') {
         return 0u; /* Disabled */
@@ -630,10 +638,24 @@ static void aurahacks_forward_wm_input(const NodeHandle *nh, uint32_t device_typ
     if (!nh || !args) return;
     cache_base_view_from_node(nh);
     uint64_t now_ms = now_monotonic_ms();
+    int32_t tid = TASK_ID_UNKNOWN;
+    int tid_resolved = 0;
+    if (device_type == 4u) {
+        tid = resolve_task_id(nh);
+        tid_resolved = 1;
+        if (tid == TASK_ID_CAPTION) {
+            g_last_caption_hover_ms = now_ms;
+        } else {
+            g_last_panel_hover_ms = now_ms;
+            g_last_caption_hover_ms = 0ULL;
+        }
+    }
     sync_wm_task_prop(now_ms);
     if (g_wm_task_id <= 0) return;
 
-    int32_t tid = resolve_task_id(nh);
+    if (!tid_resolved) {
+        tid = resolve_task_id(nh);
+    }
     if (tid != g_wm_task_id) return;
 
     WmInputPacket pkt;
@@ -712,9 +734,17 @@ static void aurahacks_wm_hover_impl(void *proxy, uint32_t dev_type, const uint8_
 
     if (dev_type == 4u && args && nh) {
         uint64_t now_ms = now_monotonic_ms();
+        int32_t tid = resolve_task_id(nh);
+        if (tid == TASK_ID_CAPTION) {
+            g_last_caption_hover_ms = now_ms;
+        } else {
+            g_last_panel_hover_ms = now_ms;
+            g_last_caption_hover_ms = 0ULL;
+        }
         sync_wm_task_prop(now_ms);
-        int is_wm = (g_wm_task_id > 0 && resolve_task_id(nh) == g_wm_task_id);
-        int swipe_now = !is_wm && g_laser_en && ((g_laser_pkt_flags & 33u) == 33u) &&
+        int is_wm = (g_wm_task_id > 0 && tid == g_wm_task_id);
+        int swipe_now = !is_wm && tid != TASK_ID_CAPTION && g_laser_en &&
+                        ((g_laser_pkt_flags & 33u) == 33u) &&
                         (now_ms != 0 && (now_ms - g_laser_last_rx_ms) < 250ULL);
 
         if (swipe_now) {
@@ -931,20 +961,31 @@ static void poll_laser_udp(uint64_t now_ms) {
         g_laser_pkt_sens = (pkt.sens >= 0.40f && pkt.sens <= 2.50f) ? pkt.sens : 1.0f;
         g_laser_pkt_flags = (r == (long)sizeof(pkt)) ? pkt.flags : (pkt.flags & ~32u);
         if (r == (long)sizeof(pkt)) {
-            if ((pkt.flags & 32u) || pkt.swipe_dx != 0.0f || pkt.swipe_dy != 0.0f) {
-                g_laser_swipe_dx = pkt.swipe_dx;
-                g_laser_swipe_dy = pkt.swipe_dy;
+            if (pkt.flags & 8u) {
+                /* During window drag, swipe_dy carries virtual wrist-twist depth offset (meters) */
+                float dd = pkt.swipe_dy;
+                if (!(dd >= -0.45f)) {
+                    dd = (dd < -0.45f) ? -0.45f : 0.0f;
+                } else if (dd > 0.65f) {
+                    dd = 0.65f;
+                }
+                g_laser_drag_depth = dd;
+            } else {
+                g_laser_drag_depth = 0.0f;
+                if ((pkt.flags & 32u) || pkt.swipe_dx != 0.0f || pkt.swipe_dy != 0.0f) {
+                    g_laser_swipe_dx = pkt.swipe_dx;
+                    g_laser_swipe_dy = pkt.swipe_dy;
+                }
             }
+        } else {
+            g_laser_drag_depth = 0.0f;
         }
         g_laser_last_rx_ms = now_ms;
     }
 }
 
-static void send_fov_edge_bump_udp(uint64_t now_ms) {
+static void send_aux_udp_19840(const void *buf, uint32_t len) {
     if (g_bump_sock_p1 < 0) return;
-    if (now_ms != 0 && (now_ms - g_last_bump_ms) < 180ULL) return;
-    g_last_bump_ms = now_ms;
-
     if (g_bump_sock_p1 == 0) {
         /* AF_INET=2, SOCK_DGRAM(2) | SOCK_NONBLOCK(0x800) | SOCK_CLOEXEC(0x80000) */
         int fd = plt_socket(2, 0x80802, 0);
@@ -961,11 +1002,19 @@ static void send_fov_edge_bump_udp(uint64_t now_ms) {
     dst.sin_addr = 0x0100007Fu;     /* 127.0.0.1 */
     for (int i = 0; i < 8; ++i) dst.zero[i] = 0;
 
-    static const char msg[4] = {'B', 'U', 'M', 'P'};
-    long rc = sys_sendto_nb(g_bump_sock_p1 - 1, msg, 4, 0x40 /* MSG_DONTWAIT */, &dst, 16);
+    long rc = sys_sendto_nb(g_bump_sock_p1 - 1, buf, (uint64_t)len, 0x40 /* MSG_DONTWAIT */, &dst, 16);
     if (rc < 0 && rc != -11 /* EAGAIN */ && rc != -111 /* ECONNREFUSED */) {
         g_bump_sock_p1 = -1;
     }
+}
+
+static void send_fov_edge_bump_udp(uint64_t now_ms) {
+    if (g_bump_sock_p1 < 0) return;
+    if (now_ms != 0 && (now_ms - g_last_bump_ms) < 180ULL) return;
+    g_last_bump_ms = now_ms;
+
+    static const char msg[4] = {'B', 'U', 'M', 'P'};
+    send_aux_udp_19840(msg, 4u);
 }
 
 static void refresh_fov_props(uint64_t now_ms) {
@@ -1012,6 +1061,8 @@ void aurahacks_mouse_update_pointer(void *axrif_ctx, AxrifMouseSourceState *mous
         g_was_laser_live = 0;
         g_laser_aligned = 0;
         g_last_beam_flags = 0;
+        g_drag_depth_off = 0.0f;
+        g_laser_drag_depth = 0.0f;
         plt_axrif_update_mouse(axrif_ctx, mouse);
         return;
     }
@@ -1026,6 +1077,8 @@ void aurahacks_mouse_update_pointer(void *axrif_ctx, AxrifMouseSourceState *mous
         g_laser_aligned = 0;
         g_last_beam_flags = 0;
         g_mouse_was_clamped = 0;
+        g_drag_depth_off = 0.0f;
+        g_laser_drag_depth = 0.0f;
 
         if (g_laser_en) {
             int ext_act = (mouse->btn_primary || mouse->btn_secondary ||
@@ -1171,10 +1224,27 @@ void aurahacks_mouse_update_pointer(void *axrif_ctx, AxrifMouseSourceState *mous
         g_mouse_was_clamped = 0;
     }
 
+    /* Wrist-twist window drag distance: apply virtual depth translation strictly collinear
+     * along d_laser AFTER optical FOV clamp so aim angle & FOV leash never shift. */
+    vec3f beam_origin = puck_origin;
+    if (g_laser_pkt_flags & 8u) {
+        g_drag_depth_off += (g_laser_drag_depth - g_drag_depth_off) * 0.35f;
+    } else {
+        g_drag_depth_off *= 0.85f;
+        if (fabsf_inline(g_drag_depth_off) < 0.001f) {
+            g_drag_depth_off = 0.0f;
+        }
+    }
+    if (g_drag_depth_off != 0.0f) {
+        puck_origin.x += d_laser.x * g_drag_depth_off;
+        puck_origin.y += d_laser.y * g_drag_depth_off;
+        puck_origin.z += d_laser.z * g_drag_depth_off;
+    }
+
     g_mouse_raw_prev = raw_dir;
     g_mouse_init = 1;
     g_was_laser_live = 1;
-    g_last_beam_origin = puck_origin;
+    g_last_beam_origin = beam_origin;
     g_last_beam_dir = d_laser;
     g_last_beam_flags = g_laser_pkt_flags;
     g_last_beam_ms = now_ms;
@@ -1188,18 +1258,55 @@ void aurahacks_mouse_update_pointer(void *axrif_ctx, AxrifMouseSourceState *mous
 /* ============================================================================
  * HOOK 12: MousePlatform::Update
  * Replaces `bl MousePlatform::UpdatePositionAndScale(RaycastState const&)@plt`.
- * Caches BaseView* from MousePlatform's imp::Component NodeHandle (+0x08 -> node_impl)
+ * Caches BaseView* from MousePlatform's imp::Component NodeHandle (+0x08 -> node_impl),
+ * notifies aura_inputd (UDP 19840 "HNDL") when hovering non-2D-panel reform drag/resize handles,
  * and renders the proximal fading 3D Vulkan laser tail (>= 35 cm clear screen gap).
  * ============================================================================ */
 __attribute__((section(".text.entry_laser"), used))
 void aurahacks_mouse_render_laser(void *mouse_platform, const uint8_t *raycast_state) {
     cache_base_view_from_node((const NodeHandle *)mouse_platform);
     plt_mouse_update_pos_scale(mouse_platform, raycast_state);
-    if (!raycast_state || !g_laser_beam_en || ((g_last_beam_flags & 5u) != 5u)) {
+    if (!raycast_state) {
         return;
     }
     uint64_t now_ms = now_monotonic_ms();
-    if (now_ms != 0 && (now_ms - g_last_beam_ms) > 250ULL) {
+    int laser_live = ((g_last_beam_flags & 1u) != 0u) &&
+                     (now_ms != 0 && (now_ms - g_last_beam_ms) <= 250ULL);
+
+    if (laser_live) {
+        int on_caption = (g_last_caption_hover_ms != 0ULL &&
+                          now_ms >= g_last_caption_hover_ms &&
+                          (now_ms - g_last_caption_hover_ms) <= 120ULL);
+        int on_reform  = (raycast_state[0x64] != 0u &&
+                          (g_last_panel_hover_ms == 0ULL ||
+                           (now_ms >= g_last_panel_hover_ms &&
+                            (now_ms - g_last_panel_hover_ms) > 75ULL)));
+        uint8_t on_handle = (on_caption || on_reform) ? 1u : 0u;
+        if (on_handle != g_last_handle_sent ||
+            (on_handle != 0u && (now_ms - g_last_handle_tx_ms) >= 250ULL)) {
+            uint8_t hmsg[5];
+            hmsg[0] = 'H';
+            hmsg[1] = 'N';
+            hmsg[2] = 'D';
+            hmsg[3] = 'L';
+            hmsg[4] = on_handle;
+            send_aux_udp_19840(hmsg, 5u);
+            g_last_handle_sent = on_handle;
+            g_last_handle_tx_ms = now_ms;
+        }
+    } else if (g_last_handle_sent != 0u) {
+        uint8_t hmsg[5];
+        hmsg[0] = 'H';
+        hmsg[1] = 'N';
+        hmsg[2] = 'D';
+        hmsg[3] = 'L';
+        hmsg[4] = 0u;
+        send_aux_udp_19840(hmsg, 5u);
+        g_last_handle_sent = 0u;
+        g_last_handle_tx_ms = now_ms;
+    }
+
+    if (!g_laser_beam_en || ((g_last_beam_flags & 5u) != 5u) || !laser_live) {
         return;
     }
 

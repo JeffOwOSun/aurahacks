@@ -48,6 +48,11 @@ TIER_NAMES = {
 SF_DST_PATH = "/system_ext/lib64/libspaceflinger_jni_vulkan.so"
 SF_MOD_DIR = "/data/adb/modules/xreal_spaceflinger_mods"
 SF_MOD_UPD_DIR = "/data/adb/modules_update/xreal_spaceflinger_mods"
+SF_SUITE_DIR = "/data/adb/modules/aurahacks_suite"
+SF_V4_DIR = "/data/adb/aurahacks"
+SF_V4_PATCHER = "/data/adb/aurahacks/aurahacks-patcher"
+SF_V4_PIC_PATH = "/data/adb/aurahacks/sf_hooks_pic.bin"
+SF_V4_LIVE_SO = "/data/adb/aurahacks/live_sf_patched.so"
 SF_STOCK_BACKUP = "/data/adb/spaceflinger_mods_backup/stock_libspaceflinger_jni_vulkan.so"
 
 
@@ -416,10 +421,18 @@ if grep -q " {SF_DST_PATH} " /proc/mounts 2>/dev/null; then
 else
   echo "0" > "$BK/was_mounted"
 fi
-if [ -f "{SF_MOD_DIR}/files/libspaceflinger_jni_vulkan.so" ]; then
-  cp -f "{SF_MOD_DIR}/files/libspaceflinger_jni_vulkan.so" "$BK/libspaceflinger_jni_vulkan.so"
+if [ -x "{SF_V4_PATCHER}" ] && [ -f "{SF_SUITE_DIR}/module.prop" ] && [ ! -f "{SF_SUITE_DIR}/disable" ]; then
+  echo "1" > "$BK/v4_mode"
+  [ -f "{SF_V4_PIC_PATH}" ] && cp -f "{SF_V4_PIC_PATH}" "$BK/sf_hooks_pic.bin"
+else
+  echo "0" > "$BK/v4_mode"
+fi
+if [ -f "{SF_V4_LIVE_SO}" ] && [ "$(cat "$BK/v4_mode")" = "1" ]; then
+  cp -f "{SF_V4_LIVE_SO}" "$BK/libspaceflinger_jni_vulkan.so"
 elif [ -f "{SF_DST_PATH}" ]; then
   cp -f "{SF_DST_PATH}" "$BK/libspaceflinger_jni_vulkan.so"
+elif [ -f "{SF_MOD_DIR}/files/libspaceflinger_jni_vulkan.so" ]; then
+  cp -f "{SF_MOD_DIR}/files/libspaceflinger_jni_vulkan.so" "$BK/libspaceflinger_jni_vulkan.so"
 fi
 for f in module.prop post-fs-data.sh uninstall.sh; do
   [ -f "{SF_MOD_DIR}/$f" ] && cp -f "{SF_MOD_DIR}/$f" "$BK/$f"
@@ -437,12 +450,30 @@ def rollback_spaceflinger_state(serial):
 set -u
 BK="/data/local/tmp/hil_sf_backup"
 DST="{SF_DST_PATH}"
-SRC="{SF_MOD_DIR}/files/libspaceflinger_jni_vulkan.so"
+V4="$(cat "$BK/v4_mode" 2>/dev/null || echo 0)"
 rm -rf "{SF_MOD_UPD_DIR}" 2>/dev/null || true
 while grep -q " $DST " /proc/mounts 2>/dev/null; do
   umount -l "$DST" 2>/dev/null || umount "$DST" 2>/dev/null || break
 done
-if [ -f "$BK/libspaceflinger_jni_vulkan.so" ]; then
+if [ "$V4" = "1" ]; then
+  if [ -f "$BK/sf_hooks_pic.bin" ]; then
+    cp -f "$BK/sf_hooks_pic.bin" "{SF_V4_PIC_PATH}"
+    [ -d "{SF_SUITE_DIR}/files" ] && cp -f "$BK/sf_hooks_pic.bin" "{SF_SUITE_DIR}/files/sf_hooks_pic.bin"
+  fi
+  rm -f "{SF_V4_DIR}"/cache/*/sf/stamp 2>/dev/null || true
+  if [ -f "$BK/libspaceflinger_jni_vulkan.so" ]; then
+    rm -f "{SF_V4_LIVE_SO}"
+    cp -f "$BK/libspaceflinger_jni_vulkan.so" "{SF_V4_LIVE_SO}"
+    chown 0:0 "{SF_V4_LIVE_SO}"
+    chmod 0644 "{SF_V4_LIVE_SO}"
+    chcon u:object_r:system_lib_file:s0 "{SF_V4_LIVE_SO}" 2>/dev/null || true
+    WAS_M="$(cat "$BK/was_mounted" 2>/dev/null || echo 1)"
+    if [ "$WAS_M" = "1" ]; then
+      mount --bind "{SF_V4_LIVE_SO}" "$DST"
+    fi
+  fi
+elif [ -f "$BK/libspaceflinger_jni_vulkan.so" ]; then
+  SRC="{SF_MOD_DIR}/files/libspaceflinger_jni_vulkan.so"
   mkdir -p "{SF_MOD_DIR}/files" "{SF_MOD_DIR}/system/bin"
   rm -f "$SRC"
   cp -f "$BK/libspaceflinger_jni_vulkan.so" "$SRC"
@@ -559,7 +590,14 @@ def deploy_and_verify_spaceflinger(serial, no_disruptive=False):
         })
         return False, False, checks, verified
 
-    # 3. Obtain stock SpaceFlinger backup and build real patched binary + KernelSU module ZIP in temp dir
+    # 3. Detect v4 on-device PIC suite vs legacy fixed-VA module, obtain stock backup, and build/verify
+    rc_v4, out_v4, _ = adb_su(
+        serial,
+        f"if [ -x '{SF_V4_PATCHER}' ] && [ -f '{SF_SUITE_DIR}/module.prop' ] && [ ! -f '{SF_SUITE_DIR}/disable' ]; then echo V4; else echo LEGACY; fi",
+        timeout=8,
+    )
+    use_v4_pic = (rc_v4 == 0 and "V4" in out_v4)
+
     stock_so, stock_sha, stock_detail = obtain_verified_stock_spaceflinger(serial)
     if not stock_so:
         checks.append({"name": "sf_stock_backup", "status": "FAIL", "detail": stock_detail})
@@ -567,17 +605,47 @@ def deploy_and_verify_spaceflinger(serial, no_disruptive=False):
     checks.append({"name": "sf_stock_backup", "status": "PASS", "detail": stock_detail})
 
     with tempfile.TemporaryDirectory() as td:
+        pic_path = None
+        zip_path = None
         try:
             sf_mod = load_spaceflinger_builder()
-            zip_path = sf_mod.build_module(stock_so, td)
-            patched_so = os.path.join(td, "libspaceflinger_jni_vulkan_patched.so")
-            expected_sf_sha = sha256_file(patched_so)
-            with zipfile.ZipFile(zip_path, "r") as zf:
-                mprop = zf.read("module.prop").decode("utf-8", errors="replace")
-            m_ver = re.search(r"^version=(.+)$", mprop, flags=re.M)
-            expected_ver = m_ver.group(1).strip() if m_ver else "unknown"
+            if use_v4_pic:
+                pic_path = os.path.join(td, "sf_hooks_pic.bin")
+                sf_mod.compile_sf_hooks_pic(sf_mod.find_ndk_bin(), out_path=pic_path)
+                patcher_out = os.path.join(td, "patcher_out")
+                env_mk = os.environ.copy()
+                if sys.platform == "darwin" and not env_mk.get("DEVELOPER_DIR") and os.path.isdir("/Library/Developer/CommandLineTools"):
+                    env_mk["DEVELOPER_DIR"] = "/Library/Developer/CommandLineTools"
+                    env_mk["PATH"] = "/Library/Developer/CommandLineTools/usr/bin:" + env_mk.get("PATH", "")
+                p_mk = subprocess.run(
+                    ["make", "-C", os.path.join(REPO_ROOT, "patcher"), f"OUT_DIR={patcher_out}", "host"],
+                    capture_output=True, text=True, timeout=60, env=env_mk,
+                )
+                if p_mk.returncode != 0:
+                    raise RuntimeError(f"host patcher build failed: {(p_mk.stderr or p_mk.stdout).strip()[-180:]}")
+                host_patcher = os.path.join(patcher_out, "aurahacks-patcher-host")
+                patched_so = os.path.join(td, "libspaceflinger_jni_vulkan_patched.so")
+                p_sf = subprocess.run(
+                    [host_patcher, "sf-patch", "--in", stock_so, "--pic", pic_path, "--out", patched_so, "--enable", "curved,input"],
+                    capture_output=True, text=True, timeout=30,
+                )
+                if p_sf.returncode != 0:
+                    raise RuntimeError(f"host sf-patch failed: {(p_sf.stderr or p_sf.stdout).strip()[-180:]}")
+                sf_res = json.loads(p_sf.stdout.strip().splitlines()[-1])
+                if sf_res.get("status") != "ok" or not sf_res.get("abi_checks_passed"):
+                    raise RuntimeError(f"host sf-patch rejected: {sf_res}")
+                expected_sf_sha = sha256_file(patched_so)
+                expected_ver = f"v4.0-pic({sf_res.get('hooks_patched', 17)}h)"
+            else:
+                zip_path = sf_mod.build_module(stock_so, td)
+                patched_so = os.path.join(td, "libspaceflinger_jni_vulkan_patched.so")
+                expected_sf_sha = sha256_file(patched_so)
+                with zipfile.ZipFile(zip_path, "r") as zf:
+                    mprop = zf.read("module.prop").decode("utf-8", errors="replace")
+                m_ver = re.search(r"^version=(.+)$", mprop, flags=re.M)
+                expected_ver = m_ver.group(1).strip() if m_ver else "unknown"
         except Exception as exc:
-            checks.append({"name": "sf_patch_build", "status": "FAIL", "detail": f"build_module failed: {exc}"})
+            checks.append({"name": "sf_patch_build", "status": "FAIL", "detail": f"SpaceFlinger build failed: {exc}"})
             return False, False, checks, verified
 
         if expected_sf_sha == stock_sha:
@@ -599,13 +667,65 @@ def deploy_and_verify_spaceflinger(serial, no_disruptive=False):
         if not snap_ok:
             return False, False, checks, verified
 
-        # 5. Push module ZIP once (compressed ~53MB) and install via ksud + live bind-remount + SystemUI reload
-        rc_push, _, err_push = run_cmd(["adb", "-s", serial, "push", zip_path, "/data/local/tmp/_hil_sf_mod.zip"], timeout=120)
-        if rc_push != 0:
-            checks.append({"name": "sf_live_deploy", "status": "FAIL", "detail": f"adb push ZIP failed: {err_push.strip()[:140]}"})
-            return False, False, checks, verified
+        # 5. Deploy (v4: 18KB PIC + on-device patcher in ~0.3s; legacy: ksud ZIP) + live bind-remount + SystemUI reload
+        if use_v4_pic:
+            rc_push, _, err_push = run_cmd(["adb", "-s", serial, "push", pic_path, "/data/local/tmp/_hil_sf_pic.bin"], timeout=30)
+            if rc_push != 0:
+                checks.append({"name": "sf_live_deploy", "status": "FAIL", "detail": f"adb push PIC failed: {err_push.strip()[:140]}"})
+                return False, False, checks, verified
+            deploy_script = f"""
+set -eu
+PIC_TMP="/data/local/tmp/_hil_sf_pic.bin"
+DST="{SF_DST_PATH}"
+STOCK="{SF_STOCK_BACKUP}"
+LIVE_SO="{SF_V4_LIVE_SO}"
+EXPECTED_SHA="{expected_sf_sha}"
 
-        deploy_script = f"""
+OLD_PID="$(pidof com.android.systemui 2>/dev/null | awk '{{print $1}}' || true)"
+echo "OLD_SYSUI_PID=$OLD_PID"
+
+cp -f "$PIC_TMP" "{SF_V4_PIC_PATH}"
+chmod 0644 "{SF_V4_PIC_PATH}"
+[ -d "{SF_SUITE_DIR}/files" ] && cp -f "$PIC_TMP" "{SF_SUITE_DIR}/files/sf_hooks_pic.bin" && chmod 0644 "{SF_SUITE_DIR}/files/sf_hooks_pic.bin"
+rm -f "$PIC_TMP"
+rm -rf "{SF_MOD_UPD_DIR}" 2>/dev/null || true
+
+"{SF_V4_PATCHER}" sf-patch --in "$STOCK" --pic "{SF_V4_PIC_PATH}" --out "${{LIVE_SO}}.new" --enable curved,input >/data/local/tmp/_hil_sf_patch.json
+
+NEW_SHA="$(sha256sum "${{LIVE_SO}}.new" | awk '{{print $1}}')"
+if [ "$NEW_SHA" != "$EXPECTED_SHA" ]; then
+  echo "ERR_ONDEVICE_SHA_MISMATCH:$NEW_SHA"
+  rm -f "${{LIVE_SO}}.new"
+  exit 1
+fi
+
+while grep -q " $DST " /proc/mounts 2>/dev/null; do
+  umount -l "$DST" 2>/dev/null || umount "$DST" 2>/dev/null || break
+done
+
+mv -f "${{LIVE_SO}}.new" "$LIVE_SO"
+chown 0:0 "$LIVE_SO"
+chmod 0644 "$LIVE_SO"
+chcon u:object_r:system_lib_file:s0 "$LIVE_SO"
+mount --bind "$LIVE_SO" "$DST"
+rm -f "{SF_V4_DIR}"/cache/*/sf/stamp 2>/dev/null || true
+
+LIVE_SHA="$(sha256sum "$DST" | awk '{{print $1}}')"
+if [ "$LIVE_SHA" != "$EXPECTED_SHA" ]; then
+  echo "ERR_MOUNTED_SHA_MISMATCH:$LIVE_SHA"
+  exit 1
+fi
+
+killall com.android.systemui 2>/dev/null || true
+echo "SF_HOTSWAP_TRIGGERED"
+"""
+        else:
+            rc_push, _, err_push = run_cmd(["adb", "-s", serial, "push", zip_path, "/data/local/tmp/_hil_sf_mod.zip"], timeout=120)
+            if rc_push != 0:
+                checks.append({"name": "sf_live_deploy", "status": "FAIL", "detail": f"adb push ZIP failed: {err_push.strip()[:140]}"})
+                return False, False, checks, verified
+
+            deploy_script = f"""
 set -eu
 ZIP="/data/local/tmp/_hil_sf_mod.zip"
 DST="{SF_DST_PATH}"
@@ -708,7 +828,11 @@ fi
             time.sleep(2.5)  # Allow SpaceFlinger OpenXR/panel hooks to settle
             v_script = f"""
 echo "LIVE_SHA=$(sha256sum '{SF_DST_PATH}' 2>/dev/null | awk '{{print $1}}')"
-echo "MOD_VER=$(grep -m1 '^version=' '{SF_MOD_DIR}/module.prop' 2>/dev/null | cut -d= -f2)"
+if [ -f '{SF_SUITE_DIR}/module.prop' ] && [ ! -f '{SF_SUITE_DIR}/disable' ]; then
+  echo "MOD_VER=$(grep -m1 '^version=' '{SF_SUITE_DIR}/module.prop' 2>/dev/null | cut -d= -f2)"
+else
+  echo "MOD_VER=$(grep -m1 '^version=' '{SF_MOD_DIR}/module.prop' 2>/dev/null | cut -d= -f2)"
+fi
 echo "ALIVE_PID=$(pidof com.android.systemui 2>/dev/null | awk '{{print $1}}' || true)"
 """
             rc_v, out_v, _ = adb_su(serial, v_script, timeout=12)
@@ -989,7 +1113,11 @@ UDP_19839="$(awk '$2 ~ /:4D7F$/ {{c++}} END {{print c+0}}' /proc/net/udp 2>/dev/
 CLAPS="$({sf_log} | grep -c 'Clap toggle' || true)"
 GLASSES_ON="$(dumpsys display 2>/dev/null | grep -A2 'XREAL 1 Ultra' | grep -c 'state ON' || echo 0)"
 SF_MNT="$(grep -c '{SF_DST_PATH}' /proc/mounts 2>/dev/null || echo 0)"
-SF_VC="$(grep -m1 '^versionCode=' '{SF_MOD_DIR}/module.prop' 2>/dev/null | cut -d= -f2 || echo 0)"
+if [ -f '{SF_SUITE_DIR}/module.prop' ] && [ ! -f '{SF_SUITE_DIR}/disable' ]; then
+  SF_VC="$(grep -m1 '^versionCode=' '{SF_SUITE_DIR}/module.prop' 2>/dev/null | cut -d= -f2 || echo 0)"
+else
+  SF_VC="$(grep -m1 '^versionCode=' '{SF_MOD_DIR}/module.prop' 2>/dev/null | cut -d= -f2 || echo 0)"
+fi
 echo "LM=$LM HM=$HM UDP_19839=$UDP_19839 CLAPS=$CLAPS GLASSES_ON=$GLASSES_ON SF_MNT=$SF_MNT SF_VC=$SF_VC"
 """
     rc, out, err = adb_su(serial, script, timeout=10)
@@ -1062,6 +1190,20 @@ def _mac_warp_cursor(x, y):
         pass
 
 
+def _mac_get_button_state(button_idx=2):
+    """Query live macOS CoreGraphics mouse button state (0=Left, 1=Right, 2=Middle)."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        import ctypes
+        cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        cg.CGEventSourceButtonState.restype = ctypes.c_bool
+        cg.CGEventSourceButtonState.argtypes = [ctypes.c_int32, ctypes.c_uint32]
+        return bool(cg.CGEventSourceButtonState(0, int(button_idx)))
+    except Exception:
+        return None
+
+
 def probe_usbhid_closed_loop(serial):
     """
     Closed-loop E2E verification for WiredMirror USB HID:
@@ -1070,6 +1212,9 @@ def probe_usbhid_closed_loop(serial):
          (0x18d1:0x4e11), injects two zero-click (btns=0) synthetic WmInputPackets over Puck
          loopback UDP 19838 and measures ACTUAL macOS cursor displacement via CoreGraphics,
          verifying non-zero proportional motion (catches ox=960 offset & broken /dev/hidg0!).
+      3. Also verifies a non-destructive Middle-Button (0x04) pulse on Report ID 2 registers
+         on macOS via CGEventSourceButtonState(0, 2) (False -> True -> False), catching
+         duplicate-collection button drops (HIDPointerButtonCount=10 regression!).
     """
     script = r"""
 KCFG=$(zcat /proc/config.gz 2>/dev/null | grep -E '^CONFIG_USB_CONFIGFS_F_HID=y' || true)
@@ -1110,14 +1255,22 @@ echo "HIDG=$HIDG WM_TID=$WM_TID WM_EN=$WM_EN WM_MODE=$WM_MODE WM_BOUNDS=$WM_BOUN
     w, h = max(1, r - l), max(1, b - t)
     p1 = (l + 0.25 * w, t + 0.30 * h)
     p2 = (l + 0.65 * w, t + 0.65 * h)
+    p_safe = (l + 0.50 * w, t + 0.005 * h)
 
-    def _send_wm_udp(hx, hy):
+    def _pack_wm_oct(hx, hy, buttons=0):
         import struct
-        pkt = struct.pack("<IiIIIfffff", 0x41555241, wm_tid, 4, 3, 0, 2, float(hx), float(hy), 0.0, 0.0)
-        oct_s = "".join(f"\\{byte:03o}" for byte in pkt)
+        pkt = struct.pack("<IiIiIIffff", 0x41555241, wm_tid, 4, 3, int(buttons), 2, float(hx), float(hy), 0.0, 0.0)
+        return "".join(f"\\{byte:03o}" for byte in pkt)
+
+    def _send_wm_udp(hx, hy, buttons=0):
+        oct_s = _pack_wm_oct(hx, hy, buttons=buttons)
         adb_su(serial, f"printf '{oct_s}' | timeout 0.5 toybox nc -u -w 1 127.0.0.1 19838 2>/dev/null || true", timeout=5)
 
+    import threading
     c1, c2 = None, None
+    move_ok = False
+    saw_btn_down = False
+    saw_btn_up = False
     try:
         # Retry once if aura_inputd just started and WM_CAL is transiently busy (~0.8s)
         for attempt in range(2):
@@ -1128,19 +1281,63 @@ echo "HIDG=$HIDG WM_TID=$WM_TID WM_EN=$WM_EN WM_MODE=$WM_MODE WM_BOUNDS=$WM_BOUN
             time.sleep(0.14)
             c2, _ = _mac_get_cursor_and_displays()
             if c1 and c2 and (c2[0] - c1[0]) >= 150.0 and (c2[1] - c1[1]) >= 80.0:
+                move_ok = True
                 break
             if attempt == 0:
                 time.sleep(1.5)
+
+        if move_ok:
+            # Verify non-destructive Middle-Button (0x04) pulse on Report ID 2 registers on macOS (1 -> 0)
+            oct_down = _pack_wm_oct(*p_safe, buttons=4)
+            oct_up = _pack_wm_oct(*p_safe, buttons=0)
+            pulse_script = "\n".join([
+                f"printf '{oct_down}' | timeout 0.09 toybox nc -u -w 1 127.0.0.1 19838 2>/dev/null || true",
+                f"printf '{oct_down}' | timeout 0.09 toybox nc -u -w 1 127.0.0.1 19838 2>/dev/null || true",
+                f"printf '{oct_down}' | timeout 0.09 toybox nc -u -w 1 127.0.0.1 19838 2>/dev/null || true",
+                f"printf '{oct_up}' | timeout 0.09 toybox nc -u -w 1 127.0.0.1 19838 2>/dev/null || true",
+            ])
+            for attempt in range(2):
+                saw_btn_down = False
+                saw_btn_up = False
+                t_pulse = threading.Thread(target=adb_su, args=(serial, pulse_script, 6), daemon=True)
+                t_pulse.start()
+                deadline = time.time() + 2.5
+                while time.time() < deadline:
+                    st_btn = _mac_get_button_state(2)
+                    if st_btn:
+                        saw_btn_down = True
+                    elif saw_btn_down:
+                        saw_btn_up = True
+                    if not t_pulse.is_alive() and (saw_btn_up or time.time() + 0.25 > deadline):
+                        break
+                    time.sleep(0.01)
+                t_pulse.join(timeout=1.5)
+                time.sleep(0.08)
+                if saw_btn_down and not _mac_get_button_state(2):
+                    saw_btn_up = True
+                    break
+                if attempt == 0:
+                    time.sleep(0.35)
     finally:
+        if saw_btn_down and _mac_get_button_state(2):
+            _send_wm_udp(*p_safe, buttons=0)
         _mac_warp_cursor(orig_pt[0], orig_pt[1])
 
     if not c1 or not c2:
         return "WARN", "CONFIG_USB_CONFIGFS_F_HID=y (CoreGraphics read failed during closed-loop probe)"
     dx = c2[0] - c1[0]
     dy = c2[1] - c1[1]
-    if dx >= 150.0 and dy >= 80.0:
-        return "PASS", f"CLOSED-LOOP E2E OK: UDP->hidg0->Mac cursor moved ({c1[0]:.0f},{c1[1]:.0f})->({c2[0]:.0f},{c2[1]:.0f}) delta=({dx:+.0f},{dy:+.0f})px"
-    return "FAIL", f"CLOSED-LOOP E2E FAILED: Mac cursor barely moved ({c1[0]:.0f},{c1[1]:.0f})->({c2[0]:.0f},{c2[1]:.0f}) delta=({dx:+.0f},{dy:+.0f})px (check wm_ox/hidg0!)"
+    if not move_ok:
+        return "FAIL", f"CLOSED-LOOP E2E FAILED: Mac cursor barely moved ({c1[0]:.0f},{c1[1]:.0f})->({c2[0]:.0f},{c2[1]:.0f}) delta=({dx:+.0f},{dy:+.0f})px (check wm_ox/hidg0!)"
+    if saw_btn_down and saw_btn_up:
+        return "PASS", (
+            f"CLOSED-LOOP E2E OK: UDP->hidg0->Mac cursor moved ({c1[0]:.0f},{c1[1]:.0f})->({c2[0]:.0f},{c2[1]:.0f}) "
+            f"delta=({dx:+.0f},{dy:+.0f})px + Report ID 2 Middle-Button (1->0) verified"
+        )
+    return "FAIL", (
+        f"CLOSED-LOOP E2E FAILED: cursor moved ({dx:+.0f},{dy:+.0f})px but Report ID 2 Middle-Button (0x04) "
+        f"pulse did NOT register on macOS (down={saw_btn_down}, up={saw_btn_up})!"
+    )
 
 
 def probe_daemon_socket(serial):
@@ -1178,8 +1375,13 @@ def run_mod_probes(serial, probes, since_ts=""):
             results.append({"name": "probe:dim", "status": "PASS" if ok else "FAIL", "detail": out.strip() or "missing"})
         elif probe == "sf":
             script = f"""
-/data/adb/modules/xreal_spaceflinger_mods/system/bin/xr-panel status 2>&1
-echo "MOD_VER=$(grep -m1 '^version=' '{SF_MOD_DIR}/module.prop' 2>/dev/null | cut -d= -f2)"
+if [ -x "{SF_SUITE_DIR}/system/bin/xr-panel" ] && [ ! -f "{SF_SUITE_DIR}/disable" ]; then
+  "{SF_SUITE_DIR}/system/bin/xr-panel" status 2>&1
+  echo "MOD_VER=$(grep -m1 '^version=' '{SF_SUITE_DIR}/module.prop' 2>/dev/null | cut -d= -f2)"
+else
+  /data/adb/modules/xreal_spaceflinger_mods/system/bin/xr-panel status 2>&1
+  echo "MOD_VER=$(grep -m1 '^version=' '{SF_MOD_DIR}/module.prop' 2>/dev/null | cut -d= -f2)"
+fi
 echo "LIVE_SHA=$(sha256sum '{SF_DST_PATH}' 2>/dev/null | awk '{{print $1}}')"
 """
             rc, out, _ = adb_su(serial, script, timeout=12)
@@ -1248,7 +1450,11 @@ LB="$(getprop debug.aurahacks.laser_beam)"
 FC="$(getprop debug.aurahacks.fov_clamp)"
 UDP_19839="$(awk '$2 ~ /:4D7F$/ {{c++}} END {{print c+0}}' /proc/net/udp 2>/dev/null || echo 0)"
 GLASSES_ON="$(dumpsys display 2>/dev/null | grep -A2 'XREAL 1 Ultra' | grep -c 'state ON' || echo 0)"
-SF_VC="$(grep -m1 '^versionCode=' '{SF_MOD_DIR}/module.prop' 2>/dev/null | cut -d= -f2 || echo 0)"
+if [ -f '{SF_SUITE_DIR}/module.prop' ] && [ ! -f '{SF_SUITE_DIR}/disable' ]; then
+  SF_VC="$(grep -m1 '^versionCode=' '{SF_SUITE_DIR}/module.prop' 2>/dev/null | cut -d= -f2 || echo 0)"
+else
+  SF_VC="$(grep -m1 '^versionCode=' '{SF_MOD_DIR}/module.prop' 2>/dev/null | cut -d= -f2 || echo 0)"
+fi
 LOG_LINE="$({sf_log} | grep -E 'fov_laser|cfg v' | tail -n 1 || true)"
 echo "LM=$LM LB=$LB FC=$FC UDP_19839=$UDP_19839 GLASSES_ON=$GLASSES_ON SF_VC=$SF_VC LOG=$LOG_LINE"
 """

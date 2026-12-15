@@ -211,13 +211,14 @@ public class AuraService extends Service implements SensorEventListener {
     private final AtomicInteger pendingDx = new AtomicInteger(0);
     private final AtomicInteger pendingDy = new AtomicInteger(0);
     private final AtomicInteger pendingRollMdeg = new AtomicInteger(0);
-    private final AtomicInteger latestLaserYawMrad = new AtomicInteger(0);
-    private final AtomicInteger latestLaserPitchMrad = new AtomicInteger(0);
+    private final AtomicInteger latestLaserYawUrad = new AtomicInteger(0);
+    private final AtomicInteger latestLaserPitchUrad = new AtomicInteger(0);
     private final AtomicBoolean hasNewLaserPose = new AtomicBoolean(false);
     private boolean hasLastAbsAngle = false;
     private double lastAbsYawRad = 0.0, lastAbsPitchRad = 0.0;
     private float absAccX = 0f, absAccY = 0f;
     private final AirMouseActivityGate activityGate = new AirMouseActivityGate();
+    private final OneEuroFilter laserFilter = new OneEuroFilter();
 
     // Activity Auto-Sleep + Optional Walking Vertical Sleep & Touchpad State
     private volatile boolean cfgAutoSleep = true;
@@ -315,7 +316,12 @@ public class AuraService extends Service implements SensorEventListener {
             Prefs.putBool(this, Prefs.KEY_LASER_BEAM, true);
             Prefs.putBool(this, Prefs.KEY_AUTO_SLEEP, true);
             Prefs.putBool(this, Prefs.KEY_WALK_SLEEP, false);
-            Prefs.putBool(this, Prefs.KEY_CLAP_TOGGLE, false);
+            Prefs.putBool(this, Prefs.KEY_CLAP_TOGGLE, true);
+        }
+        // One-time v4.1 migration: restore 26-joint 6DoF flat-palm Clap Mute default ON
+        if (!Prefs.getBool(this, "migrated_v4_1_clap_restore", false)) {
+            Prefs.putBool(this, "migrated_v4_1_clap_restore", true);
+            Prefs.putBool(this, Prefs.KEY_CLAP_TOGGLE, true);
         }
 
         initSensors();
@@ -566,6 +572,7 @@ public class AuraService extends Service implements SensorEventListener {
         activeHzMode = Prefs.getString(this, Prefs.KEY_REFRESH_MODE, "auto");
         if (!cfgAirMouse && activityGate.isActive()) {
             activityGate.resetToSleeping(lastAbsYawRad, lastAbsPitchRad);
+            laserFilter.reset();
             isAutoSleeping = true;
             autoSleepReason = "OFF";
             hasNewLaserPose.set(false);
@@ -604,7 +611,7 @@ public class AuraService extends Service implements SensorEventListener {
         enqueueCmd("CFG laser_mode " + (Prefs.getBool(this, Prefs.KEY_LASER_MODE, true) ? 1 : 0));
         enqueueCmd("CFG laser_beam " + (Prefs.getBool(this, Prefs.KEY_LASER_BEAM, true) ? 1 : 0));
         enqueueCmd(String.format(Locale.US, "CFG laser_sens %.2f", Prefs.getFloat(this, Prefs.KEY_AIR_SENS, 1.0f)));
-        enqueueCmd("CFG clap_toggle " + (Prefs.getBool(this, Prefs.KEY_CLAP_TOGGLE, false) ? 1 : 0));
+        enqueueCmd("CFG clap_toggle " + (Prefs.getBool(this, Prefs.KEY_CLAP_TOGGLE, true) ? 1 : 0));
         enqueueCmd("MULTI_AUDIO " + (Prefs.getBool(this, Prefs.KEY_MULTI_AUDIO, true) ? 1 : 0));
         enqueueCmd("BYPASS " + (Prefs.getBool(this, Prefs.KEY_BYPASS_CHARGING, true) ? 1 : 0)
                 + " " + Prefs.getInt(this, Prefs.KEY_BYPASS_LIMIT, 80));
@@ -632,6 +639,7 @@ public class AuraService extends Service implements SensorEventListener {
             if (!cfgAirMouse || !isDaemonConnected || isWalkSleeping) {
                 hasLastAbsAngle = false;
                 absAccX = absAccY = 0f;
+                laserFilter.reset();
                 return;
             }
             float qx = event.values[0];
@@ -660,6 +668,7 @@ public class AuraService extends Service implements SensorEventListener {
                 isAutoSleeping = false;
                 autoSleepReason = "";
                 hasLastAbsAngle = false;
+                laserFilter.reset();
                 enqueueCmd("L_WAKE");
                 notifyUi();
             } else if (tr == AirMouseActivityGate.Transition.SLEPT_FLAT
@@ -669,6 +678,7 @@ public class AuraService extends Service implements SensorEventListener {
                 hasNewLaserPose.set(false);
                 hasLastAbsAngle = false;
                 absAccX = absAccY = 0f;
+                laserFilter.reset();
                 enqueueCmd("L_SLEEP");
                 notifyUi();
             }
@@ -677,24 +687,28 @@ public class AuraService extends Service implements SensorEventListener {
                 return;
             }
 
+            laserFilter.filter(event.timestamp, yawRad, pitchRad);
+            double filtYawRad = laserFilter.getYawRad();
+            double filtPitchRad = laserFilter.getPitchRad();
+
             if (cfgLaserMode && isSfFovHookActive) {
-                latestLaserYawMrad.set((int) Math.round(yawRad * 1000.0));
-                latestLaserPitchMrad.set((int) Math.round(pitchRad * 1000.0));
+                latestLaserYawUrad.set((int) Math.round(filtYawRad * 1_000_000.0));
+                latestLaserPitchUrad.set((int) Math.round(filtPitchRad * 1_000_000.0));
                 hasNewLaserPose.set(true);
             } else {
                 // Non-SpaceFlinger fallback: gravity-locked GameRotationVector deltas
                 if (!hasLastAbsAngle) {
-                    lastAbsYawRad = yawRad;
-                    lastAbsPitchRad = pitchRad;
+                    lastAbsYawRad = filtYawRad;
+                    lastAbsPitchRad = filtPitchRad;
                     hasLastAbsAngle = true;
                     return;
                 }
-                double dYaw = yawRad - lastAbsYawRad;
+                double dYaw = filtYawRad - lastAbsYawRad;
                 if (dYaw > Math.PI) dYaw -= 2.0 * Math.PI;
                 if (dYaw < -Math.PI) dYaw += 2.0 * Math.PI;
-                double dPitch = pitchRad - lastAbsPitchRad;
-                lastAbsYawRad = yawRad;
-                lastAbsPitchRad = pitchRad;
+                double dPitch = filtPitchRad - lastAbsPitchRad;
+                lastAbsYawRad = filtYawRad;
+                lastAbsPitchRad = filtPitchRad;
                 if (Math.hypot(dYaw, dPitch) < 0.00045) return;
 
                 float gain = HEAD_COUNTS_PER_RAD * cfgAirSens;
@@ -753,6 +767,7 @@ public class AuraService extends Service implements SensorEventListener {
                             walkWakeCondSinceMs = 0L;
                             accRollMdeg = 0f;
                             activityGate.resetToSleeping(lastAbsYawRad, lastAbsPitchRad);
+                            laserFilter.reset();
                             isAutoSleeping = true;
                             enqueueCmd("WALK_SLEEP 1");
                             overlayManager.updateInputV2Visual(cfgInputV2, cfgRightHanded, true);
@@ -802,9 +817,9 @@ public class AuraService extends Service implements SensorEventListener {
             float wz = event.values[2];
             latestGyroMag = (float) Math.sqrt(wx * wx + wy * wy + wz * wz);
 
-            if (!cfgAirMouse || !isDaemonConnected || isWalkSleeping || !cfgRollZoom) return;
+            if (!cfgAirMouse || !isDaemonConnected || isWalkSleeping) return;
 
-            // Gravity-projected wrist roll for Level 2 Force-Hold Ratcheting Digital Crown Zoom
+            // Gravity-projected wrist roll for Drag Depth control & Level 2 Force-Hold Digital Crown Zoom
             float gx = gravity[0], gy = gravity[1], gz = gravity[2];
             float gNorm = (float) Math.sqrt(gx * gx + gy * gy + gz * gz);
             float rollRate;
@@ -860,8 +875,8 @@ public class AuraService extends Service implements SensorEventListener {
                             sb.append("M ").append(dx).append(' ').append(dy).append('\n');
                         }
                         if (hasNewLaserPose.getAndSet(false)) {
-                            sb.append("L ").append(latestLaserYawMrad.get()).append(' ')
-                                    .append(latestLaserPitchMrad.get()).append('\n');
+                            sb.append("LU ").append(latestLaserYawUrad.get()).append(' ')
+                                    .append(latestLaserPitchUrad.get()).append('\n');
                         }
                         int droll = pendingRollMdeg.getAndSet(0);
                         if (droll != 0) {

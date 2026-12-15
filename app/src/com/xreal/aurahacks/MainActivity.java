@@ -299,7 +299,11 @@ public class MainActivity extends Activity {
             Prefs.putBool(this, Prefs.KEY_LASER_BEAM, true);
             Prefs.putBool(this, Prefs.KEY_AUTO_SLEEP, true);
             Prefs.putBool(this, Prefs.KEY_WALK_SLEEP, false);
-            Prefs.putBool(this, Prefs.KEY_CLAP_TOGGLE, false);
+            Prefs.putBool(this, Prefs.KEY_CLAP_TOGGLE, true);
+        }
+        if (!Prefs.getBool(this, "migrated_v4_1_clap_restore", false)) {
+            Prefs.putBool(this, "migrated_v4_1_clap_restore", true);
+            Prefs.putBool(this, Prefs.KEY_CLAP_TOGGLE, true);
         }
     }
 
@@ -1226,8 +1230,8 @@ public class MainActivity extends Activity {
                 (sw, checked) -> applyHandToggle(checked)).sw;
 
         XrWidgets.addToggleRow(this, cardGest, true, 0,
-                "双手拍手静音", "双掌竖直平拍切换手势静音，默认关闭",
-                Prefs.getBool(this, Prefs.KEY_CLAP_TOGGLE, false), null,
+                "双手拍手静音", "双掌竖直平拍两下切换手势静音",
+                Prefs.getBool(this, Prefs.KEY_CLAP_TOGGLE, true), null,
                 (sw, c) -> { Prefs.putBool(this, Prefs.KEY_CLAP_TOGGLE, c); syncService(); });
 
         XrWidgets.addToggleRow(this, cardGest, true, R.drawable.ic_xr_glasses,
