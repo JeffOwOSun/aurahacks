@@ -850,11 +850,13 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
         elf_syms = [r[2] for r in tramp_rows]
         self.assertEqual(len(set(elf_syms)), mod.SF_PIC_NUM_TRAMPS, "Duplicate ELF symbol in SF_TRAMP_SYMBOLS")
         local_indices = [i for i, r in enumerate(tramp_rows) if int(r[3]) == 1]
-        self.assertEqual(local_indices, [18])
+        self.assertEqual(local_indices, [18, 50])
         self.assertEqual(tramp_rows[18][1], "fn_panel_update_mesh_all")
         self.assertEqual(tramp_rows[18][2], "_ZN12spaceflinger13PanelRenderer10UpdateMeshEv")
+        self.assertEqual(tramp_rows[50][1], "fn_follow_create_globals")
+        self.assertEqual(tramp_rows[50][2], "_ZN2ix6moohan5sysui10FollowMode13CreateGlobalsERN3imp4ViewE")
 
-        # Parse all 17 hook entries from SF_PIC_HOOK_LIST(X)
+        # Parse all 19 hook entries from SF_PIC_HOOK_LIST(X)
         hook_rows = re.findall(
             r'X\(\s*(SF_HOOK_[A-Z0-9_]+)\s*,\s*"(HOOK_[A-Z0-9_]+)"\s*,\s*([a-z0-9_]+)\s*,\s*(SF_PLUGIN_[A-Z]+)\s*\)',
             hdr_src,
@@ -863,13 +865,13 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
         self.assertEqual(tuple(r[2] for r in hook_rows), mod.SF_PIC_ENTRY_SYMBOLS)
         self.assertEqual(tuple(mask_map[r[3]] for r in hook_rows), mod.SF_PIC_HOOK_PLUGINS)
         self.assertEqual(len(set(r[1] for r in hook_rows)), mod.SF_PIC_NUM_ENTRIES)
-        self.assertEqual(sum(1 for p in mod.SF_PIC_HOOK_PLUGINS if p == mod.SF_PLUGIN_CURVED), 9)
-        self.assertEqual(sum(1 for p in mod.SF_PIC_HOOK_PLUGINS if p == mod.SF_PLUGIN_INPUT), 8)
+        self.assertEqual(sum(1 for p in mod.SF_PIC_HOOK_PLUGINS if p == mod.SF_PLUGIN_CURVED), 10)
+        self.assertEqual(sum(1 for p in mod.SF_PIC_HOOK_PLUGINS if p == mod.SF_PLUGIN_INPUT), 9)
 
         # Verify 128-byte SfPicHeader parser roundtrip
-        entries = [0x134 + i * 0x10 for i in range(mod.SF_PIC_NUM_ENTRIES)]
+        entries = [0x158 + i * 0x10 for i in range(mod.SF_PIC_NUM_ENTRIES)]
         fake_hdr = struct.pack(
-            "<8I17I7I",
+            "<8I19I5I",
             mod.SF_PIC_MAGIC,
             mod.SF_PIC_VERSION,
             mod.SF_PIC_BSS_DELTA,
@@ -877,20 +879,22 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
             mod.SF_PIC_TRAMP_OFFSET,
             mod.SF_PIC_NUM_TRAMPS,
             mod.SF_PIC_NUM_ENTRIES,
-            0x45CC,
+            0x5200,
             *entries,
-            *([0] * 7),
+            *([0] * 5),
         )
         self.assertEqual(len(fake_hdr), 128)
         parsed = mod.parse_sf_pic_header(fake_hdr)
         self.assertEqual(parsed["magic"], mod.SF_PIC_MAGIC)
         self.assertEqual(parsed["version"], 4)
         self.assertEqual(parsed["bss_delta"], 0x2000)
+        self.assertEqual(parsed["cave_alloc_size"], 0x8000)
         self.assertEqual(parsed["tramp_offset"], 0x80)
-        self.assertEqual(parsed["num_tramps"], 45)
-        self.assertEqual(parsed["num_entries"], 17)
-        self.assertEqual(parsed["blob_size"], 0x45CC)
+        self.assertEqual(parsed["num_tramps"], 54)
+        self.assertEqual(parsed["num_entries"], 19)
+        self.assertEqual(parsed["blob_size"], 0x5200)
         self.assertEqual(parsed["entry_offsets"], entries)
+        self.assertEqual(parsed["reserved"], [0] * 5)
 
     def test_v4_pic_compile_zero_relocs_bti_and_base_invariance(self):
         try:
@@ -920,7 +924,7 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
         self.assertEqual(hdr["blob_size"], len(blob_a))
         self.assertLessEqual(len(blob_a), mod.SF_PIC_CAVE_ALLOC_SIZE)
         self.assertLessEqual(meta_a["bss_size"], mod.SF_PIC_BSS_DELTA)
-        self.assertEqual(hdr["reserved"], [0] * 7)
+        self.assertEqual(hdr["reserved"], [0] * 5)
 
         for i in range(mod.SF_PIC_NUM_TRAMPS):
             slot_insn = struct.unpack_from("<I", blob_a, hdr["tramp_offset"] + i * 4)[0]
@@ -958,9 +962,9 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
                     '#include "sf_pic_manifest.h"\n'
                     "int check_manifest(void) {\n"
                     "    return (int)(sizeof(SfPicHeader) + SF_TRAMP_COUNT + SF_HOOK_COUNT +\n"
-                    "                 SF_PLUGIN_ALL + SF_HOOK_PLUGIN[0] + SF_HOOK_PLUGIN[16] +\n"
-                    "                 SF_TRAMP_PLUGINS[0] + SF_TRAMP_PLUGINS[44] +\n"
-                    "                 (SF_TRAMP_SYMBOLS[44][0] != 0) + (SF_HOOK_IDS[16][0] != 0));\n"
+                    "                 SF_PLUGIN_ALL + SF_HOOK_PLUGIN[0] + SF_HOOK_PLUGIN[18] +\n"
+                    "                 SF_TRAMP_PLUGINS[0] + SF_TRAMP_PLUGINS[53] +\n"
+                    "                 (SF_TRAMP_SYMBOLS[53][0] != 0) + (SF_HOOK_IDS[18][0] != 0));\n"
                     "}\n"
                 )
             subprocess.check_call(
@@ -1048,6 +1052,75 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
             make_synthetic_spaceflinger_so(src_so)
             mod.patch_spaceflinger_so(src_so, patched_so, *legacy_res)
             self.assertTrue(os.path.isfile(patched_so))
+
+    def test_v4_vkb_layout_transform_invariants(self):
+        """Reference check for Hook 18 VKB scale, vertical lift, and ray-clamped pull-closer."""
+        def apply_vkb(vkb_pos, vkb_scale, head_pos, en=True, scale=1.35, y_off=0.10, z_off=-0.08):
+            if not en:
+                return vkb_pos, vkb_scale
+            scale = max(0.80, min(1.80, scale))
+            y_off = max(-0.25, min(0.35, y_off))
+            z_off = max(-0.35, min(0.35, z_off))
+            px, py, pz = vkb_pos
+            if z_off != 0.0:
+                dx, dy, dz = px - head_pos[0], py - head_pos[1], pz - head_pos[2]
+                dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+                if dist > 0.01:
+                    new_dist = max(0.28, min(3.00, dist + z_off))
+                    ratio = new_dist / dist
+                    px = head_pos[0] + dx * ratio
+                    py = head_pos[1] + dy * ratio
+                    pz = head_pos[2] + dz * ratio
+            py += y_off
+            return (px, py, pz), tuple(c * scale for c in vkb_scale)
+
+        head = (0.0, 1.50, 0.0)
+        stock_pos = (0.0, 1.15, -0.60)
+        stock_sc = (1.0, 1.0, 1.0)
+        # 1. Disabled preserves exact stock transform
+        p_off, s_off = apply_vkb(stock_pos, stock_sc, head, en=False)
+        self.assertEqual(p_off, stock_pos)
+        self.assertEqual(s_off, stock_sc)
+        # 2. Default boost scales by 1.35x, pulls 8cm closer along head ray, then lifts +10cm in Y
+        p_def, s_def = apply_vkb(stock_pos, stock_sc, head)
+        self.assertAlmostEqual(s_def[0], 1.35, places=5)
+        self.assertAlmostEqual(s_def[1], 1.35, places=5)
+        self.assertAlmostEqual(s_def[2], 1.35, places=5)
+        self.assertGreater(p_def[1], stock_pos[1] + 0.10)  # pulled closer along downward ray + lifted 0.10m
+        self.assertGreater(p_def[2], stock_pos[2])         # closer to user (less negative Z)
+        # 3. Extreme pull-closer clamps cleanly at >= 0.28m from head
+        close_pos = (0.0, 1.50, -0.35)
+        p_clamped, _ = apply_vkb(close_pos, stock_sc, head, y_off=0.0, z_off=-0.35)
+        self.assertAlmostEqual(math.dist(p_clamped, head), 0.28, places=5)
+
+    def test_v4_follow_tasks_parser_invariants(self):
+        """Reference check for Hook 19 debug.aurahacks.follow_tasks parser."""
+        def parse_follow_tasks(s):
+            rules = []
+            for tok in re.split(r"[,;]+", s.strip()):
+                tok = tok.strip()
+                if not tok:
+                    continue
+                m = re.match(r"^(\d+)[:=](\d+)$", tok)
+                if not m:
+                    continue
+                tid, mode = int(m.group(1)), int(m.group(2))
+                if tid <= 0 or mode > 2:
+                    continue
+                for idx, (rt, _) in enumerate(rules):
+                    if rt == tid:
+                        rules[idx] = (tid, mode)
+                        break
+                else:
+                    if mode > 0 and len(rules) < 8:
+                        rules.append((tid, mode))
+            return {t: m for t, m in rules if m > 0}
+
+        self.assertEqual(parse_follow_tasks("93:2,100:1"), {93: 2, 100: 1})
+        self.assertEqual(parse_follow_tasks("93:2,93:0,100=1"), {100: 1})
+        self.assertEqual(parse_follow_tasks("bad,93:9,42:2; 55:1"), {42: 2, 55: 1})
+        self.assertEqual(parse_follow_tasks(""), {})
+        self.assertEqual(len(parse_follow_tasks(",".join(f"{i}:2" for i in range(1, 15)))), 8)
 
 
 if __name__ == "__main__":

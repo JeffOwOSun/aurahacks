@@ -68,6 +68,13 @@ public final class Prefs {
     public static final String KEY_LASER_BEAM = "laser_pointer_3d_beam";
     public static final String KEY_CLAP_TOGGLE = "sf_clap_toggle";
 
+    // Virtual Keyboard (VKB) comfort size/height/distance & Gboard Swype glide typing
+    public static final String KEY_VKB_BOOST = "vkb_boost_enabled";
+    public static final String KEY_VKB_SCALE = "vkb_scale_pct";
+    public static final String KEY_VKB_Y_CM = "vkb_y_lift_cm";
+    public static final String KEY_VKB_Z_CM = "vkb_z_offset_cm";
+    public static final String KEY_VKB_SWYPE = "vkb_swype_enabled";
+
     private static SharedPreferences sp(Context c) {
         return c.getSharedPreferences(NAME, Context.MODE_PRIVATE);
     }

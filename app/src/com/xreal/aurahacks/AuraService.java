@@ -42,6 +42,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -79,6 +80,9 @@ public class AuraService extends Service implements SensorEventListener {
     public static final String ACTION_PANEL_GET = "com.xreal.aurahacks.PANEL_GET";
     public static final String ACTION_PANEL_SET = "com.xreal.aurahacks.PANEL_SET";
     public static final String ACTION_PANEL_OV = "com.xreal.aurahacks.PANEL_OV";
+    public static final String ACTION_FOLLOW_SET = "com.xreal.aurahacks.FOLLOW_SET";
+    public static final String EXTRA_TASK_ID = "task_id";
+    public static final String EXTRA_FOLLOW_MODE = "follow_mode";
     public static final String EXTRA_PANEL_STRENGTH = "panel_strength";
     public static final String EXTRA_PANEL_ASPECT = "panel_aspect";
     public static final String EXTRA_PANEL_SS = "panel_ss";
@@ -134,7 +138,54 @@ public class AuraService extends Service implements SensorEventListener {
     public static volatile String selfUpdateStatus = "";
     public static volatile Runnable onStatusChanged = null;
     private static final CopyOnWriteArrayList<Runnable> panelListeners = new CopyOnWriteArrayList<>();
+    private static final Object followLock = new Object();
+    private static final Map<Integer, Integer> followModes = new HashMap<>();
     private static volatile AuraService activeInstance = null;
+
+    public static Map<Integer, Integer> getFollowModesSnapshot() {
+        synchronized (followLock) {
+            return new HashMap<>(followModes);
+        }
+    }
+
+    public static int getFollowMode(int taskId) {
+        if (taskId <= 0) return 0;
+        synchronized (followLock) {
+            Integer v = followModes.get(taskId);
+            return (v != null && v >= 0 && v <= 2) ? v : 0;
+        }
+    }
+
+    public static int getActiveFollowCount() {
+        synchronized (followLock) {
+            int n = 0;
+            for (Integer v : followModes.values()) {
+                if (v != null && v > 0) n++;
+            }
+            return n;
+        }
+    }
+
+    public static void sendFollowMode(Context ctx, int taskId, int mode) {
+        if (taskId <= 0) return;
+        int clamped = Math.max(0, Math.min(2, mode));
+        synchronized (followLock) {
+            if (clamped <= 0) followModes.remove(taskId);
+            else followModes.put(taskId, clamped);
+        }
+        AuraService svc = activeInstance;
+        if (svc != null) {
+            svc.enqueueCmd("FOLLOW_SET " + taskId + " " + clamped);
+            svc.notifyPanelListeners();
+            svc.notifyUi();
+        } else if (ctx != null) {
+            Intent i = new Intent(ctx, AuraService.class);
+            i.setAction(ACTION_FOLLOW_SET);
+            i.putExtra(EXTRA_TASK_ID, taskId);
+            i.putExtra(EXTRA_FOLLOW_MODE, clamped);
+            try { ctx.startForegroundService(i); } catch (Throwable ignored) {}
+        }
+    }
 
     public static void addPanelListener(Runnable r) {
         if (r != null && !panelListeners.contains(r)) panelListeners.add(r);
@@ -420,6 +471,18 @@ public class AuraService extends Service implements SensorEventListener {
             if (k != null && !k.isEmpty()) {
                 enqueueCmd(PanelState.buildPanelOvCmd(k, v));
             }
+        } else if (ACTION_FOLLOW_SET.equals(action) && intent != null) {
+            int tid = intent.getIntExtra(EXTRA_TASK_ID, 0);
+            int mode = Math.max(0, Math.min(2, intent.getIntExtra(EXTRA_FOLLOW_MODE, 0)));
+            if (tid > 0) {
+                synchronized (followLock) {
+                    if (mode <= 0) followModes.remove(tid);
+                    else followModes.put(tid, mode);
+                }
+                enqueueCmd("FOLLOW_SET " + tid + " " + mode);
+                notifyPanelListeners();
+                notifyUi();
+            }
         } else if (ACTION_OTA_STATUS.equals(action)) {
             enqueueCmd("OTA_STATUS");
         } else if (ACTION_OTA_PREPARE.equals(action)) {
@@ -670,6 +733,12 @@ public class AuraService extends Service implements SensorEventListener {
         enqueueCmd("WM_HID " + (Prefs.getBool(this, Prefs.KEY_WM_HID_ENABLED, false) ? 1 : 0));
         enqueueCmd("WM_HID_MODE " + Prefs.getInt(this, Prefs.KEY_WM_HID_MODE, 0));
         enqueueCmd("WM_HID_QUERY");
+        enqueueCmd("VKB_CFG "
+                + (Prefs.getBool(this, Prefs.KEY_VKB_BOOST, true) ? 1 : 0) + " "
+                + Prefs.getInt(this, Prefs.KEY_VKB_SCALE, 135) + " "
+                + Prefs.getInt(this, Prefs.KEY_VKB_Y_CM, 10) + " "
+                + Prefs.getInt(this, Prefs.KEY_VKB_Z_CM, -8) + " "
+                + (Prefs.getBool(this, Prefs.KEY_VKB_SWYPE, true) ? 1 : 0));
     }
 
     private void enqueueCmd(String line) {
@@ -974,6 +1043,7 @@ public class AuraService extends Service implements SensorEventListener {
                     pushAllConfigToDaemon();
                     enqueueCmd("L_SLEEP");
                     enqueueCmd("PANEL_GET");
+                    enqueueCmd("FOLLOW_GET");
                     enqueueCmd("DIM_QUERY");
                     enqueueCmd("OTA_STATUS");
                     enqueueCmd("DPIN_EDID_STATUS");
@@ -1272,6 +1342,32 @@ public class AuraService extends Service implements SensorEventListener {
                     notifyUi();
                 }
             }
+        } else if (line.startsWith("FOLLOW_STAT")) {
+            String csv = (line.length() > 11) ? line.substring(11).trim() : "";
+            Map<Integer, Integer> next = new HashMap<>();
+            if (!csv.isEmpty()) {
+                String[] pairs = csv.split(",");
+                for (String pair : pairs) {
+                    int colon = pair.indexOf(':');
+                    if (colon > 0) {
+                        try {
+                            int tid = Integer.parseInt(pair.substring(0, colon).trim());
+                            int mode = Integer.parseInt(pair.substring(colon + 1).trim());
+                            if (tid > 0 && (mode == 1 || mode == 2)) {
+                                next.put(tid, mode);
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                }
+            }
+            synchronized (followLock) {
+                followModes.clear();
+                followModes.putAll(next);
+            }
+            notifyPanelListeners();
+            notifyUi();
+        } else if (line.startsWith("VKB_STAT ")) {
+            notifyUi();
         }
     }
 

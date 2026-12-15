@@ -84,6 +84,11 @@ public final class CurvedPanelOverlayHost {
                 }
 
                 @Override
+                public void onFollowModeChanged(int taskId, int mode) {
+                    AuraService.sendFollowMode(ctx, taskId, mode);
+                }
+
+                @Override
                 public void onRefreshRequested() {
                     AuraService.requestPanelState(ctx);
                 }

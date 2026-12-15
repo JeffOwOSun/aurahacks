@@ -118,7 +118,7 @@ def plan_hil_actions(files, sync_puck=False):
         elif p.startswith("kernel_build/"):
             tier = max(tier, 3)
             has_firmware = True
-        elif p.startswith("spaceflinger_mods/"):
+        elif p.startswith("spaceflinger_mods/") or p.startswith("patcher/"):
             tier = max(tier, 2)
             probes.add("sf")
             if not lower.endswith(".md"):
@@ -424,6 +424,7 @@ fi
 if [ -x "{SF_V4_PATCHER}" ] && [ -f "{SF_SUITE_DIR}/module.prop" ] && [ ! -f "{SF_SUITE_DIR}/disable" ]; then
   echo "1" > "$BK/v4_mode"
   [ -f "{SF_V4_PIC_PATH}" ] && cp -f "{SF_V4_PIC_PATH}" "$BK/sf_hooks_pic.bin"
+  [ -f "{SF_V4_PATCHER}" ] && cp -f "{SF_V4_PATCHER}" "$BK/aurahacks-patcher"
 else
   echo "0" > "$BK/v4_mode"
 fi
@@ -456,6 +457,18 @@ while grep -q " $DST " /proc/mounts 2>/dev/null; do
   umount -l "$DST" 2>/dev/null || umount "$DST" 2>/dev/null || break
 done
 if [ "$V4" = "1" ]; then
+  if [ -f "$BK/aurahacks-patcher" ]; then
+    cp -f "$BK/aurahacks-patcher" "{SF_V4_PATCHER}.tmp"
+    chown 0:0 "{SF_V4_PATCHER}.tmp"
+    chmod 0755 "{SF_V4_PATCHER}.tmp"
+    mv -f "{SF_V4_PATCHER}.tmp" "{SF_V4_PATCHER}"
+    if [ -d "{SF_SUITE_DIR}/files" ]; then
+      cp -f "$BK/aurahacks-patcher" "{SF_SUITE_DIR}/files/aurahacks-patcher.tmp"
+      chown 0:0 "{SF_SUITE_DIR}/files/aurahacks-patcher.tmp"
+      chmod 0755 "{SF_SUITE_DIR}/files/aurahacks-patcher.tmp"
+      mv -f "{SF_SUITE_DIR}/files/aurahacks-patcher.tmp" "{SF_SUITE_DIR}/files/aurahacks-patcher"
+    fi
+  fi
   if [ -f "$BK/sf_hooks_pic.bin" ]; then
     cp -f "$BK/sf_hooks_pic.bin" "{SF_V4_PIC_PATH}"
     [ -d "{SF_SUITE_DIR}/files" ] && cp -f "$BK/sf_hooks_pic.bin" "{SF_SUITE_DIR}/files/sf_hooks_pic.bin"
@@ -606,6 +619,8 @@ def deploy_and_verify_spaceflinger(serial, no_disruptive=False):
 
     with tempfile.TemporaryDirectory() as td:
         pic_path = None
+        android_patcher = None
+        expected_patcher_sha = None
         zip_path = None
         try:
             sf_mod = load_spaceflinger_builder()
@@ -618,12 +633,16 @@ def deploy_and_verify_spaceflinger(serial, no_disruptive=False):
                     env_mk["DEVELOPER_DIR"] = "/Library/Developer/CommandLineTools"
                     env_mk["PATH"] = "/Library/Developer/CommandLineTools/usr/bin:" + env_mk.get("PATH", "")
                 p_mk = subprocess.run(
-                    ["make", "-C", os.path.join(REPO_ROOT, "patcher"), f"OUT_DIR={patcher_out}", "host"],
+                    ["make", "-C", os.path.join(REPO_ROOT, "patcher"), f"OUT_DIR={patcher_out}", "host", "android"],
                     capture_output=True, text=True, timeout=60, env=env_mk,
                 )
                 if p_mk.returncode != 0:
-                    raise RuntimeError(f"host patcher build failed: {(p_mk.stderr or p_mk.stdout).strip()[-180:]}")
+                    raise RuntimeError(f"patcher host+android build failed: {(p_mk.stderr or p_mk.stdout).strip()[-180:]}")
                 host_patcher = os.path.join(patcher_out, "aurahacks-patcher-host")
+                android_patcher = os.path.join(patcher_out, "aurahacks-patcher")
+                if not os.path.isfile(android_patcher):
+                    raise RuntimeError("missing compiled Android ARM64 aurahacks-patcher binary")
+                expected_patcher_sha = sha256_file(android_patcher)
                 patched_so = os.path.join(td, "libspaceflinger_jni_vulkan_patched.so")
                 sf_json_out = os.path.join(td, "sf_patch.json")
                 p_sf = subprocess.run(
@@ -669,15 +688,20 @@ def deploy_and_verify_spaceflinger(serial, no_disruptive=False):
         if not snap_ok:
             return False, False, checks, verified
 
-        # 5. Deploy (v4: 18KB PIC + on-device patcher in ~0.3s; legacy: ksud ZIP) + live bind-remount + SystemUI reload
+        # 5. Deploy (v4: 18KB PIC + ARM64 aurahacks-patcher in ~0.3s; legacy: ksud ZIP) + live bind-remount + SystemUI reload
         if use_v4_pic:
             rc_push, _, err_push = run_cmd(["adb", "-s", serial, "push", pic_path, "/data/local/tmp/_hil_sf_pic.bin"], timeout=30)
             if rc_push != 0:
                 checks.append({"name": "sf_live_deploy", "status": "FAIL", "detail": f"adb push PIC failed: {err_push.strip()[:140]}"})
                 return False, False, checks, verified
+            rc_pp, _, err_pp = run_cmd(["adb", "-s", serial, "push", android_patcher, "/data/local/tmp/_hil_sf_patcher"], timeout=30)
+            if rc_pp != 0:
+                checks.append({"name": "sf_live_deploy", "status": "FAIL", "detail": f"adb push patcher failed: {err_pp.strip()[:140]}"})
+                return False, False, checks, verified
             deploy_script = f"""
 set -eu
 PIC_TMP="/data/local/tmp/_hil_sf_pic.bin"
+PATCHER_TMP="/data/local/tmp/_hil_sf_patcher"
 DST="{SF_DST_PATH}"
 STOCK="{SF_STOCK_BACKUP}"
 LIVE_SO="{SF_V4_LIVE_SO}"
@@ -685,6 +709,18 @@ EXPECTED_SHA="{expected_sf_sha}"
 
 OLD_PID="$(pidof com.android.systemui 2>/dev/null | awk '{{print $1}}' || true)"
 echo "OLD_SYSUI_PID=$OLD_PID"
+
+cp -f "$PATCHER_TMP" "{SF_V4_PATCHER}.tmp"
+chown 0:0 "{SF_V4_PATCHER}.tmp"
+chmod 0755 "{SF_V4_PATCHER}.tmp"
+mv -f "{SF_V4_PATCHER}.tmp" "{SF_V4_PATCHER}"
+if [ -d "{SF_SUITE_DIR}/files" ]; then
+  cp -f "$PATCHER_TMP" "{SF_SUITE_DIR}/files/aurahacks-patcher.tmp"
+  chown 0:0 "{SF_SUITE_DIR}/files/aurahacks-patcher.tmp"
+  chmod 0755 "{SF_SUITE_DIR}/files/aurahacks-patcher.tmp"
+  mv -f "{SF_SUITE_DIR}/files/aurahacks-patcher.tmp" "{SF_SUITE_DIR}/files/aurahacks-patcher"
+fi
+rm -f "$PATCHER_TMP"
 
 cp -f "$PIC_TMP" "{SF_V4_PIC_PATH}"
 chmod 0644 "{SF_V4_PIC_PATH}"
@@ -847,6 +883,7 @@ fi
             time.sleep(2.5)  # Allow SpaceFlinger OpenXR/panel hooks to settle
             v_script = f"""
 echo "LIVE_SHA=$(sha256sum '{SF_DST_PATH}' 2>/dev/null | awk '{{print $1}}')"
+echo "PATCHER_SHA=$(sha256sum '{SF_V4_PATCHER}' 2>/dev/null | awk '{{print $1}}')"
 if [ -f '{SF_SUITE_DIR}/module.prop' ] && [ ! -f '{SF_SUITE_DIR}/disable' ]; then
   echo "MOD_VER=$(grep -m1 '^version=' '{SF_SUITE_DIR}/module.prop' 2>/dev/null | cut -d= -f2)"
 else
@@ -857,14 +894,19 @@ echo "ALIVE_PID=$(pidof com.android.systemui 2>/dev/null | awk '{{print $1}}' ||
             rc_v, out_v, _ = adb_su(serial, v_script, timeout=12)
             kv_v = dict(l.split("=", 1) for l in out_v.splitlines() if "=" in l) if rc_v == 0 else {}
             live_sha = kv_v.get("LIVE_SHA", "").strip()
+            live_patcher_sha = kv_v.get("PATCHER_SHA", "").strip()
             live_ver = kv_v.get("MOD_VER", "").strip()
             alive_pid = kv_v.get("ALIVE_PID", "").strip()
             if alive_pid != new_pid:
                 mapped_ok = False  # SystemUI crashed and respawned during settle window!
+            if use_v4_pic and expected_patcher_sha and live_patcher_sha != expected_patcher_sha:
+                mapped_ok = False  # On-device aurahacks-patcher binary did not sync cleanly!
 
         if mapped_ok and live_sha == expected_sf_sha:
             verified["sf_so_sha256"] = live_sha
             verified["sf_version"] = live_ver or expected_ver
+            if use_v4_pic and expected_patcher_sha:
+                verified["patcher_sha256"] = expected_patcher_sha
             checks.append({
                 "name": "verify:sf_live_sha",
                 "status": "PASS",

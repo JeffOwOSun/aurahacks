@@ -1,10 +1,10 @@
 /*
  * AuraHacks SpaceFlinger Native Hooks v4.0 — Shared Core (sf_core.h)
  *
- * Shared freestanding ARM64 types, PIC binary header & 45-slot trampoline table,
+ * Shared freestanding ARM64 types, PIC binary header & 54-slot trampoline table,
  * shared BaseView cache, and shared property/time/NodeHandle helpers used by BOTH:
- *   - sf_plugin_curved.c (Feature 3: aura-curved-panels, Hooks 1-4 & 13-17)
- *   - sf_plugin_input.c  (Feature 4: aura-spatial-mouse, Hooks 5-12)
+ *   - sf_plugin_curved.c (Feature 3: aura-curved-panels + Follow Mode, Hooks 1-4, 13-17, 19)
+ *   - sf_plugin_input.c  (Feature 4: aura-spatial-mouse + VKB/Swype, Hooks 5-12, 18)
  */
 
 #ifndef SF_CORE_H
@@ -18,7 +18,7 @@
 
 /*
  * 128-byte PIC ABI header at exact offset 0x0000 of sf_hooks_pic.bin.
- * `blob_size` and `entry_offsets[17]` are stamped post-link by compile_sf_hooks_pic().
+ * `blob_size` and `entry_offsets[19]` are stamped post-link by compile_sf_hooks_pic().
  */
 __attribute__((section(".text.pic_header"), used, aligned(4)))
 const SfPicHeader sf_pic_header = {
@@ -35,7 +35,7 @@ const SfPicHeader sf_pic_header = {
 };
 
 /*
- * 45 x 4-byte ARM64 trampoline table at exact offset 0x0080 (.text.plt_tramp).
+ * 54 x 4-byte ARM64 trampoline table at exact offset 0x0080 (.text.plt_tramp).
  * Each slot holds `udf #0` (0x00000000) in the precompiled blob and is overwritten
  * at on-device patch time with `b <resolved_target_va>` (100% ASLR- & BTI-safe).
  */
@@ -76,6 +76,21 @@ typedef struct {
     float x, y, z, w;
 } Quat4;
 
+/* imp::Transform<float> (40 bytes) verified from VkbLayoutHelper::ApplyHeadRelativeLayout */
+typedef struct {
+    vec3f translation; /* +0x00..+0x0b */
+    Quat4 rotation;    /* +0x0c..+0x1b */
+    vec3f scale;       /* +0x1c..+0x27 */
+} ImpTransformF;
+_Static_assert(sizeof(ImpTransformF) == 0x28, "ImpTransformF must be 40 bytes");
+_Static_assert(__builtin_offsetof(ImpTransformF, scale) == 0x1c, "ImpTransformF scale offset");
+
+/* absl::StatusOr<std::reference_wrapper<T>> indirect x8 return ABI */
+typedef struct {
+    uint64_t status;
+    void *ptr;
+} StatusOrPtr;
+
 typedef struct {
     uint64_t entity;
     void *node_impl;
@@ -106,6 +121,7 @@ extern int plt_node_is_valid(const NodeHandle *nh);
 extern CompHandle32 plt_camera_mgr_get_camera(void *cam_mgr);
 extern int plt_clock_gettime(int clk_id, Timespec64 *tp);
 extern int plt_log_print(int prio, const char *tag, const char *fmt, ...);
+extern void plt_status_unref(void *status_rep);
 
 static inline float fabsf_inline(float v) {
     return v < 0.0f ? -v : v;

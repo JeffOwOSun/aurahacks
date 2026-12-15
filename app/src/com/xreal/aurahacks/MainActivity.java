@@ -93,6 +93,8 @@ public class MainActivity extends Activity {
     private XrWidgets.XrSwitch qtBypassSwitch;
     private TextView qtBypassSub;
     private XrWidgets.XrSwitch qtMultiAudioSwitch;
+    private XrWidgets.XrSwitch qtVkbSwitch;
+    private TextView qtVkbSub;
 
     // Page 2 (Refresh Rate) refs
     private XrWidgets.XrStatusChip hzHeaderChip;
@@ -142,6 +144,9 @@ public class MainActivity extends Activity {
     private TextView peakPressValTv;
     private TextView threshPressValTv;
     private PressureBarView pressureBarView;
+    private XrWidgets.XrSwitch vkbBoostSwitch;
+    private LinearLayout vkbSubControls;
+    private XrWidgets.XrSwitch vkbSwypeSwitch;
     private TextView ptrWiredMouseSub;
 
     // Page 6 (System & OTA Guardian) refs
@@ -507,6 +512,20 @@ public class MainActivity extends Activity {
                     syncService();
                     refreshAllStatus();
                 }).sw;
+
+        // 9. Virtual Keyboard Boost & Swype
+        boolean initVkbOn = Prefs.getBool(this, Prefs.KEY_VKB_BOOST, true);
+        XrWidgets.ToggleRowHolder vkbQuickRow = XrWidgets.addToggleRow(this, card, true,
+                R.drawable.ic_xr_keyboard, getString(R.string.quick_vkb_title),
+                formatQuickVkbSubtitle(initVkbOn),
+                initVkbOn, null,
+                (sw, checked) -> {
+                    Prefs.putBool(this, Prefs.KEY_VKB_BOOST, checked);
+                    syncService();
+                    refreshAllStatus();
+                });
+        qtVkbSwitch = vkbQuickRow.sw;
+        qtVkbSub = vkbQuickRow.subTv;
 
         page.addView(card);
 
@@ -1292,7 +1311,56 @@ public class MainActivity extends Activity {
         cardGest.addView(dimBlock);
         page.addView(cardGest);
 
-        // Card 4: Clean 1-Row Cross-Link to Wired Display Mouse Controls
+        // Card 4: Virtual Keyboard & Swype (PR #24)
+        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.vkb_sec_title), null));
+        LinearLayout cardVkb = XrWidgets.makePrefCard(this);
+        vkbBoostSwitch = XrWidgets.addToggleRow(this, cardVkb, false, R.drawable.ic_xr_keyboard,
+                getString(R.string.vkb_boost_title), getString(R.string.vkb_boost_sub),
+                Prefs.getBool(this, Prefs.KEY_VKB_BOOST, true), null,
+                (sw, checked) -> {
+                    Prefs.putBool(this, Prefs.KEY_VKB_BOOST, checked);
+                    syncService();
+                    refreshAllStatus();
+                }).sw;
+
+        vkbSubControls = new LinearLayout(this);
+        vkbSubControls.setOrientation(LinearLayout.VERTICAL);
+        addSliderBlock(vkbSubControls, true, getString(R.string.vkb_scale_title), 100, 160, 5,
+                Prefs.getInt(this, Prefs.KEY_VKB_SCALE, 135), new int[]{100, 120, 135, 150}, null,
+                v -> v + "%",
+                v -> {
+                    Prefs.putInt(this, Prefs.KEY_VKB_SCALE, v);
+                    syncService();
+                    refreshAllStatus();
+                });
+        addSliderBlock(vkbSubControls, true, getString(R.string.vkb_y_title), -15, 25, 1,
+                Prefs.getInt(this, Prefs.KEY_VKB_Y_CM, 10), new int[]{0, 10, 20}, null,
+                this::formatSignedCm,
+                v -> {
+                    Prefs.putInt(this, Prefs.KEY_VKB_Y_CM, v);
+                    syncService();
+                    refreshAllStatus();
+                });
+        addSliderBlock(vkbSubControls, true, getString(R.string.vkb_z_title), -25, 20, 1,
+                Prefs.getInt(this, Prefs.KEY_VKB_Z_CM, -8), new int[]{-15, -8, 0, 10}, null,
+                this::formatVkbDistanceCm,
+                v -> {
+                    Prefs.putInt(this, Prefs.KEY_VKB_Z_CM, v);
+                    syncService();
+                });
+        cardVkb.addView(vkbSubControls);
+
+        vkbSwypeSwitch = XrWidgets.addToggleRow(this, cardVkb, true, 0,
+                getString(R.string.vkb_swype_title), getString(R.string.vkb_swype_sub),
+                Prefs.getBool(this, Prefs.KEY_VKB_SWYPE, true), null,
+                (sw, checked) -> {
+                    Prefs.putBool(this, Prefs.KEY_VKB_SWYPE, checked);
+                    syncService();
+                    refreshAllStatus();
+                }).sw;
+        page.addView(cardVkb);
+
+        // Card 5: Clean 1-Row Cross-Link to Wired Display Mouse Controls
         page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.ptr_sec_cross), null));
         LinearLayout linkCard = XrWidgets.makePrefCard(this);
         LinearLayout linkRow = new LinearLayout(this);
@@ -1935,6 +2003,39 @@ public class MainActivity extends Activity {
             customBar.addView(valTv, new LinearLayout.LayoutParams(dp(50), ViewGroup.LayoutParams.WRAP_CONTENT));
             wrap.addView(customBar, cblp);
         }
+
+        // Per-window Body-Anchored Follow Mode (Fixed | Follow | Arm's reach)
+        LinearLayout followRow = new LinearLayout(this);
+        followRow.setOrientation(LinearLayout.HORIZONTAL);
+        followRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams frlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        frlp.leftMargin = dp(56);
+        frlp.topMargin = dp(8);
+
+        TextView followLbl = new TextView(this);
+        followLbl.setText(getString(R.string.follow_row_label));
+        followLbl.setTextColor(XrTheme.ON_SURFACE_VARIANT);
+        followLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        followLbl.setSingleLine(true);
+        followRow.addView(followLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        int curFollow = AuraService.getFollowMode(task.taskId);
+        XrWidgets.XrSegmentedBar followSeg = new XrWidgets.XrSegmentedBar(
+                this,
+                new String[]{
+                        getString(R.string.follow_mode_fixed),
+                        getString(R.string.follow_mode_follow),
+                        getString(R.string.follow_mode_mini)
+                },
+                curFollow, true);
+        followSeg.setOnSegmentSelectedListener((idx, label) -> {
+            followSeg.setSelectedIndex(idx);
+            AuraService.sendFollowMode(this, task.taskId, idx);
+        });
+        followRow.addView(followSeg);
+        wrap.addView(followRow, frlp);
+
         return wrap;
     }
 
@@ -1979,6 +2080,9 @@ public class MainActivity extends Activity {
         boolean bypassOn = Prefs.getBool(this, Prefs.KEY_BYPASS_CHARGING, true);
         int bypassLimit = Prefs.getInt(this, Prefs.KEY_BYPASS_LIMIT, 80);
         boolean multiAudioOn = Prefs.getBool(this, Prefs.KEY_MULTI_AUDIO, true);
+        boolean vkbBoostOn = Prefs.getBool(this, Prefs.KEY_VKB_BOOST, true);
+        boolean vkbSwypeOn = Prefs.getBool(this, Prefs.KEY_VKB_SWYPE, true);
+        int activeFollowCount = AuraService.getActiveFollowCount();
         String hzMode = AuraService.activeHzMode;
         if (hzMode == null || hzMode.isEmpty()) hzMode = Prefs.getString(this, Prefs.KEY_REFRESH_MODE, "auto");
         String hzLabel = UiLabels.friendlyHzLabel(hzMode, loc);
@@ -1986,8 +2090,12 @@ public class MainActivity extends Activity {
 
         // Page 1 Quick Toggles sync
         if (quickHeaderChip != null) {
-            quickHeaderChip.setState(daemonOk ? XrWidgets.STATUS_OK : XrWidgets.STATUS_NEUTRAL,
-                    getString(daemonOk ? R.string.common_running_ok : R.string.common_waiting_connection));
+            String chipTxt = daemonOk
+                    ? (activeFollowCount > 0
+                            ? getString(R.string.quick_header_followed_fmt, getString(R.string.common_running_ok), activeFollowCount)
+                            : getString(R.string.common_running_ok))
+                    : getString(R.string.common_waiting_connection);
+            quickHeaderChip.setState(daemonOk ? XrWidgets.STATUS_OK : XrWidgets.STATUS_NEUTRAL, chipTxt);
         }
         boolean is90 = "90".equals(hzMode);
         if (qtHzSwitch != null) qtHzSwitch.setCheckedQuiet(is90);
@@ -2006,6 +2114,8 @@ public class MainActivity extends Activity {
                     : getString(R.string.quick_bypass_sub_off));
         }
         if (qtMultiAudioSwitch != null) qtMultiAudioSwitch.setCheckedQuiet(multiAudioOn);
+        if (qtVkbSwitch != null) qtVkbSwitch.setCheckedQuiet(vkbBoostOn);
+        if (qtVkbSub != null) qtVkbSub.setText(formatQuickVkbSubtitle(vkbBoostOn));
 
         // Page 2 Refresh Rate sync
         if (hzHeaderChip != null) hzHeaderChip.setState(XrWidgets.STATUS_OK, hzLabel);
@@ -2075,6 +2185,12 @@ public class MainActivity extends Activity {
         if (peakPressValTv != null) peakPressValTv.setText(getString(R.string.ptr_press_peak, AuraService.peakPressure));
         if (threshPressValTv != null) threshPressValTv.setText(getString(R.string.ptr_press_thresh, th));
         if (pressureBarView != null) pressureBarView.setValues(AuraService.livePressure, th);
+        if (vkbBoostSwitch != null) vkbBoostSwitch.setCheckedQuiet(vkbBoostOn);
+        if (vkbSubControls != null) {
+            vkbSubControls.setAlpha(vkbBoostOn ? 1f : 0.42f);
+            setSubtreeEnabled(vkbSubControls, vkbBoostOn);
+        }
+        if (vkbSwypeSwitch != null) vkbSwypeSwitch.setCheckedQuiet(vkbSwypeOn);
         if (ptrWiredMouseSub != null) {
             String mLabel = getString(wmMode == 0 ? R.string.wired_mode_abs_short : R.string.wired_mode_rel);
             ptrWiredMouseSub.setText(wmHidOn
@@ -2647,6 +2763,27 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {}
         pmLabelCache.put(pkg, label);
         return label;
+    }
+
+    private String formatSignedCm(int cm) {
+        return cm > 0 ? getString(R.string.vkb_cm_pos_fmt, cm) : getString(R.string.vkb_cm_neg_fmt, cm);
+    }
+
+    private String formatVkbDistanceCm(int cm) {
+        if (cm < 0) return getString(R.string.vkb_z_closer_fmt, cm);
+        if (cm > 0) return getString(R.string.vkb_z_farther_fmt, cm);
+        return getString(R.string.vkb_z_zero);
+    }
+
+    private String formatQuickVkbSubtitle(boolean boostOn) {
+        if (!boostOn) return getString(R.string.quick_vkb_sub_off);
+        int scale = Prefs.getInt(this, Prefs.KEY_VKB_SCALE, 135);
+        int yCm = Prefs.getInt(this, Prefs.KEY_VKB_Y_CM, 10);
+        boolean swype = Prefs.getBool(this, Prefs.KEY_VKB_SWYPE, true);
+        return getString(R.string.quick_vkb_sub_on,
+                scale,
+                formatSignedCm(yCm),
+                getString(swype ? R.string.common_enabled : R.string.common_disabled));
     }
 
     private int dp(int v) {

@@ -81,6 +81,17 @@ class TestRiskTierAndOrthogonalPlanning(unittest.TestCase):
         self.assertFalse(plan["deploy_spaceflinger"])
         self.assertFalse(plan["deploy_userspace"])
 
+    def test_patcher_code_triggers_tier2_spaceflinger_deploy(self):
+        plan = run_hil.plan_hil_actions(["patcher/sf_patcher.c"])
+        self.assertEqual(plan["tier"], 2)
+        self.assertTrue(plan["deploy_spaceflinger"])
+        self.assertFalse(plan["deploy_userspace"])
+        self.assertIn("sf", plan["probes"])
+        self.assertIn("laser", plan["probes"])
+        plan_md = run_hil.plan_hil_actions(["patcher/README.md"])
+        self.assertEqual(plan_md["tier"], 2)
+        self.assertFalse(plan_md["deploy_spaceflinger"])
+
     def test_tier3_dpin_firmware_never_downgraded(self):
         tier, probes = run_hil.classify_changed_files([
             "spaceflinger_mods/README.md",

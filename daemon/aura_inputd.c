@@ -2082,8 +2082,27 @@ static void apply_bypass_charging(int enable, int end_pct) {
 #define PANEL_CONF_DIR  "/data/adb/aurahacks"
 #define PANEL_CONF_FILE "/data/adb/aurahacks/panel.conf"
 #define PANEL_OV_FILE   "/data/adb/aurahacks/panel_overrides.conf"
+#define VKB_CONF_FILE   "/data/adb/aurahacks/vkb.conf"
 #define MAX_PANEL_RULES 48
 #define MAX_PANEL_TASKS 32
+#define MAX_FOLLOW_TASKS 8
+
+typedef struct {
+    int task_id;
+    int mode; // 0 = fixed, 1 = follow, 2 = mini_body_anchored
+} FollowTaskEntry;
+
+static pthread_mutex_t g_vkb_mu = PTHREAD_MUTEX_INITIALIZER;
+static int g_vkb_en = 1;
+static int g_vkb_scale_pct = 135;
+static int g_vkb_y_cm = 10;
+static int g_vkb_z_cm = -8;
+static int g_vkb_swype = 1;
+
+static pthread_mutex_t g_follow_mu = PTHREAD_MUTEX_INITIALIZER;
+static FollowTaskEntry g_follow_tasks[MAX_FOLLOW_TASKS];
+static int g_follow_task_count = 0;
+static char g_last_follow_csv[96] = "";
 
 typedef struct {
     char key[128]; // package name or "task:<id>"
@@ -2740,6 +2759,204 @@ static void restore_panel_global_conf_on_boot(void) {
     panel_prop_set("debug.aurahacks.panel_ver", "1");
 }
 
+// ---------------- Virtual Keyboard (VKB) Comfort & Per-Task Follow Mode ----------------
+
+static int clamp_int_range(int v, int lo, int hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+static void save_vkb_conf(int en, int scale_pct, int y_cm, int z_cm, int swype) {
+    mkdir(PANEL_CONF_DIR, 0755);
+    char tmp_path[128];
+    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", VKB_CONF_FILE);
+    FILE *fp = fopen(tmp_path, "w");
+    if (!fp) return;
+    fprintf(fp, "en=%d\nscale=%d\ny_cm=%d\nz_cm=%d\nswype=%d\n",
+            en, scale_pct, y_cm, z_cm, swype);
+    fclose(fp);
+    rename(tmp_path, VKB_CONF_FILE);
+}
+
+static void apply_vkb_props(int en, int scale_pct, int y_cm, int z_cm, int swype) {
+    char s_scale[16], s_y[16], s_z[16];
+    snprintf(s_scale, sizeof(s_scale), "%.2f", scale_pct / 100.0f);
+    snprintf(s_y, sizeof(s_y), "%.3f", y_cm / 100.0f);
+    snprintf(s_z, sizeof(s_z), "%.3f", z_cm / 100.0f);
+
+    panel_prop_set("debug.aurahacks.vkb_en", en ? "1" : "0");
+    panel_prop_set("debug.aurahacks.vkb_scale", s_scale);
+    panel_prop_set("debug.aurahacks.vkb_y_off", s_y);
+    panel_prop_set("debug.aurahacks.vkb_z_off", s_z);
+    panel_prop_set("debug.aurahacks.vkb_swype", swype ? "1" : "0");
+
+    if (en) {
+        panel_prop_set("persist.ix.moohan.sysui.distance_scaler.vkb_near_scale_override", "0.0");
+        panel_prop_set("persist.ix.moohan.sysui.vkb.panel_gap_degrees", "0.5");
+        panel_prop_set("persist.ix.moohan.sysui.vkb.max_below_panel_top_degrees", "18.0");
+        panel_prop_set("persist.ix.moohan.sysui.mini_mode_controller.target.default_distance", "0.65");
+        panel_prop_set("persist.ix.moohan.sysui.mini_mode_controller.target.min_distance", "0.38");
+    } else {
+        panel_prop_set("persist.ix.moohan.sysui.distance_scaler.vkb_near_scale_override", "-1.0");
+        panel_prop_set("persist.ix.moohan.sysui.vkb.panel_gap_degrees", "2.6");
+        panel_prop_set("persist.ix.moohan.sysui.vkb.max_below_panel_top_degrees", "28.0");
+    }
+}
+
+static void send_vkb_stat(void) {
+    int en, sc, yc, zc, sw;
+    pthread_mutex_lock(&g_vkb_mu);
+    en = g_vkb_en;
+    sc = g_vkb_scale_pct;
+    yc = g_vkb_y_cm;
+    zc = g_vkb_z_cm;
+    sw = g_vkb_swype;
+    pthread_mutex_unlock(&g_vkb_mu);
+    char line[96];
+    snprintf(line, sizeof(line), "VKB_STAT %d %d %d %d %d\n", en, sc, yc, zc, sw);
+    send_client_line(line);
+}
+
+static void load_and_apply_vkb_conf(void) {
+    int en = 1, sc = 135, yc = 10, zc = -8, sw = 1;
+    FILE *fp = fopen(VKB_CONF_FILE, "r");
+    if (fp) {
+        char line[128];
+        while (fgets(line, sizeof(line), fp)) {
+            if (strncmp(line, "en=", 3) == 0) en = atoi(line + 3) != 0 ? 1 : 0;
+            else if (strncmp(line, "scale=", 6) == 0) sc = atoi(line + 6);
+            else if (strncmp(line, "y_cm=", 5) == 0) yc = atoi(line + 5);
+            else if (strncmp(line, "z_cm=", 5) == 0) zc = atoi(line + 5);
+            else if (strncmp(line, "swype=", 6) == 0) sw = atoi(line + 6) != 0 ? 1 : 0;
+        }
+        fclose(fp);
+    }
+    sc = clamp_int_range(sc, 80, 180);
+    yc = clamp_int_range(yc, -25, 35);
+    zc = clamp_int_range(zc, -35, 35);
+
+    pthread_mutex_lock(&g_vkb_mu);
+    g_vkb_en = en;
+    g_vkb_scale_pct = sc;
+    g_vkb_y_cm = yc;
+    g_vkb_z_cm = zc;
+    g_vkb_swype = sw;
+    pthread_mutex_unlock(&g_vkb_mu);
+
+    apply_vkb_props(en, sc, yc, zc, sw);
+}
+
+static void follow_serialize_locked(char *out, size_t cap) {
+    if (cap == 0) return;
+    out[0] = '\0';
+    size_t used = 0;
+    for (int i = 0; i < g_follow_task_count; i++) {
+        if (g_follow_tasks[i].task_id <= 0 || g_follow_tasks[i].mode <= 0) continue;
+        char pair[24];
+        int n = snprintf(pair, sizeof(pair), "%s%d:%d",
+                         (used > 0) ? "," : "",
+                         g_follow_tasks[i].task_id,
+                         g_follow_tasks[i].mode);
+        if (n <= 0) continue;
+        if (used + (size_t)n >= cap || used + (size_t)n > 90) break;
+        memcpy(out + used, pair, (size_t)n);
+        used += (size_t)n;
+        out[used] = '\0';
+    }
+}
+
+static bool follow_has_active_tasks(void) {
+    pthread_mutex_lock(&g_follow_mu);
+    bool active = (g_follow_task_count > 0);
+    pthread_mutex_unlock(&g_follow_mu);
+    return active;
+}
+
+static void follow_sync_prop_and_maybe_send(bool send_to_client, bool force_prop) {
+    char csv[96] = "";
+    bool need_set = false;
+    pthread_mutex_lock(&g_follow_mu);
+    follow_serialize_locked(csv, sizeof(csv));
+    if (force_prop || strcmp(csv, g_last_follow_csv) != 0) {
+        snprintf(g_last_follow_csv, sizeof(g_last_follow_csv), "%s", csv);
+        need_set = true;
+    }
+    pthread_mutex_unlock(&g_follow_mu);
+
+    if (need_set) {
+        panel_prop_set("debug.aurahacks.follow_tasks", csv);
+    }
+    if (send_to_client) {
+        char line[128];
+        snprintf(line, sizeof(line), "FOLLOW_STAT %s\n", csv);
+        send_client_line(line);
+    }
+}
+
+static void follow_set_task(int task_id, int mode) {
+    if (task_id <= 0) return;
+    mode = clamp_int_range(mode, 0, 2);
+    pthread_mutex_lock(&g_follow_mu);
+    int idx = -1;
+    for (int i = 0; i < g_follow_task_count; i++) {
+        if (g_follow_tasks[i].task_id == task_id) {
+            idx = i;
+            break;
+        }
+    }
+    if (mode == 0) {
+        if (idx >= 0) {
+            for (int i = idx; i + 1 < g_follow_task_count; i++) {
+                g_follow_tasks[i] = g_follow_tasks[i + 1];
+            }
+            g_follow_task_count--;
+        }
+    } else if (idx >= 0) {
+        g_follow_tasks[idx].mode = mode;
+    } else {
+        if (g_follow_task_count >= MAX_FOLLOW_TASKS) {
+            for (int i = 0; i + 1 < MAX_FOLLOW_TASKS; i++) {
+                g_follow_tasks[i] = g_follow_tasks[i + 1];
+            }
+            g_follow_task_count = MAX_FOLLOW_TASKS - 1;
+        }
+        g_follow_tasks[g_follow_task_count].task_id = task_id;
+        g_follow_tasks[g_follow_task_count].mode = mode;
+        g_follow_task_count++;
+    }
+    pthread_mutex_unlock(&g_follow_mu);
+
+    fprintf(stderr, "[aura_inputd] FOLLOW_SET task=%d mode=%d\n", task_id, mode);
+    follow_sync_prop_and_maybe_send(true, true);
+}
+
+static void follow_prune_dead_tasks(const PanelTaskInfo *tasks, int task_count, bool notify_if_pruned) {
+    bool pruned = false;
+    pthread_mutex_lock(&g_follow_mu);
+    int out_n = 0;
+    for (int i = 0; i < g_follow_task_count; i++) {
+        bool alive = false;
+        for (int j = 0; j < task_count; j++) {
+            if (tasks[j].task_id == g_follow_tasks[i].task_id) {
+                alive = true;
+                break;
+            }
+        }
+        if (alive) {
+            g_follow_tasks[out_n++] = g_follow_tasks[i];
+        } else {
+            pruned = true;
+        }
+    }
+    g_follow_task_count = out_n;
+    pthread_mutex_unlock(&g_follow_mu);
+
+    if (pruned) {
+        follow_sync_prop_and_maybe_send(notify_if_pruned, false);
+    }
+}
+
 static int query_home_space_tasks(PanelTaskInfo *tasks, int max_tasks,
                                   const PanelRule *rules, int rule_count) {
     FILE *fp = popen("am stack list 2>/dev/null", "r");
@@ -2792,6 +3009,7 @@ static void sync_and_maybe_send_panel_state(bool send_to_client, bool force_bump
     int rule_count = load_panel_rules(rules, MAX_PANEL_RULES);
     PanelTaskInfo tasks[MAX_PANEL_TASKS];
     int task_count = query_home_space_tasks(tasks, MAX_PANEL_TASKS, rules, rule_count);
+    follow_prune_dead_tasks(tasks, task_count, !send_to_client);
 
     char ov1[96] = "";
     char ov2[96] = "";
@@ -2902,6 +3120,7 @@ static void sync_and_maybe_send_panel_state(bool send_to_client, bool force_bump
             send_client_line(line);
         }
         send_client_line("PANEL_END\n");
+        follow_sync_prop_and_maybe_send(true, false);
     }
 }
 
@@ -2940,9 +3159,11 @@ static void *panel_worker_main(void *arg) {
         if (do_send || do_sync) {
             sync_and_maybe_send_panel_state(do_send, do_bump);
         } else {
-            // Periodic auto-sync when saved per-window rules OR WiredMirror USB HID forwarding is active
+            // Periodic auto-sync when saved per-window rules, Follow Mode, OR WiredMirror USB HID forwarding is active
             struct stat st;
-            bool need_poll = (g_wm_hid_enabled != 0) || (stat(PANEL_OV_FILE, &st) == 0 && st.st_size > 0);
+            bool need_poll = (g_wm_hid_enabled != 0)
+                             || follow_has_active_tasks()
+                             || (stat(PANEL_OV_FILE, &st) == 0 && st.st_size > 0);
             if (need_poll) {
                 sync_and_maybe_send_panel_state(false, false);
             }
@@ -4648,6 +4869,50 @@ static void handle_client_command(const char *line) {
         return;
     }
 
+    // Virtual Keyboard comfort size/height/distance & Gboard Swype:
+    // "VKB_CFG <en> <scale_pct> <y_cm> <z_cm> <swype>"
+    if (strncmp(line, "VKB_CFG ", 8) == 0) {
+        int en = 1, sc = 135, yc = 10, zc = -8, sw = 1;
+        if (sscanf(line + 8, "%d %d %d %d %d", &en, &sc, &yc, &zc, &sw) == 5) {
+            en = (en != 0) ? 1 : 0;
+            sw = (sw != 0) ? 1 : 0;
+            sc = clamp_int_range(sc, 80, 180);
+            yc = clamp_int_range(yc, -25, 35);
+            zc = clamp_int_range(zc, -35, 35);
+            pthread_mutex_lock(&g_vkb_mu);
+            g_vkb_en = en;
+            g_vkb_scale_pct = sc;
+            g_vkb_y_cm = yc;
+            g_vkb_z_cm = zc;
+            g_vkb_swype = sw;
+            pthread_mutex_unlock(&g_vkb_mu);
+            apply_vkb_props(en, sc, yc, zc, sw);
+            save_vkb_conf(en, sc, yc, zc, sw);
+            fprintf(stderr, "[aura_inputd] VKB_CFG en=%d scale=%d%% y=%dcm z=%dcm swype=%d\n",
+                    en, sc, yc, zc, sw);
+            send_vkb_stat();
+        }
+        return;
+    }
+    if (strcmp(line, "VKB_GET") == 0) {
+        send_vkb_stat();
+        return;
+    }
+
+    // Runtime per-task Body-Anchored Follow Mode:
+    // "FOLLOW_SET <taskId> <0|1|2>" / "FOLLOW_GET"
+    if (strncmp(line, "FOLLOW_SET ", 11) == 0) {
+        int tid = 0, mode = 0;
+        if (sscanf(line + 11, "%d %d", &tid, &mode) == 2 && tid > 0) {
+            follow_set_task(tid, mode);
+        }
+        return;
+    }
+    if (strcmp(line, "FOLLOW_GET") == 0) {
+        follow_sync_prop_and_maybe_send(true, false);
+        return;
+    }
+
     // Root 60/72/90Hz refresh rate switcher via KernelSU xr-hz: "HZ <auto|60|72|90>"
     if (strncmp(line, "HZ ", 3) == 0) {
         char mode[16] = "auto";
@@ -5006,6 +5271,8 @@ int main(void) {
     g_srv_fd = setup_tcp_server();
     g_wm_udp_fd = setup_wm_udp_server();
     load_wm_hid_conf();
+    load_and_apply_vkb_conf();
+    panel_prop_set("debug.aurahacks.follow_tasks", "");
     if (g_wm_hid_enabled) {
         ensure_usb_hid_gadget_attached(true);
     }
