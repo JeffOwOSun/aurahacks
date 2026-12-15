@@ -672,13 +672,13 @@ SF_PIC_BSS_DELTA = 0x2000          # 8 KB: cave_va - bss_va (both 4KB-aligned)
 SF_PIC_CAVE_ALLOC_SIZE = 0x8000    # 32 KB RX PT_LOAD allocation
 SF_PIC_HEADER_SIZE = 0x80          # 128 bytes
 SF_PIC_TRAMP_OFFSET = 0x80         # byte offset of .text.plt_tramp from cave_va
-SF_PIC_NUM_TRAMPS = 56             # 53 PLTs + fn_panel_update_mesh_all + fn_follow_create_globals + fn_reform_propose_local_trs
-SF_PIC_NUM_ENTRIES = 19            # All 19 hook sites
+SF_PIC_NUM_TRAMPS = 57             # 54 PLTs + fn_panel_update_mesh_all + fn_follow_create_globals + fn_reform_propose_local_trs
+SF_PIC_NUM_ENTRIES = 20            # All 20 hook sites
 SF_PIC_LINK_V_CAVE = 0x100000      # Dummy page-aligned base VA for PIC linking
 SF_PIC_BTI_C_INSN = 0xD503245F     # `bti c`
 SF_PIC_UDF_0_INSN = 0x00000000     # `udf #0`
 
-SF_PLUGIN_CURVED = 1               # Hooks 1-4, 13-17, 19 (aura-curved-panels + Follow Mode)
+SF_PLUGIN_CURVED = 1               # Hooks 1-4, 13-17, 19-20 (aura-curved-panels + Follow Mode + Near-Field)
 SF_PLUGIN_INPUT = 2                # Hooks 5-12, 18       (aura-spatial-mouse + VKB/Swype)
 SF_PLUGIN_ALL = 3
 
@@ -739,6 +739,7 @@ SF_PIC_TRAMP_PLUGINS = (
     SF_PLUGIN_CURVED,  # 53 plt_pool_post_setup
     SF_PLUGIN_CURVED,  # 54 fn_reform_propose_local_trs
     SF_PLUGIN_CURVED,  # 55 plt_reform_set_pose
+    SF_PLUGIN_CURVED,  # 56 plt_compute_ray_depth
 )
 assert len(SF_PIC_TRAMP_PLUGINS) == SF_PIC_NUM_TRAMPS
 
@@ -762,6 +763,7 @@ SF_PIC_HOOK_PLUGINS = (
     SF_PLUGIN_CURVED,  # 16 HOOK_RC_CURSOR
     SF_PLUGIN_INPUT,   # 17 HOOK_VKB_LAYOUT
     SF_PLUGIN_CURVED,  # 18 HOOK_REFORM_UPDATE
+    SF_PLUGIN_CURVED,  # 19 HOOK_FREEFORM_MIN_DIST
 )
 assert len(SF_PIC_HOOK_PLUGINS) == SF_PIC_NUM_ENTRIES
 
@@ -822,6 +824,7 @@ SF_PIC_TRAMP_C_SYMBOLS = (
     "plt_pool_post_setup",
     "fn_reform_propose_local_trs",
     "plt_reform_set_pose",
+    "plt_compute_ray_depth",
 )
 assert len(SF_PIC_TRAMP_C_SYMBOLS) == SF_PIC_NUM_TRAMPS
 
@@ -845,6 +848,7 @@ SF_PIC_ENTRY_SYMBOLS = (
     "aurahacks_rc_unwrap_local_point_hook",
     "aurahacks_vkb_apply_layout",
     "aurahacks_reform_update_hook",
+    "aurahacks_freeform_compute_depth",
 )
 assert len(SF_PIC_ENTRY_SYMBOLS) == SF_PIC_NUM_ENTRIES
 
@@ -930,7 +934,7 @@ def find_ndk_bin(explicit_ndk_bin=None):
 def parse_sf_pic_header(blob):
     """Unpack and validate the 128-byte SfPicHeader at offset 0 of sf_hooks_pic.bin."""
     assert len(blob) >= SF_PIC_HEADER_SIZE, f"PIC blob too short: {len(blob)} < {SF_PIC_HEADER_SIZE}"
-    fields = struct.unpack_from("<8I19I5I", blob, 0)
+    fields = struct.unpack_from("<8I20I4I", blob, 0)
     return {
         "magic": fields[0],
         "version": fields[1],
@@ -940,8 +944,8 @@ def parse_sf_pic_header(blob):
         "num_tramps": fields[5],
         "num_entries": fields[6],
         "blob_size": fields[7],
-        "entry_offsets": list(fields[8:27]),
-        "reserved": list(fields[27:32]),
+        "entry_offsets": list(fields[8:28]),
+        "reserved": list(fields[28:32]),
     }
 
 
@@ -1029,6 +1033,7 @@ def compile_sf_hooks_pic(ndk_bin, out_path=None, v_cave=SF_PIC_LINK_V_CAVE):
                 f"    *(.text.entry_rc_unwrap)\n"
                 f"    *(.text.entry_vkb_layout)\n"
                 f"    *(.text.entry_reform_update)\n"
+                f"    *(.text.entry_freeform_min_dist)\n"
                 f"    *(.text .text.*)\n"
                 f"    *(.rodata .rodata.*)\n"
                 f"  }}\n"

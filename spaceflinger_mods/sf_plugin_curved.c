@@ -2,8 +2,8 @@
  * AuraHacks SpaceFlinger Plugin: aura-curved-panels (sf_plugin_curved.c)
  *
  * Feature 3 — Adaptive Curved Panels, 2x-4K Precomposition Supersampling,
- * Native Curved Resize Handles, Body-Anchored Follow Mode, Spatial Window Tiling
- * & Top Collapsed Pill Direct Drag (Hooks 1..4, 13..17, 19):
+ * Native Curved Resize Handles, Body-Anchored Follow Mode, Spatial Window Tiling,
+ * Top Collapsed Pill Direct Drag & Near-Field 2-Finger Direct Poke Unlock (Hooks 1..4, 13..17, 19..20):
  *   Hook 1  (PrecompositedPanelController::Update): 1.0x..3.0x supersampling (clamped 4096x4096)
  *   Hook 2  (PanelRenderer::UpdateMesh(int)):       100-seg adaptive cylindrical mesh
  *   Hook 3  (PanelCollider::HasIntersection):       exact curved raycast collider (1/R_world)
@@ -13,7 +13,8 @@
  *   Hook 15 (ReformHandler::SetOptions):            preserve curved radius & capture ReformOptions
  *   Hook 16 (ReformController::GetCurrentRenderState): cylindrical arc-length corner hit-test unwrap
  *   Hook 17 (ReformController::UpdateCursorPosition):  cylindrical arc-length hover glow unwrap
- *   Hook 19 (ReformHandler::Update):                live Follow Mode, Spatial Tiling & Pill Direct Drag
+ *   Hook 19 (ReformHandler::Update):                live Follow Mode, Spatial Tiling, Bring-Near & Pill Direct Drag
+ *   Hook 20 (FreeformPositioning::ComputeUpdatedMoveState): arm's-reach near-field pull distance unlock
  *
  * Strictly zero dependencies on sf_plugin_input.c; only uses sf_core.h and
  * SF_PLUGIN_CURVED / SF_PLUGIN_ALL trampolines.
@@ -171,6 +172,18 @@ static float g_pdrag_dist;
 static float g_pdrag_y_off;
 static float g_pdrag_lat_off;
 static float g_pdrag_base_depth_off;
+
+/* Near-Field 2-Finger Direct Poke Unlock (Hooks 15, 19, 20) .bss state */
+#define NEAR_POKE_DEFAULT_MIN_M 0.32f
+#define NEAR_POKE_CLAMP_LO_M    0.25f
+#define NEAR_POKE_CLAMP_HI_M    0.75f
+#define NEAR_BRING_COS_10DEG    0.98480775f
+#define NEAR_BRING_SIN_10DEG    0.17364818f
+static uint8_t  g_near_poke_polled;
+static uint8_t  g_near_poke_en;      /* default 1 when prop unset; 0 = stock */
+static uint8_t  g_near_poke_logged;
+static float    g_near_min_dist;     /* default 0.32f, clamped [0.25f, 0.75f] */
+static uint64_t g_near_poke_poll_ms;
 #endif /* !SF_LEGACY_FIXED_VA */
 
 /* External trampolines exclusive to SF_PLUGIN_CURVED */
@@ -206,6 +219,8 @@ extern void plt_follow_mode_setup(void *fm_comp, const void *globals);
 extern void plt_pool_post_setup(void *pool, void *comp, int is_active);
 extern void fn_reform_propose_local_trs(void); /* indirect x8 return: ImpTransformF (40B) */
 extern void plt_reform_set_pose(void *rh, const ImpTransformF *local_trs);
+extern float plt_compute_ray_depth(void *ffp, const void *r1, const void *r2,
+                                   const void *m1, const void *m2);
 #endif
 
 static void parse_overrides_str(const char *s) {
@@ -1089,6 +1104,33 @@ static void refresh_follow_rules(uint64_t now_ms) {
     parse_follow_tasks_str(buf);
 }
 
+static void refresh_near_poke_cfg(uint64_t now_ms) {
+    if (g_near_poke_polled && now_ms > 0 && (now_ms - g_near_poke_poll_ms) < FOLLOW_POLL_MS) {
+        return;
+    }
+    g_near_poke_poll_ms = now_ms ? now_ms : 1ULL;
+    g_near_poke_polled = 1u;
+
+    uint8_t en = 1u;
+    char buf[32];
+    int n = plt_property_get("debug.aurahacks.near_poke_en", buf);
+    if (n > 0 && (buf[0] == '0' || buf[0] == 'f' || buf[0] == 'F')) {
+        en = 0u;
+    }
+
+    float md = read_prop_float("debug.aurahacks.near_min_dist", NEAR_POKE_DEFAULT_MIN_M);
+    if (md != md) {
+        md = NEAR_POKE_DEFAULT_MIN_M;
+    } else if (md < NEAR_POKE_CLAMP_LO_M) {
+        md = NEAR_POKE_CLAMP_LO_M;
+    } else if (md > NEAR_POKE_CLAMP_HI_M) {
+        md = NEAR_POKE_CLAMP_HI_M;
+    }
+
+    g_near_poke_en = en;
+    g_near_min_dist = md;
+}
+
 static uint8_t lookup_desired_follow(int32_t task_id) {
     if (task_id <= 0) return 0u;
     for (int i = 0; i < g_follow_rule_count; ++i) {
@@ -1265,11 +1307,19 @@ static void apply_follow_to_slot(ReformFollowSlot *slot, uint8_t desired_mode) {
     for (int i = 0; i < REFORM_OPTS_BYTES; ++i) {
         opts_copy[i] = slot->saved_opts[i];
     }
+    refresh_near_poke_cfg(now_monotonic_ms());
+    if (g_near_poke_en) {
+        float cur_min = *(const float *)(opts_copy + 0x48);
+        if (cur_min > g_near_min_dist && cur_min < 5.0f) {
+            *(float *)(opts_copy + 0x48) = g_near_min_dist;
+        }
+    }
     *(uint32_t *)(opts_copy + 0x50) = (uint32_t)desired_mode;
     if (desired_mode > 0u) {
         /* Preserve comfortable viewing distance for AdjustMode when stock ReformOptions had 0.0m */
+        float follow_min = g_near_poke_en ? g_near_min_dist : 0.45f;
         float cur_dist = *(const float *)(opts_copy + 0x54);
-        if (!(cur_dist >= 0.45f && cur_dist <= 5.0f)) {
+        if (!(cur_dist >= follow_min && cur_dist <= 5.0f)) {
             NodeHandle rh_nh = *(const NodeHandle *)slot->rh;
             *(float *)(opts_copy + 0x54) = compute_view_distance(&rh_nh);
         }
@@ -1315,6 +1365,7 @@ static void aurahacks_set_options_curve_impl(void *hv, float requested_r, void *
         NodeHandle rh_nh = *(const NodeHandle *)rh;
         cache_base_view_from_node(&rh_nh);
         uint64_t now_ms = now_monotonic_ms();
+        refresh_near_poke_cfg(now_ms);
         uint32_t eid = (uint32_t)rh_nh.entity;
         ReformFollowSlot *slot = find_or_alloc_reform_slot(rh, eid, now_ms);
         if (slot) {
@@ -1786,6 +1837,52 @@ static void poll_and_execute_tile_cmd(uint64_t now_ms, const NodeHandle *any_nh)
     g_last_tile_seq = seq;
     ++p; /* skip ':' */
 
+    if (buf[p] == 'N' && buf[p + 1] == ':') {
+        /* Format 3: <seq>:N:<dist_cm>:<tid> — 1-Tap "Bring to arm's reach" (ergonomic 10 deg upward pitch) */
+        p += 2;
+        int32_t dist_cm = 45, tid = 0;
+        if (!parse_signed_int_token(buf, &p, &dist_cm) || buf[p] != ':') return;
+        ++p;
+        if (!parse_signed_int_token(buf, &p, &tid) || tid <= 0) return;
+
+        if (dist_cm <= 0) dist_cm = 45;
+        if (dist_cm < 32) dist_cm = 32;
+        if (dist_cm > 65) dist_cm = 65;
+        float dist_m = (float)dist_cm * 0.01f;
+
+        ReformFollowSlot *s = find_live_reform_slot_by_tid(tid, now_ms);
+        vec3f hp = {0.0f, 0.0f, 0.0f};
+        float hy = 0.0f;
+        int moved = 0;
+        if (s && s->rh && get_head_world_pose_yaw(any_nh, &hp, &hy)) {
+            float cy = plt_cosf(hy);
+            float sy = plt_sinf(hy);
+            vec3f fwd_h   = { sy, 0.0f, -cy };
+            vec3f right_h = { cy, 0.0f,  sy };
+            vec3f pos = {
+                hp.x + fwd_h.x * dist_m,
+                hp.y - 0.08f,
+                hp.z + fwd_h.z * dist_m
+            };
+            /* Tilt top away from user by ~10 deg so front normal (+back) points slightly up toward eyes */
+            vec3f p_up = {
+                fwd_h.x * NEAR_BRING_SIN_10DEG,
+                NEAR_BRING_COS_10DEG,
+                fwd_h.z * NEAR_BRING_SIN_10DEG
+            };
+            vec3f p_back = {
+                -fwd_h.x * NEAR_BRING_COS_10DEG,
+                NEAR_BRING_SIN_10DEG,
+                -fwd_h.z * NEAR_BRING_COS_10DEG
+            };
+            moved = set_reform_handler_world_pose(s->rh, pos, right_h, p_up, p_back);
+        }
+        plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                      "tile seq=%u near tid=%d R=%.2fm ok=%d",
+                      seq, tid, (double)dist_m, moved);
+        return;
+    }
+
     if (buf[p] == 'G' && buf[p + 1] == ':') {
         /* Format 2: <seq>:G:<dyaw_mrad>:<dpitch_mrad>:<ddist_cm>:<tid0>,<tid1>,... */
         p += 2;
@@ -1922,11 +2019,12 @@ static void step_pill_direct_drag(void *rh, const NodeHandle *rh_nh, int32_t tid
     vec3f ray_d = vec3_norm(g_pill_drag.ray_dir);
     vec3f up_w = {0.0f, 1.0f, 0.0f};
 
+    float min_drag_d = g_near_poke_en ? g_near_min_dist : 0.45f;
     if (!g_pill_drag.drag_inited) {
         vec3f win_pos = plt_node_get_world_pos(rh_nh);
         vec3f rel = { win_pos.x - ray_o.x, win_pos.y - ray_o.y, win_pos.z - ray_o.z };
         float t_ray = vec3_dot(rel, ray_d);
-        if (t_ray < 0.45f) t_ray = 0.45f;
+        if (t_ray < min_drag_d) t_ray = min_drag_d;
         if (t_ray > 4.50f) t_ray = 4.50f;
         vec3f grab_pt = {
             ray_o.x + ray_d.x * t_ray,
@@ -1945,7 +2043,7 @@ static void step_pill_direct_drag(void *rh, const NodeHandle *rh_nh, int32_t tid
     }
 
     float d = g_pdrag_dist + (g_pill_drag.depth_off - g_pdrag_base_depth_off);
-    if (d < 0.45f) d = 0.45f;
+    if (d < min_drag_d) d = min_drag_d;
     if (d > 4.50f) d = 4.50f;
 
     vec3f target_grab = {
@@ -1990,6 +2088,7 @@ void aurahacks_reform_update_hook(void *rh, const void *frame_time) {
 
     uint64_t now_ms = now_monotonic_ms();
     refresh_follow_rules(now_ms);
+    refresh_near_poke_cfg(now_ms);
 
     if (!g_follow_logged) {
         g_follow_logged = 1u;
@@ -2014,5 +2113,40 @@ void aurahacks_reform_update_hook(void *rh, const void *frame_time) {
     }
 
     poll_and_execute_tile_cmd(now_ms, &rh_nh);
+}
+
+/* HOOK 20: FreeformPositioning::ComputeUpdatedMoveState
+ * Replaces unique `bl FreeformPositioning::ComputeRayDepthTranslationMetersInScene@plt`.
+ * Exact AAPCS64 ABI: x0 = FreeformPositioning* this, x1..x4 = const refs, returns float in s0.
+ * Lowers min_distance_ (+0x80) and saddle_curve.min_dist (+0x40) to near_min_dist while
+ * never raising smaller limits (e.g. VKB 0.18m). */
+__attribute__((section(".text.entry_freeform_min_dist"), used))
+float aurahacks_freeform_compute_depth(void *ffp, const void *r1, const void *r2,
+                                       const void *m1, const void *m2) {
+    refresh_near_poke_cfg(now_monotonic_ms());
+    if (g_near_poke_en && ffp) {
+        float limit = g_near_min_dist;
+        float *p_min = (float *)((uint8_t *)ffp + 0x80);
+        float *p_smin = (float *)((uint8_t *)ffp + 0x40);
+        float cur_min = *p_min;
+        float cur_smin = *p_smin;
+        int clamped = 0;
+        if (cur_min > limit && cur_min < 5.0f) {
+            *p_min = limit;
+            clamped = 1;
+        }
+        if (cur_smin > limit && cur_smin < 5.0f) {
+            *p_smin = limit;
+            clamped = 1;
+        }
+        if (clamped && !g_near_poke_logged) {
+            g_near_poke_logged = 1u;
+            plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                          "near_poke v4.0 unlock active: min=%.2fm->%.2fm saddle=%.2fm->%.2fm",
+                          (double)cur_min, (double)*p_min,
+                          (double)cur_smin, (double)*p_smin);
+        }
+    }
+    return plt_compute_ray_depth(ffp, r1, r2, m1, m2);
 }
 #endif /* !SF_LEGACY_FIXED_VA */

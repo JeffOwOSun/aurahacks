@@ -156,6 +156,8 @@ public class MainActivity extends Activity {
     private XrWidgets.XrSwitch vkbBoostSwitch;
     private LinearLayout vkbSubControls;
     private XrWidgets.XrSwitch vkbSwypeSwitch;
+    private XrWidgets.XrSwitch pokeEnSwitch;
+    private LinearLayout pokeSubControls;
     private TextView ptrWiredMouseSub;
 
     // Page 6 (System & OTA Guardian) refs
@@ -1560,7 +1562,45 @@ public class MainActivity extends Activity {
                 }).sw;
         page.addView(cardVkb);
 
-        // Card 5: Clean 1-Row Cross-Link to Wired Display Mouse Controls
+        // Card 5: Near-Field 2-Finger Direct Touch (PR #26)
+        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.poke_sec_title), null));
+        LinearLayout cardPoke = XrWidgets.makePrefCard(this);
+        pokeEnSwitch = XrWidgets.addToggleRow(this, cardPoke, false, R.drawable.ic_xr_hand,
+                getString(R.string.poke_en_title), getString(R.string.poke_en_sub),
+                Prefs.getBool(this, Prefs.KEY_POKE_EN, true), null,
+                (sw, checked) -> {
+                    Prefs.putBool(this, Prefs.KEY_POKE_EN, checked);
+                    syncService();
+                    refreshAllStatus();
+                }).sw;
+
+        pokeSubControls = new LinearLayout(this);
+        pokeSubControls.setOrientation(LinearLayout.VERTICAL);
+        addSliderBlock(pokeSubControls, true, getString(R.string.poke_min_dist_title), 28, 75, 1,
+                Prefs.getInt(this, Prefs.KEY_POKE_MIN_DIST_CM, 32), new int[]{32, 45, 60, 75}, null,
+                v -> getString(R.string.poke_cm_fmt, v),
+                v -> {
+                    Prefs.putInt(this, Prefs.KEY_POKE_MIN_DIST_CM, v);
+                    syncService();
+                });
+        addSliderBlock(pokeSubControls, true, getString(R.string.poke_hover_title), 5, 14, 1,
+                Prefs.getInt(this, Prefs.KEY_POKE_HOVER_CM, 9), new int[]{5, 9, 12}, null,
+                v -> getString(R.string.poke_cm_fmt, v),
+                v -> {
+                    Prefs.putInt(this, Prefs.KEY_POKE_HOVER_CM, v);
+                    syncService();
+                });
+        cardPoke.addView(pokeSubControls);
+
+        TextView pokeFootnote = new TextView(this);
+        pokeFootnote.setText(getString(R.string.poke_reload_note));
+        pokeFootnote.setTextColor(XrTheme.ON_SURFACE_MUTED);
+        pokeFootnote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        pokeFootnote.setPadding(dp(22), dp(2), dp(22), dp(16));
+        cardPoke.addView(pokeFootnote);
+        page.addView(cardPoke);
+
+        // Card 6: Clean 1-Row Cross-Link to Wired Display Mouse Controls
         page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.ptr_sec_cross), null));
         LinearLayout linkCard = XrWidgets.makePrefCard(this);
         LinearLayout linkRow = new LinearLayout(this);
@@ -2405,6 +2445,12 @@ public class MainActivity extends Activity {
             setSubtreeEnabled(vkbSubControls, vkbBoostOn);
         }
         if (vkbSwypeSwitch != null) vkbSwypeSwitch.setCheckedQuiet(vkbSwypeOn);
+        boolean pokeOn = Prefs.getBool(this, Prefs.KEY_POKE_EN, true);
+        if (pokeEnSwitch != null) pokeEnSwitch.setCheckedQuiet(pokeOn);
+        if (pokeSubControls != null) {
+            pokeSubControls.setAlpha(pokeOn ? 1f : 0.42f);
+            setSubtreeEnabled(pokeSubControls, pokeOn);
+        }
         if (ptrWiredMouseSub != null) {
             String mLabel = getString(wmMode == 0 ? R.string.wired_mode_abs_short : R.string.wired_mode_rel);
             ptrWiredMouseSub.setText(wmHidOn

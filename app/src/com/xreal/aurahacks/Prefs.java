@@ -81,6 +81,12 @@ public final class Prefs {
     public static final String KEY_TILE_GAP_CM = "tile_gap_cm";
     public static final String KEY_TILE_WRAP_PCT = "tile_wrap_pct";
 
+    // Near-Field 2-Finger Direct Poke comfort settings
+    public static final String KEY_POKE_EN = "near_poke_enabled";
+    public static final String KEY_POKE_MIN_DIST_CM = "near_poke_min_dist_cm";
+    public static final String KEY_POKE_HOVER_CM = "near_poke_hover_cm";
+    public static final String KEY_POKE_TOUCH_MM = "near_poke_touch_mm";
+
     private static SharedPreferences sp(Context c) {
         return c.getSharedPreferences(NAME, Context.MODE_PRIVATE);
     }

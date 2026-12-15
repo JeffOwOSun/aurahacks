@@ -2084,6 +2084,7 @@ static void apply_bypass_charging(int enable, int end_pct) {
 #define PANEL_OV_FILE   "/data/adb/aurahacks/panel_overrides.conf"
 #define VKB_CONF_FILE       "/data/adb/aurahacks/vkb.conf"
 #define WORKSPACE_CONF_FILE "/data/adb/aurahacks/workspace.conf"
+#define POKE_CONF_FILE      "/data/adb/aurahacks/poke.conf"
 #define MAX_PANEL_RULES 48
 #define MAX_PANEL_TASKS 32
 #define MAX_FOLLOW_TASKS 8
@@ -2099,6 +2100,12 @@ static int g_vkb_scale_pct = 135;
 static int g_vkb_y_cm = 10;
 static int g_vkb_z_cm = -8;
 static int g_vkb_swype = 1;
+
+static pthread_mutex_t g_poke_mu = PTHREAD_MUTEX_INITIALIZER;
+static int g_poke_en = 1;
+static int g_poke_min_dist_cm = 32;
+static int g_poke_hover_cm = 9;
+static int g_poke_touch_mm = 8;
 
 static pthread_mutex_t g_follow_mu = PTHREAD_MUTEX_INITIALIZER;
 static FollowTaskEntry g_follow_tasks[MAX_FOLLOW_TASKS];
@@ -3173,6 +3180,107 @@ static void handle_tile_group(int dyaw_mrad, int dpitch_mrad, int ddist_cm) {
                 seq, dyaw_mrad, dpitch_mrad, actual_ddist, dist_cm, tids_csv);
     }
     send_tile_stat();
+}
+
+static void handle_tile_near(int task_id, int dist_cm) {
+    if (task_id <= 0) return;
+    dist_cm = clamp_int_range(dist_cm, 32, 65);
+    unsigned int seq = 0;
+    pthread_mutex_lock(&g_tile_mu);
+    seq = ++g_tile_seq;
+    pthread_mutex_unlock(&g_tile_mu);
+
+    char prop_val[64];
+    snprintf(prop_val, sizeof(prop_val), "%u:N:%d:%d", seq, dist_cm, task_id);
+    panel_prop_set("debug.aurahacks.tile_cmd", prop_val);
+    haptic_enqueue(HAP_CLICK, 0.70f);
+    fprintf(stderr, "[aura_inputd] TILE_NEAR seq=%u task=%d dist=%dcm\n", seq, task_id, dist_cm);
+
+    char reply[64];
+    snprintf(reply, sizeof(reply), "TILE_NEAR_OK %d %d\n", task_id, dist_cm);
+    send_client_line(reply);
+}
+
+// ---------------- Near-Field 2-Finger Direct Poke Config (poke.conf) ----------------
+
+static void save_poke_conf(int en, int min_dist_cm, int hover_cm, int touch_mm) {
+    mkdir(PANEL_CONF_DIR, 0755);
+    char tmp_path[128];
+    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", POKE_CONF_FILE);
+    FILE *fp = fopen(tmp_path, "w");
+    if (!fp) return;
+    fprintf(fp, "en=%d\nmin_dist_cm=%d\nhover_cm=%d\ntouch_mm=%d\n",
+            en, min_dist_cm, hover_cm, touch_mm);
+    fclose(fp);
+    rename(tmp_path, POKE_CONF_FILE);
+}
+
+static void apply_poke_props(int en, int min_dist_cm, int hover_cm, int touch_mm) {
+    char s_dist[16], s_hover[16], s_touch[16];
+    snprintf(s_dist, sizeof(s_dist), "%.2f", min_dist_cm / 100.0f);
+    snprintf(s_hover, sizeof(s_hover), "%.3f", hover_cm / 100.0f);
+    snprintf(s_touch, sizeof(s_touch), "%.4f", touch_mm / 1000.0f);
+
+    panel_prop_set("debug.aurahacks.near_poke_en", en ? "1" : "0");
+    panel_prop_set("debug.aurahacks.near_min_dist", s_dist);
+
+    if (en) {
+        panel_prop_set("persist.axrif.hand_poke.hover_enter_range", s_hover);
+        panel_prop_set("persist.axrif.hand_poke.hover_exit_range", "0.220");
+        panel_prop_set("persist.axrif.hand_poke.front_touch_collision_range", s_touch);
+        panel_prop_set("persist.axrif.hand_poke.back_touch_collision_range", "0.100");
+        panel_prop_set("persist.ix.moohan.sysui.freeform.saddle_curve_min_dist", s_dist);
+        panel_prop_set("persist.xr.sysui.transform_updater.spatial_continuity_min_distance", "0.30");
+        panel_prop_set("persist.spaceflinger.panel.near_fade_alpha.distance", "0.18");
+    } else {
+        panel_prop_set("persist.axrif.hand_poke.hover_enter_range", "0.05");
+        panel_prop_set("persist.axrif.hand_poke.hover_exit_range", "0.21");
+        panel_prop_set("persist.axrif.hand_poke.front_touch_collision_range", "0.002");
+        panel_prop_set("persist.axrif.hand_poke.back_touch_collision_range", "0.10");
+        panel_prop_set("persist.ix.moohan.sysui.freeform.saddle_curve_min_dist", "0.75");
+        panel_prop_set("persist.xr.sysui.transform_updater.spatial_continuity_min_distance", "0.75");
+        panel_prop_set("persist.spaceflinger.panel.near_fade_alpha.distance", "0.35");
+    }
+}
+
+static void send_poke_stat(void) {
+    int en, md, hv, tm;
+    pthread_mutex_lock(&g_poke_mu);
+    en = g_poke_en;
+    md = g_poke_min_dist_cm;
+    hv = g_poke_hover_cm;
+    tm = g_poke_touch_mm;
+    pthread_mutex_unlock(&g_poke_mu);
+    char line[96];
+    snprintf(line, sizeof(line), "POKE_STAT %d %d %d %d\n", en, md, hv, tm);
+    send_client_line(line);
+}
+
+static void load_and_apply_poke_conf(void) {
+    int en = 1, md = 32, hv = 9, tm = 8;
+    FILE *fp = fopen(POKE_CONF_FILE, "r");
+    if (fp) {
+        char line[128];
+        while (fgets(line, sizeof(line), fp)) {
+            if (strncmp(line, "en=", 3) == 0) en = atoi(line + 3) != 0 ? 1 : 0;
+            else if (strncmp(line, "min_dist_cm=", 12) == 0) md = atoi(line + 12);
+            else if (strncmp(line, "hover_cm=", 9) == 0) hv = atoi(line + 9);
+            else if (strncmp(line, "touch_mm=", 9) == 0) tm = atoi(line + 9);
+        }
+        fclose(fp);
+    }
+    md = clamp_int_range(md, 25, 75);
+    hv = clamp_int_range(hv, 5, 14);
+    tm = clamp_int_range(tm, 2, 16);
+
+    pthread_mutex_lock(&g_poke_mu);
+    g_poke_en = en;
+    g_poke_min_dist_cm = md;
+    g_poke_hover_cm = hv;
+    g_poke_touch_mm = tm;
+    pthread_mutex_unlock(&g_poke_mu);
+
+    apply_poke_props(en, md, hv, tm);
 }
 
 static int query_home_space_tasks(PanelTaskInfo *tasks, int max_tasks,
@@ -5165,6 +5273,42 @@ static void handle_client_command(const char *line) {
         send_tile_stat();
         return;
     }
+    if (strncmp(line, "TILE_NEAR ", 10) == 0) {
+        int tid = 0, dist_cm = 45;
+        int parsed = sscanf(line + 10, "%d %d", &tid, &dist_cm);
+        if (parsed >= 1 && tid > 0) {
+            handle_tile_near(tid, (parsed >= 2) ? dist_cm : 45);
+        }
+        return;
+    }
+
+    // Near-Field 2-Finger Direct Poke config:
+    // "POKE_CFG <en> <min_dist_cm> <hover_cm> <touch_mm>" / "POKE_GET"
+    if (strncmp(line, "POKE_CFG ", 9) == 0) {
+        int en = 1, md = 32, hv = 9, tm = 8;
+        if (sscanf(line + 9, "%d %d %d %d", &en, &md, &hv, &tm) == 4) {
+            en = (en != 0) ? 1 : 0;
+            md = clamp_int_range(md, 25, 75);
+            hv = clamp_int_range(hv, 5, 14);
+            tm = clamp_int_range(tm, 2, 16);
+            pthread_mutex_lock(&g_poke_mu);
+            g_poke_en = en;
+            g_poke_min_dist_cm = md;
+            g_poke_hover_cm = hv;
+            g_poke_touch_mm = tm;
+            pthread_mutex_unlock(&g_poke_mu);
+            apply_poke_props(en, md, hv, tm);
+            save_poke_conf(en, md, hv, tm);
+            fprintf(stderr, "[aura_inputd] POKE_CFG en=%d min_dist=%dcm hover=%dcm touch=%dmm\n",
+                    en, md, hv, tm);
+            send_poke_stat();
+        }
+        return;
+    }
+    if (strcmp(line, "POKE_GET") == 0) {
+        send_poke_stat();
+        return;
+    }
 
     // Root 60/72/90Hz refresh rate switcher via KernelSU xr-hz: "HZ <auto|60|72|90>"
     if (strncmp(line, "HZ ", 3) == 0) {
@@ -5526,6 +5670,7 @@ int main(void) {
     load_wm_hid_conf();
     load_and_apply_vkb_conf();
     load_workspace_conf();
+    load_and_apply_poke_conf();
     panel_prop_set("debug.aurahacks.follow_tasks", "");
     if (g_wm_hid_enabled) {
         ensure_usb_hid_gadget_attached(true);

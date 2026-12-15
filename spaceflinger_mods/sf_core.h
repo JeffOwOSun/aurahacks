@@ -1,10 +1,10 @@
 /*
  * AuraHacks SpaceFlinger Native Hooks v4.0 — Shared Core (sf_core.h)
  *
- * Shared freestanding ARM64 types, PIC binary header & 56-slot trampoline table,
+ * Shared freestanding ARM64 types, PIC binary header & 57-slot trampoline table,
  * shared BaseView cache, shared quaternion/camera/Pill-Drag state, and shared
  * property/time/NodeHandle helpers used by BOTH:
- *   - sf_plugin_curved.c (Feature 3: aura-curved-panels + Follow Mode + Tiling/Pill-Drag, Hooks 1-4, 13-17, 19)
+ *   - sf_plugin_curved.c (Feature 3: aura-curved-panels + Follow Mode + Tiling/Pill-Drag + Near-Field Direct Poke, Hooks 1-4, 13-17, 19-20)
  *   - sf_plugin_input.c  (Feature 4: aura-spatial-mouse + VKB/Swype + Pill-Drag, Hooks 5-12, 18)
  */
 
@@ -19,7 +19,7 @@
 
 /*
  * 128-byte PIC ABI header at exact offset 0x0000 of sf_hooks_pic.bin.
- * `blob_size` and `entry_offsets[19]` are stamped post-link by compile_sf_hooks_pic().
+ * `blob_size` and `entry_offsets[20]` are stamped post-link by compile_sf_hooks_pic().
  */
 __attribute__((section(".text.pic_header"), used, aligned(4)))
 const SfPicHeader sf_pic_header = {
@@ -36,7 +36,7 @@ const SfPicHeader sf_pic_header = {
 };
 
 /*
- * 56 x 4-byte ARM64 trampoline table at exact offset 0x0080 (.text.plt_tramp).
+ * 57 x 4-byte ARM64 trampoline table at exact offset 0x0080 (.text.plt_tramp).
  * Each slot holds `udf #0` (0x00000000) in the precompiled blob and is overwritten
  * at on-device patch time with `b <resolved_target_va>` (100% ASLR- & BTI-safe).
  */

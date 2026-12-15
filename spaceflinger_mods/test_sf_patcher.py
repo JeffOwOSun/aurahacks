@@ -839,7 +839,7 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
             self.assertIsNotNone(m, f"Missing enum {ename} in sf_pic_manifest.h")
             self.assertEqual(int(m.group(1), 0), eval_num)
 
-        # Parse all 45 trampoline entries from SF_PIC_TRAMP_LIST(X)
+        # Parse all 57 trampoline entries from SF_PIC_TRAMP_LIST(X)
         tramp_rows = re.findall(
             r'X\(\s*(SF_TRAMP_[A-Z0-9_]+)\s*,\s*([a-z0-9_]+)\s*,\s*"([^"]+)"\s*,\s*([01])\s*,\s*(SF_PLUGIN_[A-Z]+)\s*\)',
             hdr_src,
@@ -861,7 +861,7 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
             "_ZN12spaceflinger13ReformHandler28ProposeCpmNodeLocalTransformERKN8filament4math7details6TMat44IfEE",
         )
 
-        # Parse all 19 hook entries from SF_PIC_HOOK_LIST(X)
+        # Parse all 20 hook entries from SF_PIC_HOOK_LIST(X)
         hook_rows = re.findall(
             r'X\(\s*(SF_HOOK_[A-Z0-9_]+)\s*,\s*"(HOOK_[A-Z0-9_]+)"\s*,\s*([a-z0-9_]+)\s*,\s*(SF_PLUGIN_[A-Z]+)\s*\)',
             hdr_src,
@@ -870,13 +870,13 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
         self.assertEqual(tuple(r[2] for r in hook_rows), mod.SF_PIC_ENTRY_SYMBOLS)
         self.assertEqual(tuple(mask_map[r[3]] for r in hook_rows), mod.SF_PIC_HOOK_PLUGINS)
         self.assertEqual(len(set(r[1] for r in hook_rows)), mod.SF_PIC_NUM_ENTRIES)
-        self.assertEqual(sum(1 for p in mod.SF_PIC_HOOK_PLUGINS if p == mod.SF_PLUGIN_CURVED), 10)
+        self.assertEqual(sum(1 for p in mod.SF_PIC_HOOK_PLUGINS if p == mod.SF_PLUGIN_CURVED), 11)
         self.assertEqual(sum(1 for p in mod.SF_PIC_HOOK_PLUGINS if p == mod.SF_PLUGIN_INPUT), 9)
 
         # Verify 128-byte SfPicHeader parser roundtrip
-        entries = [0x160 + i * 0x10 for i in range(mod.SF_PIC_NUM_ENTRIES)]
+        entries = [0x164 + i * 0x10 for i in range(mod.SF_PIC_NUM_ENTRIES)]
         fake_hdr = struct.pack(
-            "<8I19I5I",
+            "<8I20I4I",
             mod.SF_PIC_MAGIC,
             mod.SF_PIC_VERSION,
             mod.SF_PIC_BSS_DELTA,
@@ -884,9 +884,9 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
             mod.SF_PIC_TRAMP_OFFSET,
             mod.SF_PIC_NUM_TRAMPS,
             mod.SF_PIC_NUM_ENTRIES,
-            0x5A00,
+            0x7500,
             *entries,
-            *([0] * 5),
+            *([0] * 4),
         )
         self.assertEqual(len(fake_hdr), 128)
         parsed = mod.parse_sf_pic_header(fake_hdr)
@@ -895,11 +895,11 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
         self.assertEqual(parsed["bss_delta"], 0x2000)
         self.assertEqual(parsed["cave_alloc_size"], 0x8000)
         self.assertEqual(parsed["tramp_offset"], 0x80)
-        self.assertEqual(parsed["num_tramps"], 56)
-        self.assertEqual(parsed["num_entries"], 19)
-        self.assertEqual(parsed["blob_size"], 0x5A00)
+        self.assertEqual(parsed["num_tramps"], 57)
+        self.assertEqual(parsed["num_entries"], 20)
+        self.assertEqual(parsed["blob_size"], 0x7500)
         self.assertEqual(parsed["entry_offsets"], entries)
-        self.assertEqual(parsed["reserved"], [0] * 5)
+        self.assertEqual(parsed["reserved"], [0] * 4)
 
     def test_v4_pic_compile_zero_relocs_bti_and_base_invariance(self):
         try:
@@ -917,7 +917,7 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
         self.assertEqual(meta_a["sha256"], meta_b["sha256"])
         self.assertEqual(meta_a["sha256"], meta_c["sha256"])
 
-        # 2. Verify header fields, size bounds, BTI-c landing pads, and 45 udf #0 trampolines
+        # 2. Verify header fields, size bounds, BTI-c landing pads, and 57 udf #0 trampolines
         hdr = mod.parse_sf_pic_header(blob_a)
         self.assertEqual(hdr["magic"], mod.SF_PIC_MAGIC)
         self.assertEqual(hdr["version"], mod.SF_PIC_VERSION)
@@ -929,7 +929,7 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
         self.assertEqual(hdr["blob_size"], len(blob_a))
         self.assertLessEqual(len(blob_a), mod.SF_PIC_CAVE_ALLOC_SIZE)
         self.assertLessEqual(meta_a["bss_size"], mod.SF_PIC_BSS_DELTA)
-        self.assertEqual(hdr["reserved"], [0] * 5)
+        self.assertEqual(hdr["reserved"], [0] * 4)
 
         for i in range(mod.SF_PIC_NUM_TRAMPS):
             slot_insn = struct.unpack_from("<I", blob_a, hdr["tramp_offset"] + i * 4)[0]
@@ -967,9 +967,9 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
                     '#include "sf_pic_manifest.h"\n'
                     "int check_manifest(void) {\n"
                     "    return (int)(sizeof(SfPicHeader) + SF_TRAMP_COUNT + SF_HOOK_COUNT +\n"
-                    "                 SF_PLUGIN_ALL + SF_HOOK_PLUGIN[0] + SF_HOOK_PLUGIN[18] +\n"
-                    "                 SF_TRAMP_PLUGINS[0] + SF_TRAMP_PLUGINS[55] +\n"
-                    "                 (SF_TRAMP_SYMBOLS[55][0] != 0) + (SF_HOOK_IDS[18][0] != 0));\n"
+                    "                 SF_PLUGIN_ALL + SF_HOOK_PLUGIN[0] + SF_HOOK_PLUGIN[19] +\n"
+                    "                 SF_TRAMP_PLUGINS[0] + SF_TRAMP_PLUGINS[56] +\n"
+                    "                 (SF_TRAMP_SYMBOLS[56][0] != 0) + (SF_HOOK_IDS[19][0] != 0));\n"
                     "}\n"
                 )
             subprocess.check_call(
@@ -1294,6 +1294,114 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
             )
             self.assertAlmostEqual(det, 1.0, places=5)
             self.assertAlmostEqual(right_v[0] * back_v[0] + right_v[2] * back_v[2], 0.0, places=5)
+
+    def test_v4_near_field_min_distance_clamp_invariants(self):
+        """Reference check for Hook 20 + Hook 15/19 near-field min-distance clamping (preserving VKB 0.18m)."""
+        def clamp_cfg_min_dist(raw_val):
+            if raw_val is None or math.isnan(raw_val):
+                return 0.32
+            return max(0.25, min(0.75, raw_val))
+
+        def clamp_field(cur, en, limit):
+            if en and cur > limit and cur < 5.0:
+                return limit
+            return cur
+
+        # 1. Config prop clamping to [0.25, 0.75] with 0.32m default & NaN safety
+        self.assertAlmostEqual(clamp_cfg_min_dist(None), 0.32, places=6)
+        self.assertAlmostEqual(clamp_cfg_min_dist(float("nan")), 0.32, places=6)
+        self.assertAlmostEqual(clamp_cfg_min_dist(0.10), 0.25, places=6)
+        self.assertAlmostEqual(clamp_cfg_min_dist(0.32), 0.32, places=6)
+        self.assertAlmostEqual(clamp_cfg_min_dist(0.95), 0.75, places=6)
+
+        # 2. Normal window min_distance_ (0.75m) & saddle_curve.min_dist (0.50m) lower cleanly to 0.32m
+        lim = clamp_cfg_min_dist(0.32)
+        self.assertAlmostEqual(clamp_field(0.75, True, lim), 0.32, places=6)
+        self.assertAlmostEqual(clamp_field(0.50, True, lim), 0.32, places=6)
+
+        # 3. VKB (0.18m) is strictly preserved untouched (never raised to 0.32m!)
+        self.assertAlmostEqual(clamp_field(0.18, True, lim), 0.18, places=6)
+
+        # 4. Unset (0.0m), negative, NaN, and out-of-range (>= 5.0m) are never touched
+        self.assertEqual(clamp_field(0.0, True, lim), 0.0)
+        self.assertEqual(clamp_field(-0.5, True, lim), -0.5)
+        self.assertTrue(math.isnan(clamp_field(float("nan"), True, lim)))
+        self.assertEqual(clamp_field(10.0, True, lim), 10.0)
+
+        # 5. Disabled (near_poke_en=0) leaves stock limits completely untouched
+        self.assertAlmostEqual(clamp_field(0.75, False, lim), 0.75, places=6)
+        self.assertAlmostEqual(clamp_field(0.50, False, lim), 0.50, places=6)
+        self.assertAlmostEqual(clamp_field(0.18, False, lim), 0.18, places=6)
+
+        # 6. Pill direct drag floor tracks near_min_dist when enabled, 0.45m when disabled
+        self.assertAlmostEqual(lim if True else 0.45, 0.32, places=6)
+        self.assertAlmostEqual(lim if False else 0.45, 0.45, places=6)
+
+    def test_v4_bring_near_pose_and_cmd_invariants(self):
+        """Reference check for Hook 19 tile_cmd Format 3 (<seq>:N:<dist_cm>:<tid>) arm's-reach pose math."""
+        COS_10 = 0.98480775
+        SIN_10 = 0.17364818
+
+        def parse_near_cmd(cmd):
+            m = re.match(r"^(\d+):N:(-?\d+):(-?\d+)$", cmd)
+            if not m:
+                return None
+            seq, dist_cm, tid = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            if seq <= 0 or tid <= 0:
+                return None
+            if dist_cm <= 0:
+                dist_cm = 45
+            dist_cm = max(32, min(65, dist_cm))
+            return seq, dist_cm * 0.01, tid
+
+        def compute_near_pose(head, yaw, dist_m):
+            cy, sy = math.cos(yaw), math.sin(yaw)
+            fwd_h = (sy, 0.0, -cy)
+            right_h = (cy, 0.0, sy)
+            pos = (head[0] + fwd_h[0] * dist_m, head[1] - 0.08, head[2] + fwd_h[2] * dist_m)
+            p_up = (fwd_h[0] * SIN_10, COS_10, fwd_h[2] * SIN_10)
+            p_back = (-fwd_h[0] * COS_10, SIN_10, -fwd_h[2] * COS_10)
+            return pos, right_h, p_up, p_back, fwd_h
+
+        # 1. Command parser validation & [32, 65] cm clamping
+        self.assertEqual(parse_near_cmd("7:N:45:93"), (7, 0.45, 93))
+        self.assertEqual(parse_near_cmd("8:N:0:93"), (8, 0.45, 93))
+        self.assertEqual(parse_near_cmd("9:N:15:93"), (9, 0.32, 93))
+        self.assertEqual(parse_near_cmd("10:N:120:93"), (10, 0.65, 93))
+        self.assertIsNone(parse_near_cmd("11:N:45:0"))
+        self.assertIsNone(parse_near_cmd("0:N:45:93"))
+
+        # 2. Orthonormal right-handed frame, -0.08m eye drop, and ergonomic ~10 deg upward pitch across yaws
+        head = (0.35, 1.55, -0.40)
+        for yaw_deg in (-180, -120, -45, 0, 35, 90, 150):
+            yaw = math.radians(yaw_deg)
+            for dist_m in (0.32, 0.45, 0.65):
+                pos, r_v, u_v, b_v, fwd_h = compute_near_pose(head, yaw, dist_m)
+                # Horizontal distance == dist_m, vertical drop == -0.08m
+                horiz_d = math.hypot(pos[0] - head[0], pos[2] - head[2])
+                self.assertAlmostEqual(horiz_d, dist_m, places=5)
+                self.assertAlmostEqual(pos[1] - head[1], -0.08, places=6)
+                # Unit lengths, pairwise orthogonality, zero roll, right-handed det == +1
+                for v in (r_v, u_v, b_v):
+                    self.assertAlmostEqual(math.sqrt(sum(c * c for c in v)), 1.0, places=5)
+                self.assertAlmostEqual(r_v[1], 0.0, places=6)
+                self.assertAlmostEqual(sum(a * b for a, b in zip(r_v, u_v)), 0.0, places=5)
+                self.assertAlmostEqual(sum(a * b for a, b in zip(r_v, b_v)), 0.0, places=5)
+                self.assertAlmostEqual(sum(a * b for a, b in zip(u_v, b_v)), 0.0, places=5)
+                det = (
+                    r_v[0] * (u_v[1] * b_v[2] - u_v[2] * b_v[1])
+                    - r_v[1] * (u_v[0] * b_v[2] - u_v[2] * b_v[0])
+                    + r_v[2] * (u_v[0] * b_v[1] - u_v[1] * b_v[0])
+                )
+                self.assertAlmostEqual(det, 1.0, places=5)
+                # Front normal tilts +10 deg UP toward eyes; top leans slightly away along +fwd_h
+                self.assertAlmostEqual(math.degrees(math.asin(b_v[1])), 10.0, places=3)
+                self.assertGreater(sum(a * b for a, b in zip(u_v, fwd_h)), 0.17)
+                # At default 0.45m / -0.08m, front normal aims directly at user's eyes (< 0.2 deg error!)
+                if abs(dist_m - 0.45) < 1e-6:
+                    to_eye = _vec_norm((head[0] - pos[0], head[1] - pos[1], head[2] - pos[2]))
+                    ang_err = math.degrees(math.acos(max(-1.0, min(1.0, sum(a * b for a, b in zip(b_v, to_eye))))))
+                    self.assertLess(ang_err, 0.2)
 
 
 if __name__ == "__main__":

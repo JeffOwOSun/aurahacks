@@ -85,6 +85,7 @@ public class AuraService extends Service implements SensorEventListener {
     public static final String EXTRA_FOLLOW_MODE = "follow_mode";
     public static final String ACTION_TILE_APPLY = "com.xreal.aurahacks.TILE_APPLY";
     public static final String ACTION_TILE_GROUP = "com.xreal.aurahacks.TILE_GROUP";
+    public static final String ACTION_TILE_NEAR = "com.xreal.aurahacks.TILE_NEAR";
     public static final String EXTRA_TILE_PRESET = "tile_preset";
     public static final String EXTRA_TILE_DIST_CM = "tile_dist_cm";
     public static final String EXTRA_TILE_GAP_CM = "tile_gap_cm";
@@ -244,6 +245,21 @@ public class AuraService extends Service implements SensorEventListener {
             i.putExtra(EXTRA_TILE_DYAW, dyawMrad);
             i.putExtra(EXTRA_TILE_DPITCH, dpitchMrad);
             i.putExtra(EXTRA_TILE_DDIST, ddistCm);
+            try { ctx.startForegroundService(i); } catch (Throwable ignored) {}
+        }
+    }
+
+    public static void sendBringWindowNear(Context ctx, int taskId, int distCm) {
+        if (taskId <= 0) return;
+        int d = Math.max(32, Math.min(65, distCm));
+        AuraService svc = activeInstance;
+        if (svc != null) {
+            svc.enqueueCmd("TILE_NEAR " + taskId + " " + d);
+        } else if (ctx != null) {
+            Intent i = new Intent(ctx, AuraService.class);
+            i.setAction(ACTION_TILE_NEAR);
+            i.putExtra(EXTRA_TASK_ID, taskId);
+            i.putExtra(EXTRA_TILE_DIST_CM, d);
             try { ctx.startForegroundService(i); } catch (Throwable ignored) {}
         }
     }
@@ -556,6 +572,12 @@ public class AuraService extends Service implements SensorEventListener {
             int dpitch = intent.getIntExtra(EXTRA_TILE_DPITCH, 0);
             int ddist = intent.getIntExtra(EXTRA_TILE_DDIST, 0);
             enqueueCmd("TILE_GROUP " + dyaw + " " + dpitch + " " + ddist);
+        } else if (ACTION_TILE_NEAR.equals(action) && intent != null) {
+            int tid = intent.getIntExtra(EXTRA_TASK_ID, 0);
+            int d = Math.max(32, Math.min(65, intent.getIntExtra(EXTRA_TILE_DIST_CM, 45)));
+            if (tid > 0) {
+                enqueueCmd("TILE_NEAR " + tid + " " + d);
+            }
         } else if (ACTION_OTA_STATUS.equals(action)) {
             enqueueCmd("OTA_STATUS");
         } else if (ACTION_OTA_PREPARE.equals(action)) {
@@ -813,6 +835,11 @@ public class AuraService extends Service implements SensorEventListener {
                 + Prefs.getInt(this, Prefs.KEY_VKB_Y_CM, 10) + " "
                 + Prefs.getInt(this, Prefs.KEY_VKB_Z_CM, -8) + " "
                 + (Prefs.getBool(this, Prefs.KEY_VKB_SWYPE, true) ? 1 : 0));
+        enqueueCmd("POKE_CFG "
+                + (Prefs.getBool(this, Prefs.KEY_POKE_EN, true) ? 1 : 0) + " "
+                + Prefs.getInt(this, Prefs.KEY_POKE_MIN_DIST_CM, 32) + " "
+                + Prefs.getInt(this, Prefs.KEY_POKE_HOVER_CM, 9) + " "
+                + Prefs.getInt(this, Prefs.KEY_POKE_TOUCH_MM, 8));
     }
 
     private void enqueueCmd(String line) {
@@ -1441,7 +1468,7 @@ public class AuraService extends Service implements SensorEventListener {
             }
             notifyPanelListeners();
             notifyUi();
-        } else if (line.startsWith("VKB_STAT ")) {
+        } else if (line.startsWith("VKB_STAT ") || line.startsWith("POKE_STAT ") || line.startsWith("TILE_NEAR_OK ")) {
             notifyUi();
         } else if (line.startsWith("TILE_STAT ")) {
             String[] p = line.substring(10).trim().split("\\s+");

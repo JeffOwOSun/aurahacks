@@ -581,4 +581,14 @@
     <string name="curved_tiling_sub">Arrange open windows in a flush arc around your gaze; Mac display takes center hero</string>
     <string name="curved_tiling_launch_dock">Launch Floating Dock</string>
     <string name="curved_tiling_apply_now">Arrange now</string>
+
+    <!-- Near-Field 2-Finger Direct Poke & Pull-Near (PR #26) -->
+    <string name="poke_sec_title">Near-field 2-finger direct touch</string>
+    <string name="poke_en_title">Arm\'s-reach windows &amp; 2-finger poke</string>
+    <string name="poke_en_sub">Pull any window close to your hands for natural two-finger typing and touch</string>
+    <string name="poke_min_dist_title">Minimum pull distance</string>
+    <string name="poke_hover_title">Finger hover range</string>
+    <string name="poke_cm_fmt">%1$d cm</string>
+    <string name="poke_reload_note">Pull distance applies immediately; finger poke range takes effect after SpaceFlinger reloads or reboots.</string>
+    <string name="dock_btn_pull_near">Pull near</string>
 </resources>
