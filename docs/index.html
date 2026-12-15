@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AuraHacks — Open-Source Toolkit for XREAL Aura (Android XR)</title>
-  <meta name="description" content="Modular open-source toolkit for XREAL Aura (Android XR): Input v2 (3DoF Laser + HV-LRA Haptics), Native Zero-Brick USB-C DP-In 4K60 / 16:10 / Ultrawide / 90Hz, SpaceFlinger v3.1 Adaptive Curved Panels & Native Resize Handles, WiredMirror Zero-Software Optical Auto-Lock USB HID, PMIC Bypass Charging, 3-Layer Multi-Video Audio, and KernelSU Root." />
+  <title>AuraHacks v4.0 — Open-Source Toolkit for XREAL Aura (Android XR)</title>
+  <meta name="description" content="Zero-proprietary-blob, PC-free self-healing v4.0 toolkit for XREAL Aura (Android XR): 90 Hz Auto-Enforced Refresh Rate, Wired 4K60 / 16:10 / Ultrawide DP-In, SpaceFlinger v4.0 Curved 4K Panels &amp; Near-Field 2-Finger Poke, Larger Swype Keyboard, Minimal 3-Ring HUD v1.5, Zero-Software Mac/PC USB HID Control, and OTA Survival." />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -12,468 +12,446 @@
     <div class="brand">
       <span class="brand-dot"></span>
       <span>AuraHacks</span>
-      <span class="brand-tag">XREAL Aura · Android XR</span>
+      <span class="brand-tag">v4.0 · XREAL Aura · Android XR</span>
     </div>
     <nav class="top-links">
       <a href="https://github.com/JeffOwOSun/aurahacks/releases" target="_blank" rel="noopener">Releases</a>
+      <a href="https://github.com/JeffOwOSun/aurahacks/blob/main/docs/GETTING_STARTED.md" target="_blank" rel="noopener">Beginner Guide</a>
       <a href="https://github.com/JeffOwOSun/aurahacks" target="_blank" rel="noopener">GitHub</a>
       <a href="https://github.com/JeffOwOSun/aurahacks/discussions" target="_blank" rel="noopener">Discussions</a>
       <a href="https://github.com/JeffOwOSun/aurahacks/issues" target="_blank" rel="noopener">Issues</a>
-      <a href="https://github.com/JeffOwOSun/aurahacks/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">Contribute</a>
     </nav>
     <button id="menu-btn" class="menu-btn" type="button" aria-label="Toggle Menu">☰ Menu</button>
   </header>
 
   <div class="layout">
     <aside id="sidebar" class="sidebar">
-      <div class="nav-group">Start &amp; Distribution</div>
+      <div class="nav-group">Start Here</div>
       <a href="#overview" class="active">Overview</a>
-      <a href="#downloads">Downloads &amp; Quick Start</a>
+      <a href="#downloads">Pick Your Path &amp; Install</a>
       <a href="#screenshots">Screenshots &amp; Live UI</a>
 
-      <div class="nav-group">Module 1 · Input &amp; Controls</div>
-      <a href="#module-input">3DoF Laser, Pad &amp; HV-LRA</a>
-      <a href="#input-gestures">Hand Gestures &amp; Temple Keys</a>
+      <div class="nav-group">4 Modular Pillars</div>
+      <a href="#mod-hz">1. 90 Hz Refresh Rate</a>
+      <a href="#wired-dpin">2. Wired 4K60 / Ultrawide</a>
+      <a href="#wired-spaceflinger">3. Curved 4K &amp; Near Poke</a>
+      <a href="#module-input">4. Laser, Keyboard &amp; HUD</a>
+      <a href="#wired-hid">WiredMirror USB Control</a>
 
-      <div class="nav-group">Module 2 · Wired Display</div>
-      <a href="#wired-dpin">DP-In 4K60 / Ultrawide / 90Hz</a>
-      <a href="#wired-spaceflinger">SpaceFlinger v3.1 Curved &amp; 4K</a>
-      <a href="#wired-hid">WiredMirror USB HID Control</a>
-
-      <div class="nav-group">Module 3 · QoL &amp; Misc</div>
-      <a href="#qol-bypass">Hardware Bypass Charging</a>
-      <a href="#qol-hz">Global 60 / 72 / 90 Hz</a>
-      <a href="#qol-multivideo">3-Layer Multi-Video Audio</a>
-
-      <div class="nav-group">Horizontal Prerequisite</div>
-      <a href="#root-guide">KernelSU Root &amp; Auto-Start</a>
+      <div class="nav-group">Root &amp; System Updates</div>
+      <a href="#root-guide">Path 3 · One-Time Root</a>
+      <a href="#ota-guardian">PC-Free OTA Survival</a>
 
       <div class="nav-group">Help &amp; Safety</div>
-      <a href="#cables-faq">USB-C Cables &amp; FAQ</a>
-      <a href="#recovery">Emergency Recovery</a>
+      <a href="#cables-faq">Cables, Glossary &amp; FAQ</a>
+      <a href="#recovery">Undo, Uninstall &amp; Rescue</a>
     </aside>
 
     <main class="content">
-      <div class="hero" id="overview">
+      <section class="hero" id="overview">
         <h1>Unlock Your XREAL Aura Hardware</h1>
         <p>
-          Open-source, 100% reproducible, zero-proprietary-blob toolkit for the <strong>XREAL Aura + Android XR Compute Puck (<code>axrpuck</code>)</strong>,
-          cleanly organized into <strong>3 Functional Modules + 1 Horizontal Root Layer</strong>:
-          Input v2 (3DoF Absolute Laser + HV-LRA Haptics), Native 4-Lane DP-In (<code>4K60</code>, <code>3440×1440@90</code>, <code>2560×1600@60</code>) + SpaceFlinger v3.1 Curved 4K Panels &amp; Native Resize Handles + Zero-Software Optical Auto-Lock USB HID, and PMIC Bypass Charging / 90 Hz / Multi-Video QoL.
+          <strong>AuraHacks v4.0</strong> is an open-source, zero-proprietary-blob, <strong>PC-free self-healing</strong> toolkit for the <strong>XREAL Aura + Android XR Compute Puck (<code>axrpuck</code>)</strong>.
+          Unlock <strong>auto-enforced 90 Hz</strong>, native <strong>4K60 / 16:10 / Ultrawide Mac/PC wired display</strong>, <strong>curved 4K sharp panels</strong>, <strong>near-field 2-finger poking</strong>, a <strong>larger Swype keyboard</strong>, <strong>waist-origin 3DoF laser pointer</strong>, <strong>zero-software Mac/PC mouse control</strong>, and <strong>bilingual (EN / 简体中文) Android XR Native UI</strong>.
         </p>
         <div class="cta-row">
-          <a class="btn btn-primary" href="https://github.com/JeffOwOSun/aurahacks/releases" target="_blank" rel="noopener">📦 Download Release Bundle</a>
-          <a class="btn btn-secondary" href="#downloads">Quick Start Guide</a>
-          <a class="btn btn-secondary" href="#wired-dpin">Wired 4K60 &amp; Ultrawide</a>
-          <a class="btn btn-secondary" href="#root-guide">KernelSU Root Guide</a>
+          <a class="btn btn-primary" href="https://github.com/JeffOwOSun/aurahacks/releases" target="_blank" rel="noopener">📦 Download v4.0 Release</a>
+          <a class="btn btn-secondary" href="https://github.com/JeffOwOSun/aurahacks/blob/main/docs/GETTING_STARTED.md" target="_blank" rel="noopener">🧭 Beginner Step-by-Step Guide</a>
+          <a class="btn btn-secondary" href="#downloads">Quick Start</a>
+          <a class="btn btn-secondary" href="#recovery">🆘 Emergency Undo</a>
         </div>
-      </div>
+      </section>
 
       <section>
-        <h2>3 Functional Modules + 1 Horizontal Root Layer</h2>
+        <h2>Before You Start — 2 Essential Hardware Facts</h2>
+        <div class="callout callout-warn">
+          <strong>1. The USB-C cable in the XREAL Aura box is charge-only!</strong>
+          It cannot output Mac/PC video to WiredMirror. Use a <strong>DP Alt Mode / USB 3.2 Gen2 / USB4 / Thunderbolt 4 (100W/240W 5A)</strong> USB-C cable for wired 4K60/ultrawide display and reliable USB data.
+        </div>
+        <div class="callout callout-safe">
+          <strong>2. Zero Proprietary Blobs &amp; 100% Reversible:</strong>
+          AuraHacks never modifies <code>/system</code> or <code>/system_ext</code> partitions and never redistributes copyrighted vendor binaries. Every mod uses reversible KernelSU bind-mounts or userspace daemons with 1-step stock undo.
+        </div>
+      </section>
+
+      <section>
+        <h2>4 Decoupled Pillars (Plus 1 All-in-One Suite)</h2>
         <div class="grid">
           <div class="card">
-            <h4>1. Input &amp; Controls <span class="pill pill-green">No Root + Root</span></h4>
-            <p>Input v2 200 Hz 3DoF absolute laser pointer (+ 3D Vulkan beam &amp; optical FOV leash), Walk-Sleep, Z-axis force press + roll-zoom crown, PM8550B 233 Hz HV-LRA haptics, 5-level electrochromic temple HUD, and Mouse-Lock / strict 3D double-clap hand mute.</p>
+            <h4>1. 90 Hz Refresh Rate <span class="pill pill-blue">Root</span></h4>
+            <p>Unlocks global <code>60 / 72 / 90 Hz</code> + runs a <strong>3-second hardware watchdog</strong> that automatically fixes 72 Hz flicker drift after PIN unlock or SystemUI reload, while showing real hardware Hz in the UI.</p>
           </div>
           <div class="card">
-            <h4>2. Wired Display &amp; Spatial <span class="pill pill-blue">Root</span></h4>
-            <p>Zero-host-software USB-C DP-In (<code>2560×1600@60</code>, <code>3440×1440@90</code>, <code>4K60 + HiDPI</code>, <code>3840×1080@60</code>), SpaceFlinger v3.1 adaptive <code>0–150%</code> curved 4K panels + native curved resize handles, and WiredMirror USB HID with pure-Puck optical screen auto-lock.</p>
+            <h4>2. Wired Display (DP-In) <span class="pill pill-blue">Root</span></h4>
+            <p>4-lane HBR2 native USB-C monitor with <strong>zero host software</strong>: <code>2560×1600@60</code> (16:10 native), <code>3440×1440@90</code> (21:9), <code>3840×2160@60</code> (4K + 2× Retina HiDPI), <code>3840×1080@60</code> (32:9), and <code>1920×1200@90</code>.</p>
           </div>
           <div class="card">
-            <h4>3. Quality of Life &amp; Misc <span class="pill pill-amber">Partial / Root</span></h4>
-            <p>True Qualcomm PMIC hardware bypass charging (50–95% cap + 0.5A trickle), global <code>60/72/90 Hz</code> refresh unlock, and 3-layer simultaneous multi-video playback with mixed audio.</p>
+            <h4>3. Curved 4K &amp; Near Poke <span class="pill pill-blue">Root · 11 Hooks</span></h4>
+            <p>Adaptive <code>0–150%</code> curved panels with curved resize handles, <code>2×–4K</code> text supersampling, <strong>Top Collapsed Pill Direct Drag</strong>, and <strong>Near-Field 0.32 m</strong> arm's-reach unlock for 2-finger direct touch.</p>
           </div>
           <div class="card">
-            <h4>Horizontal: KernelSU Root <span class="pill pill-purple">Prerequisite</span></h4>
-            <p>Standalone platform layer (not tied to any single feature): reproducible Docker <code>boot-ksu-avb.img</code> + permanent <code>99_aurahacks.sh</code> auto-start unlocking full capabilities across all 3 modules.</p>
+            <h4>4. Spatial Input, VKB &amp; HUD <span class="pill pill-green">No Root + Root</span></h4>
+            <p>Waist-origin 3DoF pointer + Auto-Sleep, wrist-twist drag depth, 90 Hz touch-swipe, <strong>1.35× Larger Swype Keyboard</strong> (Root), <strong>Thumb-Tuck Direct-Poke laser auto-off</strong> (Root), 6DoF Double-Clap mute (Root), WiredMirror USB control (Root), <strong>Minimal 3-Ring HUD v1.5</strong>, Bypass Charging &amp; OTA Root Guard.</p>
           </div>
         </div>
       </section>
 
       <section id="downloads">
-        <h2>Downloads &amp; Quick Start</h2>
-        <div class="callout callout-info">
-          <strong>Why a Userspace Bundle instead of a standalone APK?</strong>
-          Installing <code>AuraHacks.apk</code> alone cannot hook the Puck's touchpad, temple buttons, HV-LRA haptics, or <code>uinput</code> cursor. Every <a href="https://github.com/JeffOwOSun/aurahacks/releases" target="_blank" rel="noopener">GitHub Release</a> ships a ready-to-run <strong><code>aurahacks-userspace-&lt;tag&gt;.zip</code></strong> containing <code>AuraHacks.apk</code>, the prebuilt ARM64 <code>aura_inputd</code> daemon, <code>99_aurahacks.sh</code>, <code>stop_daemon.sh</code>, and a zero-SDK 1-command installer (<code>install_prebuilt.sh</code>).
-        </div>
+        <h2>Pick Your Path &amp; Quick Install</h2>
+        <p>
+          New to Terminal, ADB, or rooting? Follow our complete zero-jargon <a href="https://github.com/JeffOwOSun/aurahacks/blob/main/docs/GETTING_STARTED.md" target="_blank" rel="noopener"><strong>Beginner Step-by-Step Setup Guide (<code>GETTING_STARTED.md</code>)</strong></a>.
+        </p>
 
-        <h3>Option A — Prebuilt Release Bundle (Recommended · Only <code>adb</code> Needed)</h3>
-        <p>Works out of the box on stock Android XR Puck (no Root, no Android SDK, no NDK). Automatically installs permanent KernelSU boot auto-start if your Puck is already rooted:</p>
-        <pre><code># 1. Download aurahacks-userspace-*.zip from https://github.com/JeffOwOSun/aurahacks/releases
-unzip aurahacks-userspace-*.zip
-cd aurahacks-userspace-*
-./install_prebuilt.sh</code></pre>
+        <div data-tab-group>
+          <div class="tabs">
+            <button class="tab-btn active" type="button" data-tab="path-1">Path 1 · No Root (2 Min)</button>
+            <button class="tab-btn" type="button" data-tab="path-2">Path 2 · Already Rooted (Zero PC)</button>
+            <button class="tab-btn" type="button" data-tab="path-3">Path 3 · First-Time Root (~15 Min)</button>
+            <button class="tab-btn" type="button" data-tab="path-dev">Build From Source</button>
+          </div>
 
-        <h3>Option B — Build &amp; Install from Source (Developers)</h3>
-        <pre><code>git clone https://github.com/JeffOwOSun/aurahacks.git
+          <div class="tab-panel active" data-panel="path-1">
+            <p>Try AuraHacks on a <strong>100% stock Puck</strong> without unlocking the bootloader or wiping data (only <code>adb</code> needed on your Mac/Windows/Linux computer):</p>
+            <ol>
+              <li>On your glasses: <strong>Settings → About device → tap Build number 7 times</strong> → <strong>Settings → System → Developer options → USB debugging ON</strong>.</li>
+              <li>Open <a href="https://github.com/JeffOwOSun/aurahacks/releases" target="_blank" rel="noopener">GitHub Releases</a>, expand <strong>Assets</strong>, and download ONLY <strong><code>aurahacks-userspace-v4.0.0.zip</code></strong> <em>(not <code>Source code</code> and not <code>AuraHacks-Suite-v4.zip</code>)</em>.</li>
+              <li>Plug your Puck's <strong>Host / Charging Port</strong> into your computer (put on the glasses and tap <strong>Allow</strong> on <em>"Allow USB debugging?"</em> if shown), then run in <strong>Terminal</strong> (Mac/Linux) or <strong>Git Bash</strong> (Windows — do not use PowerShell):</li>
+            </ol>
+            <pre><code>cd ~/Downloads &amp;&amp; ([ -d aurahacks-userspace-* ] || unzip -o aurahacks-userspace-*.zip) &amp;&amp; cd aurahacks-userspace-* &amp;&amp; bash install_prebuilt.sh</code></pre>
+            <p><em>Handles both Safari auto-unzip and Chrome <code>.zip</code> automatically, and auto-detects <code>~/Downloads/platform-tools/adb</code>! Unlocks Air Mouse / Pointer, Improved Touchpad &amp; Force-Press Right-Click, 3-Ring Minimal Temple HUD (5-level dimming), and Hand-Gesture Mute immediately. When it prints <code>Done!</code>, safely unplug the USB-C cable!</em></p>
+          </div>
+
+          <div class="tab-panel" data-panel="path-2">
+            <p>Already have <strong>KernelSU Root</strong>? Install everything directly on the glasses with <strong>zero computer required</strong>:</p>
+            <ol>
+              <li>Open <strong>Chrome</strong> on your glasses, visit <a href="https://github.com/JeffOwOSun/aurahacks/releases" target="_blank" rel="noopener">GitHub Releases</a>, expand <strong>Assets</strong>, and download <strong><code>AuraHacks-Suite-v4.zip</code></strong> <em>(never flash <code>aurahacks-userspace-*.zip</code> in KernelSU Manager!)</em>.</li>
+              <li>Open <strong>KernelSU Manager → Modules → Install</strong> → select <code>AuraHacks-Suite-v4.zip</code>.</li>
+              <li>Tap <strong>Reboot</strong>.</li>
+            </ol>
+            <p>On boot, the bundled ARM64 <code>aurahacks-patcher</code> automatically patches your device's own SpaceFlinger (20 hooks), 90 Hz refresh rate, and DP-In CamX files safely via bind-mount, installs <code>AuraHacks.apk</code> + <code>aura_inputd</code>, grants permissions, and adds Quick Settings tiles!</p>
+            <div class="callout callout-info">
+              <strong>Want only ONE feature instead of the full suite?</strong>
+              Pick any standalone zero-blob ZIP under <strong>Assets</strong> on <a href="https://github.com/JeffOwOSun/aurahacks/releases" target="_blank" rel="noopener">Releases</a>:
+              <code>aura-refresh-rate-v4.zip</code> · <code>aura-dpin-ultrawide-v4.zip</code> · <code>aura-curved-panels-v4.zip</code> · <code>aura-spatial-mouse-v4.zip</code>.
+            </div>
+          </div>
+
+          <div class="tab-panel" data-panel="path-3">
+            <p>Want <strong>90 Hz, 4K60/Ultrawide Wired Display, Curved 4K Panels, Larger Swype Keyboard, Mac/PC Mouse Control &amp; PC-Free OTA Survival</strong> on a stock Puck? Unlock KernelSU Root once via Docker Desktop (one-time factory reset), then flash <code>AuraHacks-Suite-v4.zip</code> — jump to <a href="#root-guide"><strong>Path 3 · One-Time Root Setup below</strong></a> or read <a href="https://github.com/JeffOwOSun/aurahacks/blob/main/docs/GETTING_STARTED.md#part-5--path-3-first-time-root--pc-free-v4-suite" target="_blank" rel="noopener"><strong>Part 5 of the Beginner Guide</strong></a>.</p>
+          </div>
+
+          <div class="tab-panel" data-panel="path-dev">
+            <p>For developers building from source (requires Android SDK <code>platform-35</code>, <code>build-tools</code>, <code>ndk r27</code>, JDK 17, and Python 3.9+):</p>
+            <pre><code>git clone https://github.com/JeffOwOSun/aurahacks.git
 cd aurahacks
-./build_and_install.sh</code></pre>
-
-        <div class="callout callout-safe">
-          <strong>Instant Safety Escape:</strong> Run <code>./stop_daemon.sh</code> at any time to immediately release all <code>EVIOCGRAB</code> hooks and restore stock touchpad, temple keys, and hand gestures.
-        </div>
-
-        <h3>How Each Module Is Distributed (Zero Proprietary Blobs)</h3>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th>Module</th><th>Distribution Channel</th><th>Requires Root?</th></tr>
-            </thead>
-            <tbody>
-              <tr><td><strong>App, Input Daemon &amp; QoL Controls</strong> (<code>AuraHacks.apk</code> + <code>aura_inputd</code> + <code>install_prebuilt.sh</code>)</td><td><a href="https://github.com/JeffOwOSun/aurahacks/releases" target="_blank" rel="noopener">GitHub Releases</a> (<code>aurahacks-userspace-*.zip</code>)</td><td><span class="pill pill-green">No Root</span> (auto-upgrades if rooted)</td></tr>
-              <tr><td><strong>Horizontal: KernelSU Root &amp; 60/72/90 Hz</strong> (<code>kernel_build/</code>)</td><td>Local Docker builder (zero redistributed boot images)</td><td><span class="pill pill-purple">Unlocks Root</span></td></tr>
-              <tr><td><strong>Wired Display: DP-In 4K60 / Ultrawide / 90 Hz</strong> (<code>dpin_ultrawide/</code>)</td><td>Local Python patcher extracting stock blobs from your Puck</td><td><span class="pill pill-blue">Root</span></td></tr>
-              <tr><td><strong>Wired Display: SpaceFlinger v3.1 Curved &amp; 4K</strong> (<code>spaceflinger_mods/</code>)</td><td>Local Python + NDK patcher binding <code>libspaceflinger_jni_vulkan.so</code></td><td><span class="pill pill-blue">Root</span></td></tr>
-            </tbody>
-          </table>
+./build_and_install.sh          # Compile &amp; deploy APK + ARM64 aura_inputd
+./suite/build_suite.sh          # Build AuraHacks-Suite-v4.zip + all 4 standalone ZIPs</code></pre>
+          </div>
         </div>
       </section>
 
       <section id="screenshots">
-        <h2>Screenshots &amp; Live XR UI</h2>
+        <h2>Screenshots &amp; Live Android XR UI (v1.5)</h2>
         <p>
-          Captured directly from an <strong>XREAL Aura Compute Puck (<code>axrpuck</code>)</strong> running Android XR 14 + AuraHacks + SpaceFlinger. Click any image to view full resolution.
+          Android XR Native Settings UI (Material 3 Spatial, full <strong>English &amp; 简体中文</strong> switching) and live overlays captured on <strong>XREAL Aura (<code>axrpuck</code>)</strong>. Click any screenshot to enlarge.
         </p>
         <div class="gallery">
-          <figure class="shot-card wide">
-            <a href="assets/aurahacks-hud-overview.png" target="_blank" rel="noopener">
-              <img src="assets/aurahacks-hud-overview.png" alt="AuraHacks Spatial Touchpad HUD and 3-Mode Temple HUD overlays" loading="lazy" />
+          <figure class="shot-card">
+            <a href="assets/ui-quick-toggles.jpg" target="_blank" rel="noopener">
+              <img src="assets/ui-quick-toggles.jpg" alt="AuraHacks Android XR Native UI Quick Toggles page in English" loading="lazy" />
             </a>
             <figcaption>
-              <strong>Live Spatial HUD Overlays — Temple 3-Mode HUD &amp; Lower-FOV Touchpad Overlay</strong>
-              Top floating bar shows real-time Brightness, bidirectional 5-level Electrochromic Dimming (<code>1/5 · 10%</code> synced with SystemUI), and Volume; lower-FOV translucent touchpad HUD displays finger position, Z-pressure ring, and edge palm-rejection rim.
+              <strong>Quick Toggles &amp; Live Hardware Status (EN)</strong>
+              One-tap controls for 90 Hz (live hardware verified), Curved Screen, Air Mouse, Auto-Sleep, Hand Mute, WiredMirror USB Control, Bypass Charging, Multi-Video Audio, and Larger Keyboard.
+            </figcaption>
+          </figure>
+
+          <figure class="shot-card">
+            <a href="assets/ui-curved-zh.jpg" target="_blank" rel="noopener">
+              <img src="assets/ui-curved-zh.jpg" alt="AuraHacks Curved Panels and 4K Sharpness page in Chinese" loading="lazy" />
+            </a>
+            <figcaption>
+              <strong>Curved Panels &amp; 4K Sharpness (简体中文)</strong>
+              Interactive concave wrap preview, <code>0–150%</code> curvature strength, <code>1.0×–3.0×</code> (4K) text sharpness preview, and per-app curvature overrides with real app icons.
+            </figcaption>
+          </figure>
+
+          <figure class="shot-card">
+            <a href="assets/ui-pointer-vkb.jpg" target="_blank" rel="noopener">
+              <img src="assets/ui-pointer-vkb.jpg" alt="AuraHacks Spatial Pointer, Virtual Keyboard and 2-Finger Direct Poke settings" loading="lazy" />
+            </a>
+            <figcaption>
+              <strong>Spatial Pointer, Larger Swype Keyboard &amp; 2-Finger Poke</strong>
+              Configure 3DoF laser sensitivity, wrist-twist drag depth, <code>1.35×</code> larger/higher Gboard Swype keyboard, near-field <code>0.32 m</code> arm's-reach unlock, and double-clap hand mute.
+            </figcaption>
+          </figure>
+
+          <figure class="shot-card">
+            <a href="assets/ui-system-ota.jpg" target="_blank" rel="noopener">
+              <img src="assets/ui-system-ota.jpg" alt="AuraHacks System Modules, Language Switcher and OTA Root Guard" loading="lazy" />
+            </a>
+            <figcaption>
+              <strong>System Modules, Bilingual Switcher &amp; OTA Root Guard</strong>
+              Inspect live v4 module health, switch English / 简体中文 live via Android 14 <code>LocaleManager</code>, and preserve KernelSU root before official OTA updates with one tap.
+            </figcaption>
+          </figure>
+
+          <figure class="shot-card">
+            <a href="assets/aurahacks-hud-overview.png" target="_blank" rel="noopener">
+              <img src="assets/aurahacks-hud-overview.png" alt="Live Spatial Touchpad HUD and Temple HUD overlays on glasses" loading="lazy" />
+            </a>
+            <figcaption>
+              <strong>Live Spatial Touchpad &amp; Temple Overlays</strong>
+              Head-following translucent HUD for brightness, 5-level electrochromic dimming, volume, and touchpad finger/pressure feedback.
             </figcaption>
           </figure>
 
           <figure class="shot-card">
             <a href="assets/curved-panel-sheet.png" target="_blank" rel="noopener">
-              <img src="assets/curved-panel-sheet.png" alt="Floating frosted-glass SpaceFlinger Curved Panel and 4K Supersampling sheet" loading="lazy" />
+              <img src="assets/curved-panel-sheet.png" alt="Draggable floating Curved Panel Quick Settings overlay" loading="lazy" />
             </a>
             <figcaption>
-              <strong>Quick Settings Floating Sheet: Adaptive Curvature &amp; 4K Supersampling</strong>
-              Opened directly from the Android XR Quick Settings <code>曲面与锐度</code> tile—tune <code>0–150%</code> wrap strength, aspect filter, per-window overrides (<code>Auto / Force Flat / Custom</code>), and <code>1.0×–3.0×</code> (4096 px) supersampling live with zero restarts.
-            </figcaption>
-          </figure>
-
-          <figure class="shot-card">
-            <a href="assets/temple-3mode-hud.png" target="_blank" rel="noopener">
-              <img src="assets/temple-3mode-hud.png" alt="Close-up of XREAL 3-Mode Temple HUD showing Brightness 80%, Electrochromic Dimming 1/5 10%, and Volume 53%" loading="lazy" />
-            </a>
-            <figcaption>
-              <strong>Bidirectional 5-Level Electrochromic Temple HUD</strong>
-              Short-press the small temple key to cycle <code>Brightness | Electrochromic Dimming | Volume</code>, then use <code>+/-</code> for smooth bidirectional stepping (<code>10% ↔ 30% ↔ 50% ↔ 70% ↔ 90%</code>) synced 1:1 with SystemUI Quick Settings.
+              <strong>Movable Quick Settings Floating Sheet</strong>
+              Drag freely out of the center of your vision (persists position; double-tap header to re-center) to adjust curve &amp; sharpness without leaving your apps.
             </figcaption>
           </figure>
         </div>
       </section>
 
-      <section id="module-input">
-        <h2>Module 1 · Input v2 — 3DoF Laser Pointer, Z-Force Pad &amp; HV-LRA Haptics</h2>
+      <section id="mod-hz">
+        <h2>Pillar 1 · Global 60 / 72 / 90 Hz Unlock + Hardware Watchdog</h2>
         <p>
-          Core input enhancements work immediately <strong>without root</strong> via the <a href="#downloads">Userspace Release Bundle</a> and live under <strong>模块一 · 输入与交互</strong>. KernelSU Root automatically adds 233 Hz PM8550B HV-LRA hardware haptics, 3D Vulkan laser beam rendering, and optical FOV soft-leash clamping.
+          Eliminates 60/72 Hz OLED flicker across Android XR. On-device <code>aurahacks-patcher</code> patches <code>surfaceflinger</code>, <code>libsurfaceflinger.so</code>, and <code>runtime_policy_config.json</code> via clean bind-mounts:
+        </p>
+        <ul>
+          <li><strong>Auto-Enforcing 3s Watchdog</strong>: Stock Android XR reverts <code>XREAL 1 Ultra</code> to <code>defaultModeId=2</code> (<code>72 Hz</code>) after PIN unlock or SystemUI restarts. <code>aura_inputd</code> continuously monitors the real hardware <code>renderFrameRate</code> and automatically re-locks <code>90 Hz</code> (including a reset nudge if CPM caches a stale value).</li>
+          <li><strong>Honest Live Hardware Readout</strong>: The AuraHacks UI reports actual live hardware Hz (with an amber warning badge if hardware ever drifts from your target).</li>
+        </ul>
+        <pre><code># Verify live hardware refresh rate anytime (Root only):
+adb shell 'su -c "xr-hz status"'</code></pre>
+      </section>
+
+      <section id="wired-dpin">
+        <h2>Pillar 2 · Wired Display — Native DP-In 4K60, 16:10, Ultrawide &amp; 90 Hz</h2>
+        <p>
+          Plug any Mac, Windows PC, Steam Deck, or locked-down corporate laptop into the Puck's Host USB-C port with <strong>zero host software</strong>. Unlocks 4-lane HBR2 (<code>720 MHz</code>) and 6-mode CamX directly inside stock <code>WiredMirrorGen3</code> with native DP-In audio.
         </p>
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>Gesture / Control</th><th>Action</th></tr>
+              <tr><th>EDID Mode (Preset C Default)</th><th>Aspect</th><th>Pixel Clock (&lt;600 MHz)</th><th>CamX RDI (2× YUV422)</th></tr>
             </thead>
             <tbody>
-              <tr><td><strong>3DoF Absolute Wrist Pointing</strong></td><td>Gravity-locked 200 Hz <code>GameRotationVector</code> 1:1 laser pointer (zero drift; + 3D Vulkan beam &amp; optical FOV edge leash with SpaceFlinger v3.1)</td></tr>
-              <tr><td><strong>Puck Hanging Vertical (&gt;55°) or in Pocket</strong></td><td><strong>Walk-Sleep Auto-Lock</strong>: locks both Air Mouse &amp; touchpad after 0.3s; lift level to wake &amp; recenter automatically</td></tr>
-              <tr><td><strong>Flip Puck face-down (~0.2s) → face-up</strong></td><td><strong>Flip-to-Pause / Resume</strong> Air Mouse (touchpad stays active)</td></tr>
-              <tr><td><strong>Full-Pad Single-Finger Slide (Input v2)</strong></td><td>Smooth 2D kinetic inertia scrolling across the whole touchpad (with HV-LRA ratchet ticks)</td></tr>
-              <tr><td><strong>Light Tap / Double-Tap &amp; Hold</strong></td><td>Left Click / Drag (with crisp HV-LRA feedback)</td></tr>
-              <tr><td><strong>IQS9150 Z-Axis Firm Press (1× / 2×)</strong></td><td>Single firm press release = <strong>Right Click</strong> (freezes cursor on press); Double firm press = <strong>1-Frame Recenter</strong></td></tr>
-              <tr><td><strong>Firm Press + Twist Wrist</strong></td><td><strong>Ratchet Roll-Zoom Crown</strong> (<code>Ctrl + Wheel</code>) for zooming web pages &amp; desktop smoothly</td></tr>
-              <tr><td><strong>Handedness-Aware Outer Red Rim</strong></td><td>Asymmetric edge palm-rejection deadzone (wider on thumb/thenar side, full reach on opposite side)</td></tr>
+              <tr><td><strong>2560×1600 @ 60 Hz</strong> (Preferred)</td><td>16:10 native</td><td>268.50 MHz (CVT-RB)</td><td><code>5120×1600</code></td></tr>
+              <tr><td><strong>1920×1200 @ 90 / 60 Hz</strong></td><td>16:10</td><td>233.66 / 154.00 MHz</td><td><code>3840×1200</code></td></tr>
+              <tr><td><strong>3440×1440 @ 90 / 60 Hz</strong></td><td>21:9 ultrawide</td><td>487.00 / 319.90 MHz</td><td><code>6880×1440</code></td></tr>
+              <tr><td><strong>3840×2160 @ 60 / 30 Hz</strong> (+ <code>1920×1080</code> 2× HiDPI)</td><td>16:9 4K</td><td>533.25 / 262.75 MHz</td><td><code>7680×2160</code></td></tr>
+              <tr><td><strong>3840×1080 @ 60 Hz</strong></td><td>32:9 super-ultrawide</td><td>266.64 MHz (CVT-RB)</td><td><code>7680×1080</code></td></tr>
+              <tr><td><strong>1920×1080 @ 90 / 60 Hz</strong></td><td>16:9</td><td>210.60 / 148.50 MHz</td><td><code>3840×1080</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <h3>One-Time EDID Flash (Mac/PC Cable Must Be Unplugged!)</h3>
+        <p>After rebooting with <code>AuraHacks-Suite-v4.zip</code>, <strong>unplug the Mac↔Puck USB-C cable</strong> (keep glasses connected), open <strong>AuraHacks → Wired display</strong> (<code>有线显示</code>), tap <strong>Enhanced EDID (Recommended)</strong> (<code>增强 EDID（推荐）</code>) → <strong>Switch now</strong> (<code>确认切换</code>), and wait <strong>~5–10 seconds</strong>. *(Using standalone <code>aura-dpin-ultrawide-v4.zip</code>? Run over Wireless ADB instead:)*</p>
+        <pre><code>adb -s &lt;wireless-ip:port&gt; shell 'su -c "dpin-edid flash-uw"'</code></pre>
+        <p>Plug your video-capable USB-C cable back in and pick any resolution in macOS <strong>System Settings → Displays → Show all resolutions</strong>, or use our optional zero-install Mac CLI:</p>
+        <pre><code>./tools/aura-display 16:10      # 2560×1600 @ 60Hz (matches glasses aspect ratio)
+./tools/aura-display 21:9-90    # 3440×1440 @ 90Hz ultrawide
+./tools/aura-display 4k-hidpi   # 1920×1080 2x Retina (4K backing)
+./tools/aura-display 32:9       # 3840×1080 @ 60Hz super-ultrawide</code></pre>
+      </section>
+
+      <section id="wired-spaceflinger">
+        <h2>Pillar 3 · SpaceFlinger v4.0 — Curved 4K Panels, Top-Pill Drag &amp; Near-Field Poke</h2>
+        <p>
+          Powered by an on-device pure-C ARM64 Position-Independent Code (PIC) ELF relocator (<strong>20 hooks, 58 trampolines, 16 ABI checks</strong>, automatic fail-closed fallback per plugin):
+        </p>
+        <ul>
+          <li><strong>Adaptive Curvature (<code>0–150%</code>) &amp; Native Curved Resize Handles</strong>: Curves both panel meshes and Google's <code>HighlightVisual</code> resize handles + <code>CurvedQuadCollider</code> in lockstep with zero 6DoF head-movement stutter.</li>
+          <li><strong>2×–4K Precomposition Supersampling</strong>: Lifts Home Space 2D resampling up to <code>4096×4096</code> so 4K/ultrawide screens and small code fonts stay crisp up close.</li>
+          <li><strong>Top Collapsed Pill Direct Drag</strong>: Simply grab and drag the small pill at the top of any window to move it smoothly (no hunting for the tiny bottom bar!). Quick tap still expands the pill menu normally.</li>
+          <li><strong>Near-Field 0.32 m Unlock &amp; 2-Finger Direct Poke</strong>: Lowers Android XR's <code>0.75 m</code> window floor down to <strong><code>0.32 m</code></strong> and tunes AXRIF hand-poke hover/touch ranges so you can pull windows within arm's reach and poke buttons or type directly with 2 index fingers.</li>
+        </ul>
+      </section>
+
+      <section id="module-input">
+        <h2>Pillar 4 · Spatial Pointer, Larger Swype Keyboard, Gestures &amp; HUD v1.5</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Gesture / Feature</th><th>What It Does</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>3DoF Waist-Origin Laser + Optical FOV Leash</strong></td><td>Absolute 200 Hz pointing from natural waist height with a fading 3D beam (<code>&gt;=35 cm</code> screen gap), One-Euro smoothing, and 2D edge-overshoot auto-calibration.</td></tr>
+              <tr><td><strong>Auto-Sleep on Rest (+ Opt-in Vertical Pocket Lock)</strong></td><td>Automatically pauses Air Mouse when the Puck sits idle on a desk so it never steals hand gestures. Optional <strong>Vertical &amp; pocket auto-lock</strong> (&gt;55°) is available under <em>Pointer &amp; touch → Advanced pointing</em>.</td></tr>
+              <tr><td><strong>Right-Click &amp; Force-Press Wrist Zoom</strong></td><td><strong>Firm press</strong>, <strong>2-finger tap</strong>, or <strong>stationary long-press</strong> triggers right-click; hold firm press and twist wrist to zoom web pages or desktop.</td></tr>
+              <tr><td><strong>Wrist-Twist Window Drag Distance</strong></td><td>Twist your wrist left/right while dragging any window to push it farther away or pull it closer smoothly.</td></tr>
+              <tr><td><strong>90 Hz Direct Touch-Swipe Scrolling</strong></td><td>Slide your finger directly on the Puck touchpad for native touchscreen scrolling with smooth inertia.</td></tr>
+              <tr><td><strong>Larger / Higher Virtual Keyboard + Gboard Swype</strong></td><td>Automatically scales the Virtual Keyboard to <strong><code>1.35×</code></strong>, lifts it <code>+10 cm</code>, pulls it <code>8 cm</code> closer, and enables smooth Gboard glide/Swype typing!</td></tr>
+              <tr><td><strong>Thumb-Tucked Direct-Poke Laser Auto-Off</strong></td><td>Extend your index finger with your <strong>thumb tucked inward</strong> to poke near windows — AuraHacks automatically turns OFF that hand's distracting far-field laser while keeping 2-finger Direct Poke 100% active. Open your thumb to pinch far windows and the laser returns!</td></tr>
+              <tr><td><strong>26-Joint 6DoF Double-Clap Hand Mute</strong></td><td>Clap flat palms twice vertically (<code>~0.3–0.8 s</code> apart) to mute/unmute hand tracking from anywhere — with a soft haptic tick on Clap 1 so you always know Clap 1 registered even while muted!</td></tr>
+              <tr><td><strong>Minimal 3-Ring Circular Temple HUD (v1.5)</strong></td><td>Short-press the small temple key to pop forward Brightness, 5-level Electrochromic Dimming (<code>10–90%</code>), or Volume rings; step bidirectionally with <code>+/-</code> (long-press 1s = Recenter).</td></tr>
+              <tr><td><strong>Hardware Bypass Charging &amp; Multi-Video Audio</strong></td><td>Qualcomm PMIC charge cap (<code>50–95%</code> + 0.5A cool trickle) + 3-layer multi-audio focus so 2+ Chrome windows + YouTube + WiredMirror play simultaneously.</td></tr>
             </tbody>
           </table>
         </div>
       </section>
 
-      <section id="input-gestures">
-        <h2>Module 1 · Hand-Gesture Kill-Switch &amp; 5-Level Temple HUD</h2>
-        <div class="grid">
-          <div class="card">
-            <h4>Hand-Gesture Kill-Switch <span class="pill pill-amber">No Root / Root Full</span></h4>
-            <p><strong>No Root:</strong> Mouse-Lock keepalive prevents Android XR from reverting to hand tracking after 5–8s without falling back to head-gaze cursor (also available as the <code>手势开关</code> QS tile).<br /><br /><strong>Root + SpaceFlinger v3.1:</strong> Strict two-hand <strong>3D Double-Clap (v2.3)</strong> anywhere in space cleanly mutes/unmutes hand rays, pinch, 3D wireframe glow, and palm Home/Back icons with a floating XR HUD Toast.</p>
-          </div>
-          <div class="card">
-            <h4>XREAL 3-Mode Temple HUD <span class="pill pill-green">No Root</span></h4>
-            <p>Short-press the small temple key to cycle <code>Brightness | 5-Level Dimming | Volume</code>, then press <code>+/-</code> to step <strong>both directions</strong> (<code>10% ↔ 30% ↔ 50% ↔ 70% ↔ 90%</code>) synced 1:1 with SystemUI Quick Settings. Long-press preserves native Recenter.</p>
-          </div>
-        </div>
-      </section>
-
-      <section id="wired-dpin">
-        <h2>Module 2 · Wired Display — Native DP-In 4K60, 16:10, Ultrawide &amp; 90 Hz</h2>
-        <p>
-          Plug any Mac, Windows laptop, Steam Deck, or corporate computer directly into the Puck's USB-C port with <strong>zero software installed on the host</strong>—macOS <strong>System Settings → Displays → Show all resolutions</strong> immediately exposes native <code>16:10</code>, <code>21:9</code>, <code>32:9</code>, <code>4K60 + HiDPI</code>, and <code>90 Hz</code> modes directly in stock <code>WiredMirrorGen3</code> with native DP-In audio. Requires <a href="#root-guide">KernelSU Root</a>.
-        </p>
-
-        <div class="callout callout-safe">
-          <strong>Disassembly-Verified 100% Unbrickable:</strong> Reverse-engineering <code>lontium-lt7911uxc.ko</code>, <code>dpin_cci_util.ko</code>, and 14,053 8051 firmware instructions proved flashing runs via LT7911UXC's silicon I2C-to-SPI bridge (<code>FF=E0, EE=01</code>) with host-controlled power/reset GPIOs—zero dependency on running 8051 firmware. HDCP keys at <code>0x050000</code> are never erased, the driver performs CRC-8 + full <code>bcmp</code> readback verify, and <code>echo 2 &gt; firmware_upgrade</code> recovers even a blank flash. The KernelSU module bind-mounts the expanded 6-mode CamX <code>sensormodule</code> (recomputed <code>ParserCRC64</code>), <code>camxoverridesettings.txt</code> (<code>maxRAWSizes=8</code>), and <code>com.qti.chiusecaseselector.so</code> (<code>maxWidth=8192</code>) with zero system-partition edits.
-        </div>
-
-        <div data-tab-group>
-          <div class="tabs">
-            <button class="tab-btn active" type="button" data-tab="preset-c">Preset C (Default v2.0.1: 4-Lane HBR2 · 4K60 + 16:10 + 3440×1440@90)</button>
-            <button class="tab-btn" type="button" data-tab="preset-b">Preset B (2-Lane Safe: 3440×1440@60 + 32:9 + 1080p90)</button>
-            <button class="tab-btn" type="button" data-tab="preset-a">Preset A (2-Lane 1:1 Tall: 2560×1080@60 + 32:9 + 1080p90)</button>
-          </div>
-
-          <div class="tab-panel active" data-panel="preset-c">
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr><th>EDID Mode</th><th>Aspect</th><th>Pixel Clock (&lt;600 MHz)</th><th>CamX RDI (2× YUV422)</th><th>MIPI Rate</th></tr>
-                </thead>
-                <tbody>
-                  <tr><td><strong>2560×1600 @ 60 Hz</strong> (Preferred)</td><td>16:10</td><td>268.50 MHz (CVT-RB)</td><td><code>5120×1600</code> (Mode 4)</td><td>1154 Mbps/ln</td></tr>
-                  <tr><td><strong>1920×1200 @ 90 / 60 Hz</strong></td><td>16:10</td><td>233.66 / 154.00 MHz</td><td><code>3840×1200</code> (Mode 3)</td><td>1015 Mbps/ln</td></tr>
-                  <tr><td><strong>3440×1440 @ 90 / 60 Hz</strong></td><td>21:9</td><td>487.00 / 319.90 MHz</td><td><code>6880×1440</code> (Mode 1)</td><td>2028 Mbps/ln</td></tr>
-                  <tr><td><strong>3840×2160 @ 60 / 30 Hz</strong> (+ <code>1920×1080</code> HiDPI)</td><td>16:9 4K</td><td>533.25 / 262.75 MHz</td><td><code>7680×2160</code> (Mode 5)</td><td>2213 Mbps/ln</td></tr>
-                  <tr><td><strong>3840×1080 @ 60 Hz</strong></td><td>32:9</td><td>266.64 MHz (CVT-RB)</td><td><code>7680×1080</code> (Mode 2)</td><td>1147 Mbps/ln</td></tr>
-                  <tr><td><strong>1920×1080 @ 90 / 60 Hz</strong></td><td>16:9</td><td>210.60 / 148.50 MHz</td><td><code>3840×1080</code> (Mode 0)</td><td>922 Mbps/ln</td></tr>
-                </tbody>
-              </table>
-            </div>
-            <pre><code>cd dpin_ultrawide
-python3 build_dpin_ultrawide.py --pull --preset C --install
-adb reboot</code></pre>
-          </div>
-
-          <div class="tab-panel" data-panel="preset-b">
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr><th>EDID Mode</th><th>Timing</th><th>Pixel Clock / DP Link</th><th>CamX RDI (2× YUV422)</th><th>MIPI Rate</th></tr>
-                </thead>
-                <tbody>
-                  <tr><td><strong>3440×1440 @ 60 Hz</strong> (Preferred)</td><td>CVT-RB v1 (3600×1481)</td><td>319.90 MHz (88.9%)</td><td><code>6880×1440</code> (Mode 1)</td><td>1360 Mbps/ln</td></tr>
-                  <tr><td><strong>3840×1080 @ 60 Hz</strong> (32:9)</td><td>CVT-RB v1 (4000×1111)</td><td>266.64 MHz (74.1%)</td><td><code>7680×1080</code> (Mode 2)</td><td>1147 Mbps/ln</td></tr>
-                  <tr><td><strong>1920×1080 @ 90 Hz</strong></td><td>CVT-RB (2080×1125)</td><td>210.60 MHz (58.5%)</td><td><code>3840×1080</code> (Mode 0)</td><td>922 Mbps/ln</td></tr>
-                  <tr><td>1920×1080 @ 72 / 60 Hz</td><td>Stock CEA-861</td><td>178.2 / 148.5 MHz</td><td><code>3840×1080</code> (Mode 0)</td><td>793 / 674 Mbps/ln</td></tr>
-                </tbody>
-              </table>
-            </div>
-            <pre><code>cd dpin_ultrawide
-python3 build_dpin_ultrawide.py --pull --preset B --install
-adb reboot</code></pre>
-          </div>
-
-          <div class="tab-panel" data-panel="preset-a">
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr><th>EDID Mode</th><th>Timing</th><th>Pixel Clock / DP Link</th><th>CamX RDI (2× YUV422)</th><th>MIPI Rate</th></tr>
-                </thead>
-                <tbody>
-                  <tr><td><strong>2560×1080 @ 60 Hz</strong> (Preferred)</td><td>CVT-RB v1 (2720×1111)</td><td>181.27 MHz (50.4%)</td><td><code>5120×1080</code> (Mode 1)</td><td>805 Mbps/ln</td></tr>
-                  <tr><td><strong>3840×1080 @ 60 Hz</strong> (32:9)</td><td>CVT-RB v1 (4000×1111)</td><td>266.64 MHz (74.1%)</td><td><code>7680×1080</code> (Mode 2)</td><td>1147 Mbps/ln</td></tr>
-                  <tr><td><strong>1920×1080 @ 90 Hz</strong></td><td>CVT-RB (2080×1125)</td><td>210.60 MHz (58.5%)</td><td><code>3840×1080</code> (Mode 0)</td><td>922 Mbps/ln</td></tr>
-                  <tr><td>1920×1080 @ 72 / 60 Hz</td><td>Stock CEA-861</td><td>178.2 / 148.5 MHz</td><td><code>3840×1080</code> (Mode 0)</td><td>793 / 674 Mbps/ln</td></tr>
-                </tbody>
-              </table>
-            </div>
-            <pre><code>cd dpin_ultrawide
-python3 build_dpin_ultrawide.py --pull --preset A --install
-adb reboot</code></pre>
-          </div>
-        </div>
-
-        <h3>Flash LT7911UXC Firmware Over Wireless ADB</h3>
-        <p>
-          The kernel driver prevents SPI flashing while a DP host cable is attached. Pair Wireless Debugging once, <strong>unplug the Puck↔Host USB-C cable</strong> (leave glasses plugged in), and run:
-        </p>
-        <pre><code>adb -s &lt;wireless-serial&gt; shell 'su -c "dpin-edid flash-uw"'</code></pre>
-        <p>Look for <code>firmware upgrade succeeded</code>, <code>firmware version correct: 0x4020100</code>, and untouched HDCP bytes. Plug in a video-capable USB-C cable and switch resolutions either in macOS <strong>System Settings → Displays</strong> or via the optional zero-install macOS helper:</p>
-        <pre><code>./tools/aura-display list       # Inspect active AXR Puck UW modes
-./tools/aura-display 16:10      # 2560x1600 @ 60Hz (native Aura 16:10)
-./tools/aura-display 21:9-90    # 3440x1440 @ 90Hz
-./tools/aura-display 4k-hidpi   # 1920x1080 2x Retina (3840x2160 backing)
-./tools/aura-display 32:9       # 3840x1080 @ 60Hz super-ultrawide</code></pre>
-      </section>
-
-      <section id="wired-spaceflinger">
-        <h2>Module 2 · SpaceFlinger v3.1 — Adaptive Curved Panels, Native Handles &amp; 4K Supersampling</h2>
-        <p>
-          Zero-brick KernelSU bind-mount module (<code>xreal_spaceflinger_mods</code>, <strong>13 ARM64 hooks</strong> on <code>/system_ext/lib64/libspaceflinger_jni_vulkan.so</code>) that makes your curved ultrawide/4K wired monitor and all Home Space 2D apps sharp and immersive:
-        </p>
-        <ul>
-          <li><strong>Panel-Anchored Adaptive Curvature &amp; Native Curved Resize Handles (<code>0–150%</code>)</strong>: Computes eye-centered cylindrical radius (<code>R<sub>world</sub> ≈ D / strength</code>) with smoothstep width fade-in, <code>135°</code> max wrap clamp, and bit-exact <code>PanelRenderer</code> ↔ <code>PanelCollider</code> ↔ <code>HighlightVisual</code> synchronization. Hook 13 drives Google's built-in <code>HighlightVisual::SetCurvatureRadiusMeters</code> so all 4 resize corner handles and <code>CurvedQuadCollider</code> curve seamlessly with the window (zero flat-handle occlusion), while panel-anchored caching guarantees <strong>zero Vulkan mesh rebuilds during 6DoF head Z-translation</strong>.</li>
-          <li><strong>Per-Window Overrides + SystemUI Quick Settings Sheet</strong>: Open the <code>曲面与锐度</code> tile in Android XR Quick Settings (or <strong>AuraHacks → 有线大屏增强 → 空间曲面与 4K 超采样</strong>) to tune wrap strength, aspect filter (<code>21:9+ / 16:10+ / All</code>), per-window rules (<code>Auto / Force Flat / Custom %</code>), and supersampling live without restarting SystemUI.</li>
-          <li><strong>2×–4K Panel Precomposition Supersampling</strong>: Lifts Home Space 2D offscreen resampling up to <code>4096×4096</code> so ultrawide <code>3440×1440</code>, <code>4K</code>, and small code editor fonts stay razor-sharp even up close.</li>
-          <li><strong>3D Vulkan Laser Beam, Optical FOV Soft Leash &amp; Strict 3D Double-Clap</strong>: Renders a live 3D beam from virtual Puck hand pose to hit panel, discards cursor overshoot cleanly at the lens FOV edge, and supports strict two-hand 3D double-clap mute/unmute with floating XR HUD Toast.</li>
-        </ul>
-        <pre><code>cd spaceflinger_mods
-python3 build_spaceflinger_mods.py --pull --install
-adb reboot
-
-# Tune live anytime (no SystemUI restart required):
-adb shell 'su -c "xr-panel status"'
-adb shell 'su -c "xr-panel strength 100"'      # 0..150% (100 = equidistant R≈D)
-adb shell 'su -c "xr-panel supersample 2.0"'   # 1.0..3.0x (clamped 4096px)
-adb shell 'su -c "xr-panel aspect all"'        # uw | 16:10 | all
-adb shell 'su -c "xr-panel override com.xreal.aurahacks flat"'
-adb shell 'su -c "xr-panel hand off"'          # Or double-clap both hands in 3D space!</code></pre>
-      </section>
-
       <section id="wired-hid">
-        <h2>Module 2 · WiredMirror Native USB HID Desktop Control</h2>
+        <h2>WiredMirror Native USB HID Control (Zero Host Software)</h2>
         <p>
-          Control your connected Mac, Windows, Linux, or locked-down corporate laptop <strong>simply by looking at the curved <code>WiredMirrorGen3</code> window and air-tapping (or clicking/scrolling with the Puck)</strong>—with <strong>zero host software installed</strong>.
+          Reuses your existing DP-In USB-C cable to control your Mac, Windows, or Linux computer by clicking with Air Mouse or air-tapping directly inside <code>WiredMirrorGen3</code>:
         </p>
         <ul>
-          <li><strong>Reuses the Same DP-In USB-C Cable</strong>: Attaches a composite USB HID gadget (<code>hid.usb0</code>, built into stock Puck kernel via <code>CONFIG_USB_F_HID=y</code>) exposing both an <strong>Absolute Pointer</strong> (Report ID 1, pixel-accurate tap-where-you-point) and a <strong>Relative Mouse</strong> (Report ID 2, multi-monitor sweep) with 5 buttons + vertical &amp; horizontal scroll wheels.</li>
-          <li><strong>Curved-Panel-Exact SpaceFlinger Forwarding (Hooks 9 &amp; 10)</strong>: Intercepts <code>InputFlingerProxy::addPointer</code> in <code>libspaceflinger_jni_vulkan.so</code>; whenever hand raycast or Puck mouse targets <code>WiredMirrorGen3</code>'s exact <code>taskId</code>, forwards curved-raycast coordinates over loopback UDP to <code>aura_inputd</code>. Caption bars and other XR windows stay 100% local to Android XR.</li>
-          <li><strong>Zero-Latency Safety</strong>: Includes a 160 ms stuck-button release watchdog and is toggled <strong>OFF by default</strong> in <strong>AuraHacks → 有线大屏增强 → 有线投屏直控电脑</strong> so it never interrupts ADB until you enable it.</li>
+          <li><strong>Automatic Duplicate Cursor Hide</strong>: Whenever hovering the WiredMirror content area, SpaceFlinger automatically hides Android's static hand cursor so you only see your Mac/PC's native cursor (and restores Android's cursor instantly on resize corners, caption bars, or other apps).</li>
+          <li><strong>Pure-Puck Optical Screen Auto-Lock</strong>: Runs a ~1 s video-immune scan directly on the Puck so clicks map cleanly to the exact display shown in WiredMirror — even across multi-monitor setups (tap <strong>Relock screen</strong> if you rearrange monitors).</li>
+          <li><strong>First-Time Mac Prompt</strong>: Turn ON <strong>AuraHacks → Wired display → Control computer from glasses</strong> and click <strong>Allow</strong> once on macOS's <em>"Allow accessory to connect?"</em> dialog.</li>
         </ul>
-        <div class="callout callout-info">
-          <strong>Zero-Software Multi-Monitor Optical Auto-Lock &amp; Apple Silicon Prompt:</strong> On Apple Silicon Macs, the first time you toggle WiredMirror USB HID ON, macOS displays its standard <em>"Allow accessory to connect?"</em> dialog—click <strong>Allow</strong> once. Once active, <code>aura_inputd</code> automatically runs a ~0.8 s 3-frame optical cursor scan directly on the Puck (video-immune, zero host software) to lock <code>0..1</code> strictly onto <strong>the exact display shown in <code>WiredMirrorGen3</code></strong>—even across extended multi-monitor desktops or locked-down corporate laptops. Tap <strong>自动锁定当前屏</strong> anytime after rearranging displays.
-        </div>
-      </section>
-
-      <section id="qol-bypass">
-        <h2>Module 3 · QoL — True Hardware Bypass Charging</h2>
-        <p>
-          Controlled directly in <strong>AuraHacks → 系统杂项与优化 → 真硬件旁路充电</strong> and persisted across reboots via <code>/data/adb/service.d/99_aurahacks.sh</code> (requires <a href="#root-guide">KernelSU Root</a>):
-        </p>
-        <ul>
-          <li>Writes configurable start/end thresholds (default <code>70%..80%</code>) to <code>/sys/class/power_supply/battery/charge_control_*_threshold</code> and enables <code>/sys/class/qcom-battery/charge_control_en = 1</code>.</li>
-          <li>Caps charging current below threshold via <code>restrict_chg=1</code> + <code>restrict_cur=500000</code> (0.5 A cool trickle, eliminating fast-charge heat).</li>
-          <li>At or above your chosen limit, battery charging halts completely while USB-C powers the entire Puck + glasses directly.</li>
-        </ul>
-      </section>
-
-      <section id="qol-hz">
-        <h2>Module 3 · QoL — Global 60 / 72 / 90 Hz Refresh Rate Unlock</h2>
-        <p>
-          Unlocks native <strong>90 Hz</strong> display refresh across Android XR (eliminating 60/72 Hz OLED flicker) via the <code>60_90_unlock</code> KernelSU module built by <code>kernel_build/build_ksu_boot.sh</code>:
-        </p>
-        <ul>
-          <li>Switch live anytime inside <strong>AuraHacks → 系统杂项与优化 → 全局刷新率</strong> (<code>Auto / 60 Hz / 72 Hz / 90 Hz</code>).</li>
-          <li>Automatically locks to <code>90 Hz</code> on every boot once <code>/data/adb/service.d/99_aurahacks.sh</code> is installed.</li>
-        </ul>
-        <pre><code># Verify live 90 Hz hardware handshake via ADB:
-adb shell 'su -c "xr-hz 90 &amp;&amp; sleep 2 &amp;&amp; xr-hz status"'</code></pre>
-      </section>
-
-      <section id="qol-multivideo">
-        <h2>Module 3 · QoL — 3-Layer Simultaneous Multi-Video &amp; Mixed Audio</h2>
-        <p>
-          Stock Android XR pauses video A the moment you play video B—even across separate Chrome windows. Controlled in <strong>AuraHacks → 系统杂项与优化 → 多视频同时播放</strong> and persisted across reboots by <code>99_aurahacks.sh</code>:
-        </p>
-        <ol>
-          <li><strong>Layer 1 — Android System Multi Audio Focus (Works Without Root)</strong>: Sets <code>settings put system multi_audio_focus_enabled 1</code> and enables live <code>IAudioService</code> multi-focus so separate apps keep concurrent audio focus without pausing or ducking.</li>
-          <li><strong>Layer 2 — Qualcomm Multi-Stream Offload (Root)</strong>: Sets <code>vendor.audio.offload.multiple.enabled = true</code> so simultaneous hardware decode/audio streams coexist cleanly.</li>
-          <li><strong>Layer 3 — Chrome Internal <code>AudioFocusEnforcement</code> Bypass (Root)</strong>: Writes <code>/data/local/tmp/chrome-command-line</code> disabling <code>AudioFocusEnforcement</code>, <code>RequestSystemAudioFocus</code>, and <code>AudioFocusSessionGrouping</code>. Live-verified playing <strong>3 concurrent audio/video streams</strong> (2 visible Chrome windows + active <code>WiredMirrorGen3</code> / <code>YouTube XR</code>) with zero pausing!</li>
-        </ol>
       </section>
 
       <section id="root-guide">
-        <h2>Horizontal Prerequisite · KernelSU v3.3.1 Root &amp; Permanent Auto-Start</h2>
+        <h2>Path 3 · One-Time KernelSU Root Setup</h2>
         <p>
-          Root is a cross-cutting prerequisite shared across all three functional modules. It targets stock fingerprint <code>androidxr/axros/axrpuck:14/UXP4.261012.001.O5/16646113:user/release-keys</code> (active slot <code>_b</code>). Check yours first:
+          Only needed once if you want the full v4.0 Suite on a stock Puck. Unlocking the bootloader factory-resets the Puck, so back up first and read the detailed walkthrough in <a href="https://github.com/JeffOwOSun/aurahacks/blob/main/docs/GETTING_STARTED.md#part-5--path-3-first-time-root--pc-free-v4-suite" target="_blank" rel="noopener"><strong><code>docs/GETTING_STARTED.md</code> · Part 5</strong></a>:
         </p>
-        <pre><code>adb shell 'getprop ro.build.fingerprint; getprop ro.boot.slot_suffix'</code></pre>
+        <h3>Step 1 · Verify Kernel Compatibility (KMI) &amp; Build Boot Image</h3>
+        <p>Make sure <code>uname -r</code> starts with <code>6.1.162-android14-11</code> (STOP if different!), and note whether your active slot is <code>_a</code> or <code>_b</code>. Always run <code>build_ksu_boot.sh</code> from the <code>aurahacks</code> root folder with Docker Desktop running:</p>
+        <pre><code>adb shell 'uname -r; getprop ro.build.fingerprint; getprop ro.boot.slot_suffix'
 
-        <h3>1. Compile <code>boot-ksu-avb.img</code> Reproducibly via Docker</h3>
-        <pre><code>cd kernel_build
-./build_ksu_boot.sh</code></pre>
-        <p>
-          Automatically fetches <code>shinyquagsire23/xreal-aura-kernel-patches</code> (including Git LFS <code>stock_bins/boot_b.img.gz</code>), downloads matching <code>KernelSU_v3.3.1_32680-release.apk</code>, packages <code>60_90_unlock.zip</code>, compiles <code>Image</code> (verified <code>&lt;= 35,633,664 B</code>), and wraps dual-offset <code>AVB0</code> footers into <code>boot-ksu-avb.img</code>.
-        </p>
+git clone https://github.com/JeffOwOSun/aurahacks.git
+cd aurahacks
+./kernel_build/build_ksu_boot.sh</code></pre>
 
-        <h3>2. Unlock Bootloader (Wipes Userdata — Back Up First!)</h3>
-        <div class="callout callout-warn">
-          <strong>Headless Blind Factory Reset:</strong> After unlocking, the Puck cannot decrypt old userdata and enters headless Recovery. Wait <strong>3–5 minutes</strong> until the LED settles on a <strong>steady blinking white light</strong>, then press on the Puck:
-          <br /><code>Vol Down</code> → <code>Power/Home</code> → <code>Vol Down</code> → <code>Power/Home</code>
-        </div>
-        <pre><code># Enable "OEM unlocking" in Puck Developer Options first, then:
-adb shell 'input keyevent KEYCODE_WAKEUP &amp;&amp; reboot bootloader'
+        <h3>Step 2 · Unlock Bootloader &amp; Blind Factory Reset</h3>
+        <p>Turn ON <strong>OEM unlocking</strong> in Developer options, reboot into fastboot, wait ~5s for the <strong>purple blinking LED</strong>, then unlock:</p>
+        <pre><code>adb shell 'input keyevent KEYCODE_WAKEUP &amp;&amp; reboot bootloader'</code></pre>
+        <pre><code>SLOT=b   # CHANGE TO SLOT=a IF STEP 1 PRINTED _a !
+fastboot devices
 fastboot flashing unlock
-fastboot --set-active=b
-fastboot reboot</code></pre>
-
-        <h3>3. Flash KernelSU Boot Image, Install <code>60_90_unlock</code> &amp; Enable Boot Auto-Start</h3>
-        <pre><code># After first-time setup and re-enabling USB Debugging:
-adb shell 'input keyevent KEYCODE_WAKEUP &amp;&amp; reboot bootloader'
-fastboot --set-active=b   # MANDATORY: resets A/B retry counter to 7!
-fastboot flash boot_b kernel_build/boot-ksu-avb.img
+fastboot --set-active=$SLOT
 fastboot reboot
+# Wait 3-5 min for steady blinking white LED -&gt; Vol Down, Power, Vol Down, Power</code></pre>
 
-# Install KernelSU Manager APK -> open on Puck -> grant Superuser to "Shell"
-adb install -r kernel_build/KernelSU_v3.3.1_32680-release.apk
-adb push kernel_build/xreal-aura-kernel-patches/modules/60_90_unlock/60_90_unlock.zip /data/local/tmp/
-adb shell 'su -c "/data/adb/ksud feature set adb_root 1 &amp;&amp; /data/adb/ksud feature save &amp;&amp; /data/adb/ksud module install /data/local/tmp/60_90_unlock.zip"'
-adb reboot</code></pre>
-        <p>
-          After rebooting into KernelSU, run <code>./install_prebuilt.sh</code> (from the <a href="#downloads">Release Bundle</a>) or <code>./build_and_install.sh</code> once—it automatically detects Root and installs <code>/data/adb/service.d/99_aurahacks.sh</code> for permanent boot auto-start across every reboot!
-        </p>
+        <h3>Step 3 · Flash KernelSU &amp; Grant Root to Shell</h3>
+        <p>After completing the setup wizard and re-enabling <strong>USB debugging</strong>, reboot into fastboot (purple LED) and flash:</p>
+        <pre><code>adb shell 'input keyevent KEYCODE_WAKEUP &amp;&amp; reboot bootloader'</code></pre>
+        <pre><code>SLOT=b   # CHANGE TO SLOT=a IF STEP 1 PRINTED _a !
+fastboot --set-active=$SLOT
+fastboot flash boot_$SLOT kernel_build/boot-ksu-avb.img
+fastboot reboot</code></pre>
+        <p>Wait ~60s until the glasses finish booting, install KernelSU Manager, open <strong>KernelSU → Superuser → ⋮ menu → Show system apps → toggle Shell ON</strong>, then verify <code>uid=0(root)</code>:</p>
+        <pre><code>adb install -r kernel_build/KernelSU_v3.3.1_32680-release.apk
+# After granting Shell in KernelSU Manager:
+adb shell 'su -c id'</code></pre>
+        <p>Finally, flash <strong><code>AuraHacks-Suite-v4.zip</code></strong> right on the glasses in KernelSU Manager!</p>
+      </section>
+
+      <section id="ota-guardian">
+        <h2>PC-Free Official System Update (OTA) Survival</h2>
+        <div class="callout callout-info">
+          <strong>Recommended First Step:</strong> Turn <strong>OFF</strong> <em>Settings → System → Developer options → Automatic system updates</em> so Android XR never silently reboots before you tap Preserve Root.
+        </div>
+        <ol>
+          <li>Download and install the official Android XR update in <strong>Settings → System → System update</strong> — <strong>DO NOT tap Restart yet!</strong></li>
+          <li>Open <strong>AuraHacks → System → System update Root guard</strong> (<code>系统与守护 → 系统更新 Root 保护</code>) and tap <strong>Preserve Root &amp; prepare</strong> (backs up stock boot to <code>/data/adb/aurahacks/backups/</code> and patches KernelSU onto the inactive slot). <em>(If it shows <strong>Kernel mismatch</strong>, STOP and wait for an updated kernel recipe!)</em></li>
+          <li>Now tap <strong>Reboot to new system</strong>. On boot, <code>aurahacks-patcher</code> automatically detects the new fingerprint and re-patches all modules safely on-device (or fail-closes individual drifted plugins without bootlooping).</li>
+        </ol>
       </section>
 
       <section id="cables-faq">
-        <h2>USB-C Cable Guide &amp; FAQ</h2>
+        <h2>USB-C Cables, Plain-English Glossary &amp; FAQ</h2>
         <div class="callout callout-info">
-          <strong>Why didn't the stock Puck cable output video?</strong> The bundled USB-C cable is USB 2.0 charge-only. For wired DP-In 4K60/ultrawide + USB HID + fast PD power, use a <strong>DP Alt Mode (USB 3.2 Gen2 / USB4 / Thunderbolt 4) + 5A (100W/240W)</strong> cable—e.g., Apple Thunderbolt 4 Pro 1m (thinnest/softest braided), Hagibis USB4 240W soft braided 1m, Anker Prime TB4 40Gbps 240W 1m, or Cable Matters braided TB4/USB4 1m.
+          <strong>Recommended Video + 5A Charging USB-C Cables (1 m):</strong>
+          Apple Thunderbolt 4 Pro 1m (thinnest/softest braided), Anker Prime TB4 40Gbps 240W 1m, Hagibis USB4 240W soft braided 1m, or Cable Matters braided TB4/USB4 1m.
         </div>
 
+        <h3>Plain-English Glossary</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Term</th><th>Plain-English Meaning</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>Puck (<code>axrpuck</code>)</strong></td><td>The pocket-sized Android XR compute puck plugged into your XREAL Aura glasses.</td></tr>
+              <tr><td><strong>ADB</strong></td><td>Google's free command-line tool that lets your Mac/PC talk to the Puck over USB or Wi-Fi.</td></tr>
+              <tr><td><strong>Fastboot</strong></td><td>Android's low-level flashing mode (purple blinking LED on the Puck).</td></tr>
+              <tr><td><strong>KernelSU</strong></td><td>Open-source Android root manager that loads mods cleanly in memory without touching system partitions.</td></tr>
+              <tr><td><strong>KMI</strong></td><td>Kernel version string (<code>uname -r</code>, e.g. <code>6.1.162-android14-11</code>) that a boot image must match.</td></tr>
+              <tr><td><strong>WiredMirror</strong></td><td>Built-in XREAL app showing your Mac/PC screen inside the glasses over a USB-C video cable.</td></tr>
+              <tr><td><strong>EDID / HDCP</strong></td><td>EDID = list of resolutions (4K60, ultrawide) advertised to your Mac/PC; HDCP = streaming copy-protection keys (always preserved!).</td></tr>
+              <tr><td><strong>SpaceFlinger</strong></td><td>Android XR's 3D window compositor (handles curved windows, laser beam, hand tracking, and 2-finger poking).</td></tr>
+              <tr><td><strong>OTA</strong></td><td>Official Over-The-Air Android XR system software update from XREAL/Google.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Frequently Asked Questions</h3>
         <details>
-          <summary>How does Preset C unlock 4K60 and 3440×1440 @ 90 Hz on LT7911UXC?</summary>
-          <p>The Puck's <code>PS8822</code> USB-C mux already supports Pin Assignment C (4-lane DisplayPort), while stock LT7911UXC 8051 firmware artificially capped DPCD <code>XDATA[0x03BD]</code> to <code>2</code> lanes. Preset C applies a verified 34-byte patch (<code>0x37F5..0x3816</code>) unlocking <strong>4-lane HBR2</strong> (<code>720 MHz</code>), expands Qualcomm CamX from 3 to <strong>6 RDI modes</strong> (<code>maxRAWSizes=8</code>), and keeps every timing safely under LT7911UXC's <code>600 MHz</code> single-port MIPI ceiling (<code>3840×2160@60</code> CVT-RB = <code>533.25 MHz</code>; <code>3440×1440@90</code> = <code>487.00 MHz</code>).</p>
+          <summary>Which file should I download from GitHub Releases?</summary>
+          <p>Expand <strong>Assets</strong> at the bottom of the latest release:<br /><strong>Path 1 (No Root):</strong> Download <code>aurahacks-userspace-v4.0.0.zip</code> and run the 1-liner on your computer.<br /><strong>Path 2/3 (Have KernelSU Root):</strong> Download <strong><code>AuraHacks-Suite-v4.zip</code></strong> right on your glasses and flash it in KernelSU Manager (bundles app, daemon, and all 4 modules in one ZIP). Never download <code>Source code</code> and never flash <code>aurahacks-userspace-*.zip</code> in KernelSU Manager!</p>
         </details>
 
         <details>
-          <summary>Why does AuraHacks keep CamX Mode 0–5 frameRate at 30.0 fps?</summary>
-          <p>Disassembly of Qualcomm CHI (<code>ChxSensorModeSelect</code>) showed <code>TEMPLATE_PREVIEW</code> matches modes within <code>±5%</code> of <code>30.0 fps</code>. Actual 60 / 72 / 90 Hz frames are externally clocked by LT7911UXC SOF/EOF and only require sufficient CSIPHY <code>outputPixelClock</code>.</p>
+          <summary>Why does <code>adb devices</code> say <code>unauthorized</code> or show nothing?</summary>
+          <p>If it says <code>unauthorized</code>, <strong>put on the glasses</strong> and tap <strong>Allow</strong> on the USB debugging popup. If empty, verify you plugged into the Puck's <strong>Host / Charging Port</strong> (not Glasses Port), try a data-capable USB-C cable, and check <strong>Settings → System → Developer options → USB debugging</strong> is ON.</p>
         </details>
 
         <details>
-          <summary>Why did 6DoF head Z-translation previously stutter with curved panels?</summary>
-          <p>When adaptive curvature measured live eye-to-panel distance every 120 ms, walking or leaning forward/back triggered synchronous Vulkan mesh rebuilds on every 3–5 cm of head movement. SpaceFlinger v3.1 anchors adaptive curvature to the <strong>panel's own world position &amp; size</strong> and syncs native <code>HighlightVisual</code> resize handles—zero mesh rebuilds during head movement while preserving full 6DoF parallax.</p>
+          <summary>Why is my hand laser disappearing when I point with one finger?</summary>
+          <p>That's AuraHacks' <strong>Thumb-Tucked Direct-Poke Laser Auto-Off</strong>! When your index finger is straight and your thumb is folded inward for direct screen poking, the far-field hand ray hides cleanly so it doesn't get in your way. Open your thumb to pinch far windows and the laser reappears instantly.</p>
         </details>
 
         <details>
-          <summary>Can I use AuraHacks without unlocking the bootloader or installing Android SDK?</summary>
-          <p>Yes! Download the prebuilt <code>aurahacks-userspace-*.zip</code> from <a href="https://github.com/JeffOwOSun/aurahacks/releases" target="_blank" rel="noopener">GitHub Releases</a> and run <code>./install_prebuilt.sh</code> (only <code>adb</code> is needed). Input v2 3DoF laser pointer, Walk-Sleep, Flip-to-Pause, Z-axis force press + roll-zoom crown, edge palm rejection, spatial HUD, bidirectional 5-level electrochromic temple HUD, hand-gesture Mouse-Lock, and system Multi Audio Focus all work without root. Root (KernelSU) adds boot auto-start, 233 Hz HV-LRA hardware haptics, native DP-In 4K60/ultrawide, SpaceFlinger v3.1 curved panels &amp; 4K supersampling, WiredMirror USB HID with optical auto-lock, hardware bypass charging, 90 Hz unlock, and Chrome multi-window audio bypass.</p>
+          <summary>Is flashing the 4K/Ultrawide EDID really unbrickable?</summary>
+          <p>Yes — verified by full disassembly of <code>lontium-lt7911uxc.ko</code>, <code>dpin_cci_util.ko</code>, and the 8051 firmware. Flashing uses LT7911UXC's hardware I2C-to-SPI bridge (<code>FF=E0, EE=01</code>) with SoC-controlled power/reset GPIOs, never touches HDCP keys at <code>0x050000</code>, verifies full readback checksums, and can recover even a blank SPI flash via <code>dpin-edid restore-stock</code>.</p>
         </details>
       </section>
 
       <section id="recovery">
-        <h2>Emergency Stock Recovery</h2>
-        <h3>Restore Stock Input Hooks Instantly (No Reboot Needed)</h3>
-        <pre><code>./stop_daemon.sh</code></pre>
+        <h2>Emergency Undo, Complete Uninstall &amp; Stock Recovery</h2>
 
-        <h3>Restore Stock LT7911UXC EDID &amp; CamX Modes (1 Command)</h3>
-        <pre><code># Over Wireless ADB with USB-C host cable unplugged:
-adb -s &lt;wireless-serial&gt; shell 'su -c "dpin-edid restore-stock"'
-adb -s &lt;wireless-serial&gt; reboot</code></pre>
+        <div class="callout callout-safe">
+          <strong>Path 1 (No-Root) Users:</strong> Simply <strong>rebooting your Puck</strong> is a 100% zero-PC instant undo! Uninstall the AuraHacks app in <em>Settings → Apps</em> if you want to remove it completely.
+        </div>
 
-        <h3>Restore Stock SpaceFlinger (1 Command)</h3>
+        <h3>1. Restore Stock Input Instantly (No Reboot)</h3>
+        <pre><code># From your aurahacks-userspace-* folder:
+bash stop_daemon.sh
+# Or directly without any script:
+adb shell 'pkill -x aura_inputd || su -c "pkill -x aura_inputd"'</code></pre>
+
+        <h3>2. Unmute Hand Tracking Anytime</h3>
+        <p>Double-clap flat palms twice, toggle <strong>Hand Gestures</strong> in Quick Settings, or <em>(Root only)</em> run:</p>
+        <pre><code>adb shell 'su -c "xr-panel hand on"'</code></pre>
+
+        <h3>3. Disable All Modules (No PC · KernelSU Safe Mode · Root Only)</h3>
+        <p>Power on the Puck and press <strong>Volume Down</strong> repeatedly during boot — KernelSU automatically disables all modules and boots clean.</p>
+
+        <h3>4. Restore Stock SpaceFlinger or Stock Wired Display EDID (Root Only)</h3>
         <pre><code>adb shell 'su -c "xr-panel restore-stock"'
-adb reboot</code></pre>
+# With Mac/PC USB-C cable UNPLUGGED (over Wireless ADB):
+adb -s &lt;wireless-ip:port&gt; shell 'su -c "dpin-edid restore-stock &amp;&amp; reboot"'</code></pre>
 
-        <h3>Restore Stock Boot Image (If Kernel Ever Fails to Boot)</h3>
+        <h3>5. Restore Stock Boot Image (Full Fastboot Rescue · Root Only)</h3>
         <ol>
-          <li>Hold <strong>Power + Volume-Up</strong> until the Puck LED goes dark.</li>
-          <li>Immediately switch to holding <strong>Power + Volume-Down</strong> until the LED blinks <strong>purple</strong> (fastboot).</li>
-          <li>Decompress stock <code>boot_b.img.gz</code> and flash back:</li>
+          <li>Hold <strong>Power + Volume Up</strong> until the Puck LED turns dark.</li>
+          <li>Immediately switch to holding <strong>Power + Volume Down</strong> until the LED blinks <strong>purple</strong> (fastboot).</li>
+          <li>Flash back the universal stock boot image (works on both <code>boot_a</code> and <code>boot_b</code>):</li>
         </ol>
-        <pre><code>gunzip -k -f kernel_build/xreal-aura-kernel-patches/stock_bins/boot_b.img.gz
-fastboot --set-active=b
-fastboot flash boot_b kernel_build/xreal-aura-kernel-patches/stock_bins/boot_b.img
+        <pre><code>SLOT=b   # CHANGE TO SLOT=a IF YOUR ACTIVE SLOT IS _a !
+gunzip -k -f kernel_build/xreal-aura-kernel-patches/stock_bins/boot_b.img.gz
+fastboot --set-active=$SLOT
+fastboot flash boot_$SLOT kernel_build/xreal-aura-kernel-patches/stock_bins/boot_b.img
 fastboot reboot</code></pre>
       </section>
 
       <footer>
-        <span>AuraHacks · Apache License 2.0 · Zero Proprietary Blobs</span>
+        <span>AuraHacks v4.0 · Apache License 2.0 · Zero Proprietary Blobs</span>
         <span>
           <a href="https://github.com/JeffOwOSun/aurahacks/releases" target="_blank" rel="noopener">Releases</a> ·
+          <a href="https://github.com/JeffOwOSun/aurahacks/blob/main/docs/GETTING_STARTED.md" target="_blank" rel="noopener">Beginner Guide</a> ·
           <a href="https://github.com/JeffOwOSun/aurahacks" target="_blank" rel="noopener">GitHub</a> ·
-          <a href="https://github.com/JeffOwOSun/aurahacks/discussions" target="_blank" rel="noopener">Discussions</a> ·
-          <a href="https://github.com/JeffOwOSun/aurahacks/issues" target="_blank" rel="noopener">Issues</a>
+          <a href="https://github.com/JeffOwOSun/aurahacks/discussions" target="_blank" rel="noopener">Discussions</a>
         </span>
       </footer>
     </main>

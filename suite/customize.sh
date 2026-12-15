@@ -75,8 +75,8 @@ if [ -d /data/adb/ksu/bin ]; then
     ln -sf "$DATA_DIR/aurahacks-patcher" /data/adb/ksu/bin/aurahacks-patcher
 fi
 
-# 3. Cleanly disable legacy standalone modules to avoid duplicate bind-mounts
-for legacy in xreal_spaceflinger_mods xreal_dpin_ultrawide xreal_60_90_unlock; do
+# 3. Cleanly disable legacy & redundant standalone modules to avoid duplicate UI entries / mounts
+for legacy in xreal_spaceflinger_mods xreal_dpin_ultrawide xreal_60_90_unlock aura_refresh_rate aura_dpin_ultrawide aura_curved_panels aura_spatial_mouse; do
     if [ -d "/data/adb/modules_update/$legacy" ]; then
         rm -rf "/data/adb/modules_update/$legacy"
         ui_print "- Cleared staged legacy module update: $legacy"

@@ -80,6 +80,11 @@ public class MainActivity extends Activity {
 
     // Page 1 (Quick Toggles) refs
     private XrWidgets.XrStatusChip quickHeaderChip;
+    private LinearLayout quickSetupBanner;
+    private TextView quickSetupTitleTv;
+    private TextView quickSetupDescTv;
+    private TextView quickSetupActionBtn;
+    private LinearLayout quickGuideCard;
     private LinearLayout quickOtaBanner;
     private TextView quickOtaBannerDesc;
     private XrWidgets.XrSwitch qtHzSwitch;
@@ -90,9 +95,11 @@ public class MainActivity extends Activity {
     private XrWidgets.XrSwitch qtAutoSleepSwitch;
     private XrWidgets.XrSwitch qtHandSwitch;
     private XrWidgets.XrSwitch qtWmHidSwitch;
+    private TextView qtWmHidSub;
     private XrWidgets.XrSwitch qtBypassSwitch;
     private TextView qtBypassSub;
     private XrWidgets.XrSwitch qtMultiAudioSwitch;
+    private TextView qtMultiAudioSub;
     private XrWidgets.XrSwitch qtVkbSwitch;
     private TextView qtVkbSub;
 
@@ -114,9 +121,11 @@ public class MainActivity extends Activity {
     private XrWidgets.XrSegmentedBar edidSegBar;
     private EdidCompareTableView edidTableView;
     private TextView edidSwitchStatusTv;
+    private TextView btnReflashEdid;
     private View wiredMouseAnchor;
     private XrWidgets.XrSwitch dpinWmHidSwitch;
     private LinearLayout wiredMouseSubControls;
+    private TextView wmHidStatusTv;
     private XrWidgets.XrSegmentedBar wmModeSegBar;
 
     // Page 4 (Curved Panels & Sharpness) refs
@@ -432,21 +441,102 @@ public class MainActivity extends Activity {
         quickOtaBanner.addView(btnJumpOta);
         page.addView(quickOtaBanner, blp);
 
-        // High-Frequency Synced Quick Toggles Card (8 real switches)
+        // Conditional Setup / Connection Guidance Banner (visible when daemon offline OR permissions missing)
+        quickSetupBanner = new LinearLayout(this);
+        quickSetupBanner.setOrientation(LinearLayout.HORIZONTAL);
+        quickSetupBanner.setGravity(Gravity.CENTER_VERTICAL);
+        quickSetupBanner.setBackground(XrTheme.roundedBg(this, XrTheme.WARN_BG, XrTheme.WARN_BORDER, XrTheme.R_CARD, 1f));
+        quickSetupBanner.setPadding(dp(20), dp(16), dp(20), dp(16));
+        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sblp.bottomMargin = dp(16);
+        quickSetupBanner.setVisibility(View.GONE);
+
+        ImageView setupIv = new ImageView(this);
+        setupIv.setImageDrawable(XrTheme.tintedIcon(this, R.drawable.ic_xr_warning, XrTheme.WARN_FG, 24));
+        LinearLayout.LayoutParams silp = new LinearLayout.LayoutParams(dp(24), dp(24));
+        silp.rightMargin = dp(16);
+        quickSetupBanner.addView(setupIv, silp);
+
+        LinearLayout setupTextCol = new LinearLayout(this);
+        setupTextCol.setOrientation(LinearLayout.VERTICAL);
+        quickSetupTitleTv = new TextView(this);
+        quickSetupTitleTv.setTextColor(XrTheme.WARN_FG);
+        quickSetupTitleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        quickSetupTitleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        setupTextCol.addView(quickSetupTitleTv);
+
+        quickSetupDescTv = new TextView(this);
+        quickSetupDescTv.setTextColor(XrTheme.WARN_DESC);
+        quickSetupDescTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        quickSetupDescTv.setPadding(0, dp(3), 0, 0);
+        setupTextCol.addView(quickSetupDescTv);
+        LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        stlp.rightMargin = dp(16);
+        quickSetupBanner.addView(setupTextCol, stlp);
+
+        quickSetupActionBtn = XrWidgets.makeButton(this, getString(R.string.quick_setup_perm_btn), 0, XrWidgets.BTN_WARN_TONAL, false);
+        quickSetupActionBtn.setHeight(dp(44));
+        quickSetupBanner.addView(quickSetupActionBtn);
+        page.addView(quickSetupBanner, sblp);
+
+        // Dismissible Beginner Quick Start Card (5 Essential Gestures)
+        quickGuideCard = XrWidgets.makePrefCard(this);
+        LinearLayout guideBlock = XrWidgets.makePrefBlock(this);
+        LinearLayout guideHdr = new LinearLayout(this);
+        guideHdr.setOrientation(LinearLayout.HORIZONTAL);
+        guideHdr.setGravity(Gravity.CENTER_VERTICAL);
+        TextView guideTitleTv = makeRowTitle(getString(R.string.quick_guide_title));
+        guideTitleTv.setTextColor(XrTheme.PRIMARY);
+        guideHdr.addView(guideTitleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView btnDismissGuide = XrWidgets.makeButton(this, getString(R.string.quick_guide_dismiss), 0, XrWidgets.BTN_SECONDARY, true);
+        btnDismissGuide.setOnClickListener(v -> {
+            Prefs.putBool(this, Prefs.KEY_QUICK_START_DISMISSED, true);
+            quickGuideCard.setVisibility(View.GONE);
+        });
+        guideHdr.addView(btnDismissGuide);
+        LinearLayout.LayoutParams ghlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ghlp.bottomMargin = dp(10);
+        guideBlock.addView(guideHdr, ghlp);
+
+        TextView guideBodyTv = new TextView(this);
+        guideBodyTv.setText(getString(R.string.quick_guide_body));
+        guideBodyTv.setTextColor(XrTheme.ON_SURFACE_VARIANT);
+        guideBodyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        guideBodyTv.setLineSpacing(dp(4), 1f);
+        guideBlock.addView(guideBodyTv);
+        quickGuideCard.addView(guideBlock);
+        LinearLayout.LayoutParams gclp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gclp.bottomMargin = dp(14);
+        quickGuideCard.setVisibility(Prefs.getBool(this, Prefs.KEY_QUICK_START_DISMISSED, false) ? View.GONE : View.VISIBLE);
+        page.addView(quickGuideCard, gclp);
+
+        // High-Frequency Synced Quick Toggles Card (9 real switches)
         page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.quick_sec_toggles), null));
         LinearLayout card = XrWidgets.makePrefCard(this);
 
-        // 1. 90 Hz High Refresh Rate
+        // 1. 90 Hz High Refresh Rate (Root)
         XrWidgets.ToggleRowHolder hzRow = XrWidgets.addToggleRow(this, card, false,
                 R.drawable.ic_xr_speed, getString(R.string.quick_hz_title), getString(R.string.quick_hz_sub_90),
                 "90".equals(Prefs.getString(this, Prefs.KEY_REFRESH_MODE, "auto")), null,
-                (sw, checked) -> applyRefreshMode(checked ? "90" : "auto", true));
+                (sw, checked) -> {
+                    if (blockIfNoRoot(sw, !checked)) return;
+                    applyRefreshMode(checked ? "90" : "auto", true);
+                });
         qtHzSwitch = hzRow.sw;
         qtHzSub = hzRow.subTv;
 
-        // 2. Curved Screen + inline Overlay pill
+        // 2. Curved Screen + inline Overlay pill (Root)
         TextView btnInlineOverlay = XrWidgets.makeButton(this, getString(R.string.common_overlay_short), 0, XrWidgets.BTN_SECONDARY, true);
-        btnInlineOverlay.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_SHOW_CURVE_PANEL));
+        btnInlineOverlay.setOnClickListener(v -> {
+            if (isConfirmedNoRoot()) {
+                Toast.makeText(this, getString(R.string.common_root_required_toast), Toast.LENGTH_SHORT).show();
+                return;
+            }
+            sendServiceAction(AuraService.ACTION_SHOW_CURVE_PANEL);
+        });
         int initQuickCurve = Prefs.getInt(this, Prefs.KEY_CURVE_STRENGTH, 85);
         XrWidgets.ToggleRowHolder curveRow = XrWidgets.addToggleRow(this, card, true,
                 R.drawable.ic_xr_curved, getString(R.string.quick_curve_title),
@@ -455,6 +545,7 @@ public class MainActivity extends Activity {
                         : getString(R.string.quick_curve_sub_off),
                 initQuickCurve > 0, btnInlineOverlay,
                 (sw, checked) -> {
+                    if (blockIfNoRoot(sw, !checked)) return;
                     int next = checked ? Math.max(25, lastNonZeroCurveStrength) : 0;
                     applyGlobalCurvature(next, true);
                     Toast.makeText(this,
@@ -490,23 +581,27 @@ public class MainActivity extends Activity {
                 HandGestureHelper.isHandGesturesDisabled(this), null,
                 (sw, checked) -> applyHandToggle(checked)).sw;
 
-        // 6. Wired Display Mouse Forwarding
-        qtWmHidSwitch = XrWidgets.addToggleRow(this, card, true,
+        // 6. Wired Display Mouse Forwarding (Root)
+        XrWidgets.ToggleRowHolder wmRow = XrWidgets.addToggleRow(this, card, true,
                 R.drawable.ic_xr_usb, getString(R.string.quick_wm_title), getString(R.string.quick_wm_sub),
                 Prefs.getBool(this, Prefs.KEY_WM_HID_ENABLED, false), null,
                 (sw, checked) -> {
+                    if (blockIfNoRoot(sw, !checked)) return;
                     Prefs.putBool(this, Prefs.KEY_WM_HID_ENABLED, checked);
                     syncService();
                     refreshAllStatus();
-                }).sw;
+                });
+        qtWmHidSwitch = wmRow.sw;
+        qtWmHidSub = wmRow.subTv;
 
-        // 7. Hardware Bypass Charging
+        // 7. Hardware Bypass Charging (Root)
         int initBypassLim = Prefs.getInt(this, Prefs.KEY_BYPASS_LIMIT, 80);
         XrWidgets.ToggleRowHolder bypassRow = XrWidgets.addToggleRow(this, card, true,
                 R.drawable.ic_xr_bolt, getString(R.string.quick_bypass_title),
                 getString(R.string.quick_bypass_sub_on, initBypassLim),
                 Prefs.getBool(this, Prefs.KEY_BYPASS_CHARGING, true), null,
                 (sw, checked) -> {
+                    if (blockIfNoRoot(sw, !checked)) return;
                     Prefs.putBool(this, Prefs.KEY_BYPASS_CHARGING, checked);
                     syncService();
                     refreshAllStatus();
@@ -514,23 +609,27 @@ public class MainActivity extends Activity {
         qtBypassSwitch = bypassRow.sw;
         qtBypassSub = bypassRow.subTv;
 
-        // 8. Multi-Video Simultaneous Audio
-        qtMultiAudioSwitch = XrWidgets.addToggleRow(this, card, true,
+        // 8. Multi-Video Simultaneous Audio (Root)
+        XrWidgets.ToggleRowHolder audioRow = XrWidgets.addToggleRow(this, card, true,
                 R.drawable.ic_xr_audio, getString(R.string.quick_audio_title), getString(R.string.quick_audio_sub),
                 Prefs.getBool(this, Prefs.KEY_MULTI_AUDIO, true), null,
                 (sw, checked) -> {
+                    if (blockIfNoRoot(sw, !checked)) return;
                     Prefs.putBool(this, Prefs.KEY_MULTI_AUDIO, checked);
                     syncService();
                     refreshAllStatus();
-                }).sw;
+                });
+        qtMultiAudioSwitch = audioRow.sw;
+        qtMultiAudioSub = audioRow.subTv;
 
-        // 9. Virtual Keyboard Boost & Swype
+        // 9. Virtual Keyboard Boost & Swype (Root)
         boolean initVkbOn = Prefs.getBool(this, Prefs.KEY_VKB_BOOST, true);
         XrWidgets.ToggleRowHolder vkbQuickRow = XrWidgets.addToggleRow(this, card, true,
                 R.drawable.ic_xr_keyboard, getString(R.string.quick_vkb_title),
                 formatQuickVkbSubtitle(initVkbOn),
                 initVkbOn, null,
                 (sw, checked) -> {
+                    if (blockIfNoRoot(sw, !checked)) return;
                     Prefs.putBool(this, Prefs.KEY_VKB_BOOST, checked);
                     syncService();
                     refreshAllStatus();
@@ -634,7 +733,10 @@ public class MainActivity extends Activity {
         hzBootLockSwitch = XrWidgets.addToggleRow(this, card2, false, 0,
                 getString(R.string.hz_boot_lock_title), getString(R.string.hz_boot_lock_sub),
                 Prefs.getBool(this, Prefs.KEY_HZ_BOOT_LOCK, true), null,
-                (sw, checked) -> Prefs.putBool(this, Prefs.KEY_HZ_BOOT_LOCK, checked)).sw;
+                (sw, checked) -> {
+                    Prefs.putBool(this, Prefs.KEY_HZ_BOOT_LOCK, checked);
+                    syncService();
+                }).sw;
 
         XrWidgets.addInsetDivider(this, card2);
         XrWidgets.XrExpandableSection hzDiag = new XrWidgets.XrExpandableSection(
@@ -696,30 +798,16 @@ public class MainActivity extends Activity {
         LinearLayout edidBlock = XrWidgets.makePrefBlock(this);
 
         edidSegBar = new XrWidgets.XrSegmentedBar(
-                this, new String[]{getString(R.string.wired_edid_stock), getString(R.string.wired_edid_enhanced)}, 1, false);
+                this, new String[]{getString(R.string.wired_edid_stock), getString(R.string.wired_edid_enhanced)},
+                AuraService.dpinEdidEnhanced ? 1 : 0, false);
         edidSegBar.setOnSegmentSelectedListener((idx, label) -> {
             boolean wantEnhanced = (idx == 1);
-            if (wantEnhanced == AuraService.dpinEdidEnhanced) return;
-            if (AuraService.dpinSwitchBusy) {
-                Toast.makeText(this, getString(R.string.wired_edid_busy_toast), Toast.LENGTH_SHORT).show();
+            if (!AuraService.dpinCanSwitch && AuraService.isDaemonConnected) {
+                Toast.makeText(this, getString(R.string.wired_edid_root_needed), Toast.LENGTH_LONG).show();
                 return;
             }
-            String[][] kv = {
-                    {getString(R.string.wired_edid_dlg_kv_target),
-                            getString(wantEnhanced ? R.string.wired_edid_dlg_kv_target_enh : R.string.wired_edid_dlg_kv_target_stock)},
-                    {getString(R.string.wired_edid_dlg_kv_modes),
-                            getString(wantEnhanced ? R.string.wired_edid_dlg_kv_modes_enh : R.string.wired_edid_dlg_kv_modes_stock)},
-                    {getString(R.string.wired_edid_dlg_kv_hdcp), getString(R.string.wired_edid_dlg_kv_hdcp_val)}
-            };
-            XrWidgets.showSpatialDialog(this, R.drawable.ic_xr_monitor,
-                    getString(wantEnhanced ? R.string.wired_edid_dlg_title_enh : R.string.wired_edid_dlg_title_stock),
-                    getString(R.string.wired_edid_dlg_body),
-                    kv, getString(R.string.wired_edid_dlg_confirm), () -> {
-                        Intent i = new Intent(this, AuraService.class);
-                        i.setAction(AuraService.ACTION_DPIN_EDID_SWITCH);
-                        i.putExtra(AuraService.EXTRA_EDID_MODE, wantEnhanced ? "enhanced" : "stock");
-                        startForegroundService(i);
-                    });
+            if (wantEnhanced == AuraService.dpinEdidEnhanced) return;
+            openEdidSwitchDialog(wantEnhanced);
         });
         edidBlock.addView(edidSegBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -730,12 +818,24 @@ public class MainActivity extends Activity {
         tblLp.topMargin = dp(16);
         edidBlock.addView(edidTableView, tblLp);
 
+        LinearLayout edidHelperRow = new LinearLayout(this);
+        edidHelperRow.setOrientation(LinearLayout.HORIZONTAL);
+        edidHelperRow.setGravity(Gravity.CENTER_VERTICAL);
+        edidHelperRow.setPadding(0, dp(12), 0, 0);
         TextView helperCaption = new TextView(this);
         helperCaption.setText(getString(R.string.wired_edid_helper));
         helperCaption.setTextColor(XrTheme.ON_SURFACE_VARIANT);
         helperCaption.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        helperCaption.setPadding(0, dp(12), 0, 0);
-        edidBlock.addView(helperCaption);
+        edidHelperRow.addView(helperCaption, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        btnReflashEdid = XrWidgets.makeButton(this, getString(R.string.wired_edid_reflash_btn), 0, XrWidgets.BTN_SECONDARY, true);
+        btnReflashEdid.setOnClickListener(v -> openEdidSwitchDialog(true));
+        btnReflashEdid.setVisibility(View.GONE);
+        LinearLayout.LayoutParams rflp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rflp.leftMargin = dp(12);
+        edidHelperRow.addView(btnReflashEdid, rflp);
+        edidBlock.addView(edidHelperRow);
 
         edidSwitchStatusTv = new TextView(this);
         edidSwitchStatusTv.setTextColor(XrTheme.PRIMARY);
@@ -766,6 +866,12 @@ public class MainActivity extends Activity {
         wiredMouseSubControls = new LinearLayout(this);
         wiredMouseSubControls.setOrientation(LinearLayout.VERTICAL);
         XrWidgets.addInsetDivider(this, wiredMouseSubControls);
+
+        wmHidStatusTv = new TextView(this);
+        wmHidStatusTv.setTextColor(XrTheme.PRIMARY);
+        wmHidStatusTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        wmHidStatusTv.setPadding(dp(22), dp(12), dp(22), dp(2));
+        wiredMouseSubControls.addView(wmHidStatusTv);
 
         LinearLayout modeBlock = XrWidgets.makePrefBlock(this);
         modeBlock.addView(makeRowTitle(getString(R.string.wired_mode_title)));
@@ -1363,11 +1469,16 @@ public class MainActivity extends Activity {
         pwlp.bottomMargin = dp(12);
         pressBlock.addView(pWell, pwlp);
 
+        TextView pressHintTv = makeRowSubtitle(getString(R.string.ptr_press_hint));
+        pressHintTv.setSingleLine(false);
+        pressHintTv.setPadding(0, 0, 0, dp(10));
+        pressBlock.addView(pressHintTv);
+
         LinearLayout thHdr = new LinearLayout(this);
         thHdr.setOrientation(LinearLayout.HORIZONTAL);
         thHdr.addView(makeRowTitle(getString(R.string.ptr_force_thresh_title)), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView thValTv = new TextView(this);
-        thValTv.setText(String.valueOf(initTh));
+        thValTv.setText(formatForceThreshLabel(initTh));
         thValTv.setTextColor(XrTheme.PRIMARY);
         thValTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         thValTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -1377,7 +1488,7 @@ public class MainActivity extends Activity {
         XrWidgets.XrSlider thSlider = new XrWidgets.XrSlider(this);
         thSlider.configure(800, 15000, 100, initTh, 3200, 6000, 10000);
         thSlider.setOnValueChangeListener((s, v, fromUser) -> {
-            thValTv.setText(String.valueOf(v));
+            thValTv.setText(formatForceThreshLabel(v));
             if (fromUser) {
                 Prefs.putInt(this, Prefs.KEY_FORCE_THRESH, v);
                 syncService();
@@ -1487,29 +1598,19 @@ public class MainActivity extends Activity {
         LinearLayout dimHdr = new LinearLayout(this);
         dimHdr.setOrientation(LinearLayout.HORIZONTAL);
         dimHdr.setGravity(Gravity.CENTER_VERTICAL);
-        dimHdr.addView(makeRowTitle(getString(R.string.ptr_dim_levels_title)), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout dimTextCol = new LinearLayout(this);
+        dimTextCol.setOrientation(LinearLayout.VERTICAL);
+        dimTextCol.addView(makeRowTitle(getString(R.string.ptr_dim_levels_title)));
+        TextView dimFixedSub = makeRowSubtitle(getString(R.string.ptr_dim_fixed_desc));
+        dimFixedSub.setSingleLine(false);
+        dimTextCol.addView(dimFixedSub);
+        LinearLayout.LayoutParams dtlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        dtlp.rightMargin = dp(12);
+        dimHdr.addView(dimTextCol, dtlp);
         TextView btnPrevHud = XrWidgets.makeButton(this, getString(R.string.ptr_dim_preview), 0, XrWidgets.BTN_SECONDARY, true);
         btnPrevHud.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_PREVIEW_HUD));
         dimHdr.addView(btnPrevHud);
-        LinearLayout.LayoutParams dhlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dhlp.bottomMargin = dp(12);
-        dimBlock.addView(dimHdr, dhlp);
-
-        int initDim = Math.max(2, Math.min(5, Prefs.getInt(this, Prefs.KEY_DIMMING_LEVELS, 5)));
-        XrWidgets.XrSegmentedBar dimBar = new XrWidgets.XrSegmentedBar(
-                this, new String[]{
-                        getString(R.string.ptr_dim_2),
-                        getString(R.string.ptr_dim_3),
-                        getString(R.string.ptr_dim_4),
-                        getString(R.string.ptr_dim_5)
-                }, initDim - 2, false);
-        dimBar.setOnSegmentSelectedListener((idx, label) -> {
-            dimBar.setSelectedIndex(idx);
-            Prefs.putInt(this, Prefs.KEY_DIMMING_LEVELS, idx + 2);
-        });
-        dimBlock.addView(dimBar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dimBlock.addView(dimHdr);
         cardGest.addView(dimBlock);
         page.addView(cardGest);
 
@@ -2338,7 +2439,29 @@ public class MainActivity extends Activity {
                 : hzLabel;
         int curveStr = Prefs.getInt(this, Prefs.KEY_CURVE_STRENGTH, 85);
 
-        // Page 1 Quick Toggles sync
+        // Page 1 Quick Toggles sync & Setup/Connection Banner
+        if (quickSetupBanner != null && quickSetupTitleTv != null && quickSetupDescTv != null && quickSetupActionBtn != null) {
+            if (!daemonOk) {
+                quickSetupBanner.setVisibility(View.VISIBLE);
+                quickSetupTitleTv.setText(getString(R.string.quick_setup_offline_title));
+                quickSetupDescTv.setText(getString(R.string.quick_setup_offline_desc));
+                quickSetupActionBtn.setText(getString(R.string.common_refresh));
+                quickSetupActionBtn.setOnClickListener(v -> {
+                    sendServiceAction(AuraService.ACTION_START);
+                    refreshAllStatus();
+                });
+            } else if (!overlayOk || !writeOk || !headFollowOk) {
+                quickSetupBanner.setVisibility(View.VISIBLE);
+                quickSetupTitleTv.setText(getString(R.string.quick_setup_perm_title));
+                quickSetupDescTv.setText(getString(R.string.quick_setup_perm_desc));
+                quickSetupActionBtn.setText(getString(R.string.quick_setup_perm_btn));
+                quickSetupActionBtn.setOnClickListener(v -> checkPermissions());
+            } else {
+                quickSetupBanner.setVisibility(View.GONE);
+            }
+        }
+        boolean noRoot = isConfirmedNoRoot();
+        String rootPfx = noRoot ? getString(R.string.common_root_required_prefix) : "";
         if (quickHeaderChip != null) {
             String chipTxt = daemonOk
                     ? (activeFollowCount > 0
@@ -2348,24 +2471,31 @@ public class MainActivity extends Activity {
             quickHeaderChip.setState(daemonOk ? XrWidgets.STATUS_OK : XrWidgets.STATUS_NEUTRAL, chipTxt);
         }
         boolean is90 = "90".equals(hzMode) && !hzDrifted;
-        if (qtHzSwitch != null) qtHzSwitch.setCheckedQuiet("90".equals(hzMode));
+        if (qtHzSwitch != null) qtHzSwitch.setCheckedQuiet(!noRoot && "90".equals(hzMode));
         if (qtHzSub != null) {
-            qtHzSub.setText(is90 ? getString(R.string.quick_hz_sub_90) : getString(R.string.quick_hz_sub_other, liveHzDisplay));
+            String baseHz = is90 ? getString(R.string.quick_hz_sub_90) : getString(R.string.quick_hz_sub_other, liveHzDisplay);
+            qtHzSub.setText(rootPfx + baseHz);
         }
-        refreshQuickCurveRow(curveStr);
+        refreshQuickCurveRow(noRoot ? 0 : curveStr);
+        if (noRoot && qtCurveSub != null) {
+            qtCurveSub.setText(rootPfx + getString(R.string.quick_curve_sub_off));
+        }
         if (qtAirSwitch != null) qtAirSwitch.setCheckedQuiet(airOn);
         if (qtAutoSleepSwitch != null) qtAutoSleepSwitch.setCheckedQuiet(autoSleepOn);
         if (qtHandSwitch != null) qtHandSwitch.setCheckedQuiet(handOff);
-        if (qtWmHidSwitch != null) qtWmHidSwitch.setCheckedQuiet(wmHidOn);
-        if (qtBypassSwitch != null) qtBypassSwitch.setCheckedQuiet(bypassOn);
+        if (qtWmHidSwitch != null) qtWmHidSwitch.setCheckedQuiet(!noRoot && wmHidOn);
+        if (qtWmHidSub != null) qtWmHidSub.setText(rootPfx + getString(R.string.quick_wm_sub));
+        if (qtBypassSwitch != null) qtBypassSwitch.setCheckedQuiet(!noRoot && bypassOn);
         if (qtBypassSub != null) {
-            qtBypassSub.setText(bypassOn
+            String baseByp = bypassOn
                     ? getString(R.string.quick_bypass_sub_on, bypassLimit)
-                    : getString(R.string.quick_bypass_sub_off));
+                    : getString(R.string.quick_bypass_sub_off);
+            qtBypassSub.setText(rootPfx + baseByp);
         }
-        if (qtMultiAudioSwitch != null) qtMultiAudioSwitch.setCheckedQuiet(multiAudioOn);
-        if (qtVkbSwitch != null) qtVkbSwitch.setCheckedQuiet(vkbBoostOn);
-        if (qtVkbSub != null) qtVkbSub.setText(formatQuickVkbSubtitle(vkbBoostOn));
+        if (qtMultiAudioSwitch != null) qtMultiAudioSwitch.setCheckedQuiet(!noRoot && multiAudioOn);
+        if (qtMultiAudioSub != null) qtMultiAudioSub.setText(rootPfx + getString(R.string.quick_audio_sub));
+        if (qtVkbSwitch != null) qtVkbSwitch.setCheckedQuiet(!noRoot && vkbBoostOn);
+        if (qtVkbSub != null) qtVkbSub.setText(rootPfx + formatQuickVkbSubtitle(vkbBoostOn));
 
         // Page 2 Refresh Rate sync (always shows real hardware Hz, warns on drift!)
         if (hzHeaderChip != null) {
@@ -2411,6 +2541,9 @@ public class MainActivity extends Activity {
         }
         if (edidSegBar != null) edidSegBar.setSelectedIndex(enhEdid ? 1 : 0);
         if (edidTableView != null) edidTableView.setActiveEnhanced(enhEdid);
+        if (btnReflashEdid != null) {
+            btnReflashEdid.setVisibility((AuraService.dpinCanSwitch && enhEdid) ? View.VISIBLE : View.GONE);
+        }
         if (edidSwitchStatusTv != null) {
             String msg = AuraService.dpinSwitchMessage;
             if (msg != null && !msg.isEmpty()) {
@@ -2421,6 +2554,15 @@ public class MainActivity extends Activity {
             }
         }
         if (dpinWmHidSwitch != null) dpinWmHidSwitch.setCheckedQuiet(wmHidOn);
+        if (wmHidStatusTv != null) {
+            String tel = AuraService.wmHidTelemetry;
+            if (tel != null && !tel.isEmpty()) {
+                wmHidStatusTv.setText(getString(R.string.wired_mouse_status_prefix, tel));
+                wmHidStatusTv.setVisibility(View.VISIBLE);
+            } else {
+                wmHidStatusTv.setVisibility(View.GONE);
+            }
+        }
         if (wmModeSegBar != null) wmModeSegBar.setSelectedIndex(wmMode == 1 ? 1 : 0);
         if (wiredMouseSubControls != null) {
             wiredMouseSubControls.setAlpha(wmHidOn ? 1f : 0.42f);
@@ -3051,9 +3193,62 @@ public class MainActivity extends Activity {
                     Uri.parse("package:" + getPackageName())));
             return;
         }
-        Toast.makeText(this, getString(R.string.sys_perm_all_granted), Toast.LENGTH_SHORT).show();
+        if (!OverlayManager.isUsingHeadFollowLayer()) {
+            Toast.makeText(this, getString(R.string.sys_perm_a11y_toast), Toast.LENGTH_LONG).show();
+            try {
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            } catch (Throwable ignored) {}
+            return;
+        }
+        if (!AuraService.isDaemonConnected) {
+            Toast.makeText(this, getString(R.string.sys_perm_daemon_missing), Toast.LENGTH_LONG).show();
+        } else {
+            Toast.makeText(this, getString(R.string.sys_perm_all_granted), Toast.LENGTH_SHORT).show();
+        }
         syncService();
         refreshAllStatus();
+    }
+
+    private boolean isConfirmedNoRoot() {
+        return AuraService.isDaemonConnected
+                && AuraService.latestOtaStatus.loaded
+                && !AuraService.latestOtaStatus.activeHasKsu;
+    }
+
+    private boolean blockIfNoRoot(XrWidgets.XrSwitch sw, boolean revertTo) {
+        if (!isConfirmedNoRoot()) return false;
+        if (sw != null) sw.setCheckedQuiet(revertTo);
+        Toast.makeText(this, getString(R.string.common_root_required_toast), Toast.LENGTH_LONG).show();
+        return true;
+    }
+
+    private void openEdidSwitchDialog(boolean wantEnhanced) {
+        if (AuraService.dpinSwitchBusy) {
+            Toast.makeText(this, getString(R.string.wired_edid_busy_toast), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[][] kv = {
+                {getString(R.string.wired_edid_dlg_kv_target),
+                        getString(wantEnhanced ? R.string.wired_edid_dlg_kv_target_enh : R.string.wired_edid_dlg_kv_target_stock)},
+                {getString(R.string.wired_edid_dlg_kv_modes),
+                        getString(wantEnhanced ? R.string.wired_edid_dlg_kv_modes_enh : R.string.wired_edid_dlg_kv_modes_stock)},
+                {getString(R.string.wired_edid_dlg_kv_hdcp), getString(R.string.wired_edid_dlg_kv_hdcp_val)}
+        };
+        XrWidgets.showSpatialDialog(this, R.drawable.ic_xr_monitor,
+                getString(wantEnhanced ? R.string.wired_edid_dlg_title_enh : R.string.wired_edid_dlg_title_stock),
+                getString(R.string.wired_edid_dlg_body),
+                kv, getString(R.string.wired_edid_dlg_confirm), () -> {
+                    Intent i = new Intent(this, AuraService.class);
+                    i.setAction(AuraService.ACTION_DPIN_EDID_SWITCH);
+                    i.putExtra(AuraService.EXTRA_EDID_MODE, wantEnhanced ? "enhanced" : "stock");
+                    startForegroundService(i);
+                });
+    }
+
+    private String formatForceThreshLabel(int v) {
+        int lvlRes = (v < 4500) ? R.string.ptr_force_level_light
+                : (v < 8500 ? R.string.ptr_force_level_med : R.string.ptr_force_level_firm);
+        return v + " (" + getString(lvlRes) + ")";
     }
 
     private String getInstalledAppVersion() {

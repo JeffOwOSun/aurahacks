@@ -161,7 +161,7 @@ public final class OtaState {
         public String stagedBuildDisplay() {
             if (!stagedBuild.isEmpty()) return stagedBuild;
             if (!inactivePatchLevel.isEmpty()) return "Patch " + inactivePatchLevel;
-            return "未知新版本";
+            return "Pending build";
         }
 
         public String overviewWarningText() {
@@ -274,7 +274,7 @@ public final class OtaState {
         st.loaded = true;
         Map<String, Object> root = parseJsonObject(json);
         if (root == null) {
-            st.error = "无效的 OTA 状态 JSON";
+            st.error = "Invalid OTA status JSON";
             return st;
         }
         st.patcherInstalled = getBool(root, "patcher_installed", false);
@@ -305,7 +305,7 @@ public final class OtaState {
 
     public static OtaPrepareResult parsePrepareResponse(String line) {
         if (line == null) {
-            return new OtaPrepareResult(false, "空响应", "", "", "", "", "");
+            return new OtaPrepareResult(false, "Empty response", "", "", "", "", "");
         }
         String body = line.trim();
         boolean daemonOk = true;
@@ -313,18 +313,18 @@ public final class OtaState {
             String rest = body.substring("OTA_PREP_RES ".length()).trim();
             int sp = rest.indexOf(' ');
             if (sp <= 0) {
-                return new OtaPrepareResult(false, "格式错误: " + body, "", "", "", "", "");
+                return new OtaPrepareResult(false, "Malformed response: " + body, "", "", "", "", "");
             }
             daemonOk = "1".equals(rest.substring(0, sp).trim());
             body = rest.substring(sp + 1).trim();
         }
         Map<String, Object> root = parseJsonObject(body);
         if (root == null) {
-            return new OtaPrepareResult(false, "JSON 解析失败: " + body, "", "", "", "", "");
+            return new OtaPrepareResult(false, "JSON parse error: " + body, "", "", "", "", "");
         }
         boolean jsonOk = getBool(root, "ok", false);
         boolean ok = daemonOk && jsonOk;
-        String reason = getString(root, "reason", ok ? "" : "准备失败");
+        String reason = getString(root, "reason", ok ? "" : "Prepare failed");
         return new OtaPrepareResult(
                 ok,
                 reason,

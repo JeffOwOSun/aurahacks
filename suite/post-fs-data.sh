@@ -7,8 +7,8 @@
 #   - Any subset/combination of the 4 standalone modules:
 #       * `aura_refresh_rate`   (hz)
 #       * `aura_dpin_ultrawide` (dpin)
-#       * `aura_curved_panels`  (curved: SpaceFlinger Hooks 1-4, 13-17)
-#       * `aura_spatial_mouse`  (input:  SpaceFlinger Hooks 5-12 + aura_inputd)
+#       * `aura_curved_panels`  (curved: SpaceFlinger Hooks 1-4, 13-17, 19-20)
+#       * `aura_spatial_mouse`  (input:  SpaceFlinger Hooks 5-12, 18 + aura_inputd)
 #
 # Safety guarantees:
 #   1. Zero proprietary blobs; patches live unmounted stock OS binaries directly on device.
@@ -136,7 +136,7 @@ file_sha() {
         P_ASP="1.50"
         P_SS="2.0"
         P_HM="0"
-        P_CT="0"
+        P_CT="1"
         if [ -f "$PANEL_CONF" ]; then
             while IFS='=' read -r k v; do
                 case "$k" in

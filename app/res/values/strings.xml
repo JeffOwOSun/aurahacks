@@ -54,6 +54,8 @@
     <string name="common_force_flat">Always flat</string>
     <string name="common_live_active">Live</string>
     <string name="common_no_change">No change</string>
+    <string name="common_root_required_prefix">Requires Root · </string>
+    <string name="common_root_required_toast">This feature requires KernelSU Root (see Getting Started Path 3)</string>
 
     <!-- Navigation Rail (6 Pages) -->
     <string name="nav_quick">Quick toggles</string>
@@ -69,6 +71,14 @@
     <string name="quick_ota_banner_title">System update ready to install</string>
     <string name="quick_ota_banner_desc">Preserve Root before rebooting so your enhancements carry over seamlessly.</string>
     <string name="quick_ota_banner_btn">Preserve Root</string>
+    <string name="quick_setup_offline_title">Background service not connected</string>
+    <string name="quick_setup_offline_desc">No-Root: reconnect Puck to your computer and run install_prebuilt.sh after rebooting. Rooted: ensure AuraHacks-Suite is enabled in KernelSU Manager.</string>
+    <string name="quick_setup_perm_title">Finish 1-tap permission setup</string>
+    <string name="quick_setup_perm_desc">Grant Overlay, System Settings, and Spatial Overlay Accessibility so HUD rings and temple controls work everywhere.</string>
+    <string name="quick_setup_perm_btn">Grant permissions</string>
+    <string name="quick_guide_title">Quick Start · 5 Essential Gestures</string>
+    <string name="quick_guide_dismiss">Got it</string>
+    <string name="quick_guide_body">• Pointer: Aim Puck with your wrist · Tap = click · Swipe pad = scroll · Firm press or 2-finger tap = right-click\n• Windows: Drag the top pill directly to move · Twist wrist while dragging = push / pull distance\n• Direct Touch: Pull a window close &amp; poke with 2 fingers · Tuck thumb to auto-hide hand laser\n• Hand Mute: Double-clap flat palms vertically to pause/resume hands (soft click on Clap 1)\n• Temple Buttons: Short-press small button = Brightness / Dimming / Volume (+/- adjusts) · Hold 1s = recenter</string>
     <string name="quick_sec_toggles">Everyday toggles</string>
     <string name="quick_sec_actions">Quick actions</string>
 
@@ -139,7 +149,7 @@
     <string name="wired_edid_busy_toast">Switching EDID profile, please wait…</string>
     <string name="wired_edid_dlg_title_enh">Switch to Enhanced EDID?</string>
     <string name="wired_edid_dlg_title_stock">Restore Standard EDID?</string>
-    <string name="wired_edid_dlg_body">Switching EDID writes to the display bridge chip. Unplug the computer USB-C cable first while keeping glasses connected. Takes about 3 seconds and preserves HDCP.</string>
+    <string name="wired_edid_dlg_body">Switching EDID writes to the display bridge chip. Unplug the computer USB-C cable first while keeping glasses connected. Takes about 5–10 seconds and preserves HDCP.</string>
     <string name="wired_edid_dlg_kv_target">Target profile</string>
     <string name="wired_edid_dlg_kv_target_enh">Enhanced EDID (4K / Ultrawide / 90Hz)</string>
     <string name="wired_edid_dlg_kv_target_stock">Standard EDID (1080p 60Hz only)</string>
@@ -150,6 +160,9 @@
     <string name="wired_edid_dlg_kv_hdcp_val">Fully preserved</string>
     <string name="wired_edid_dlg_confirm">Switch now</string>
     <string name="wired_edid_helper">Change active output resolution in macOS or Windows Display Settings.</string>
+    <string name="wired_edid_reflash_btn">Re-flash EDID</string>
+    <string name="wired_edid_root_needed">Switching EDID requires KernelSU Root + AuraHacks-Suite (or aura-dpin-ultrawide)</string>
+    <string name="wired_mouse_status_prefix">Status: %1$s</string>
 
     <!-- EDID Table -->
     <string name="edid_col_spec">Resolution / Feature</string>
@@ -233,7 +246,7 @@
     <string name="ptr_title">Pointer &amp; touch</string>
     <string name="ptr_subtitle">Laser pointing, touchpad gestures, haptics, and temple controls</string>
     <string name="ptr_sec_laser">Laser pointer</string>
-    <string name="ptr_beam_title">Proximal fading beam</string>
+    <string name="ptr_beam_title">Auto-fading laser beam</string>
     <string name="ptr_beam_sub">Fades cleanly before reaching windows so text stays unobstructed</string>
     <string name="ptr_fov_title">Optical FOV auto-calibration</string>
     <string name="ptr_fov_sub">Absorbs overshoot at view edges automatically without recentering</string>
@@ -262,6 +275,10 @@
     <string name="ptr_press_thresh">Threshold %1$d</string>
     <string name="ptr_press_reset">Reset</string>
     <string name="ptr_force_thresh_title">Force-press threshold</string>
+    <string name="ptr_press_hint">Press firmly on the Puck touchpad to watch the bar move, then set threshold just below your peak.</string>
+    <string name="ptr_force_level_light">Light</string>
+    <string name="ptr_force_level_med">Medium</string>
+    <string name="ptr_force_level_firm">Firm</string>
     <string name="ptr_handed_title">Handedness</string>
     <string name="ptr_handed_sub">Optimizes palm deadzone and laser beam origin for one-hand use</string>
     <string name="ptr_handed_right">Right hand</string>
@@ -290,10 +307,11 @@
     <string name="ptr_sec_gestures">Gestures &amp; temple buttons</string>
     <string name="ptr_hand_lock_sub">Disables hand tracking without falling back to head cursor</string>
     <string name="ptr_clap_title">Double-clap hand mute</string>
-    <string name="ptr_clap_sub">Clap flat palms twice vertically to mute or resume hand tracking</string>
+    <string name="ptr_clap_sub">Clap flat palms twice vertically to mute or resume hands (feel a soft tick on Clap 1)</string>
     <string name="ptr_temple_title">3-mode temple HUD</string>
-    <string name="ptr_temple_sub">Small button cycles Brightness, Dimming, and Volume; +/- adjusts</string>
-    <string name="ptr_dim_levels_title">Electrochromic dimming steps</string>
+    <string name="ptr_temple_sub">Short-press small button for Brightness, Dimming, or Volume (+/- adjusts); hold 1s to recenter</string>
+    <string name="ptr_dim_levels_title">Electrochromic lens dimming</string>
+    <string name="ptr_dim_fixed_desc" formatted="false">5 hardware lens tint levels (10% · 30% · 50% · 70% · 90%), adjusted bidirectionally via temple +/-</string>
     <string name="ptr_dim_preview">Preview HUD</string>
     <string name="ptr_dim_2">2 steps</string>
     <string name="ptr_dim_3">3 steps</string>
@@ -401,6 +419,8 @@
     <string name="sys_perm_btn_dev">Developer options</string>
     <string name="sys_perm_dev_toast">Enable Developer options in About device first</string>
     <string name="sys_perm_all_granted">All required permissions granted</string>
+    <string name="sys_perm_a11y_toast">Enable \'AuraHacks Spatial Overlay\' under Accessibility for head-tracked HUD rings</string>
+    <string name="sys_perm_daemon_missing">Permissions granted — start the background service (run install_prebuilt.sh on No-Root, or check KernelSU Manager if Rooted)</string>
     <string name="sys_diag_waiting">Waiting for diagnostic data…</string>
 
     <!-- Dialogs -->
@@ -441,6 +461,7 @@
     <string name="toast_hz_changed">Refresh rate: %1$s</string>
     <string name="toast_hz_auto_full">Auto (60/72/90 Hz)</string>
     <string name="toast_pad_ready">Touchpad overlay ready</string>
+    <string name="toast_temple_hud_preview">Temple HUD shown · Short-press small temple button to cycle mode, +/- to adjust</string>
 
     <!-- Touchpad Overlay View -->
     <string name="pad_sleep_title">Vertical sleep lock</string>
@@ -478,6 +499,20 @@
     <string name="svc_ota_prep_fail">✗ Failed to preserve Root: %1$s</string>
     <string name="svc_dpin_no_daemon">Background service disconnected; cannot switch EDID</string>
     <string name="svc_dpin_switching">Switching EDID profile — keep computer USB-C unplugged…</string>
+    <string name="svc_dpin_ok_enhanced">Enhanced EDID active — reconnect your computer USB-C cable</string>
+    <string name="svc_dpin_ok_stock">Restored Standard EDID (1080p 60 Hz)</string>
+    <string name="svc_dpin_err_no_tool">EDID tool not found — install AuraHacks-Suite or aura-dpin-ultrawide first</string>
+    <string name="svc_dpin_err_unplug">Switch failed — unplug the computer USB-C cable first and retry</string>
+    <string name="svc_upd_stage_suite">Installing AuraHacks-Suite KernelSU module…</string>
+    <string name="svc_upd_stage_apk">Updating AuraHacks control app…</string>
+    <string name="svc_upd_ok_both">Suite module &amp; app updated (reboot to activate new module)</string>
+    <string name="svc_upd_ok_suite">Suite module updated (reboot to activate)</string>
+    <string name="svc_upd_ok_apk">AuraHacks app updated</string>
+    <string name="svc_upd_err_no_ksud">KernelSU not detected (/data/adb/ksud missing — Root required for Suite)</string>
+    <string name="svc_upd_err_stage_apk">Failed to stage APK to /data/local/tmp</string>
+    <string name="svc_upd_err_busy">Update already in progress, please wait</string>
+    <string name="svc_upd_err_ksud_fail">Module install failed: %1$s</string>
+    <string name="svc_upd_err_pm_fail">App install failed: %1$s</string>
 
     <string name="svc_rel_checking">Connecting to GitHub to check latest release…</string>
     <string name="svc_rel_parse_err">✗ Could not parse GitHub Release response</string>
@@ -520,7 +555,7 @@
     <string name="diag_detail_fmt">\nDetails: %1$s</string>
     <string name="diag_daemon_line">Daemon: aura_inputd (127.0.0.1:19837) · HID: /dev/hidg0 · Verify: SHA256SUMS.txt</string>
     <string name="diag_batt_line">Battery telemetry: %1$s</string>
-    <string name="diag_ksu_line">KernelSU build: cd kernel_build &amp;&amp; ./build_ksu_boot.sh · Stop: ./stop_daemon.sh</string>
+    <string name="diag_ksu_line">KernelSU build: ./kernel_build/build_ksu_boot.sh · Stop: ./stop_daemon.sh</string>
 
     <!-- Virtual Keyboard & Swype (PR #24) -->
     <string name="vkb_sec_title">Virtual keyboard &amp; Swype</string>
@@ -585,10 +620,10 @@
     <!-- Near-Field 2-Finger Direct Poke & Pull-Near (PR #26) -->
     <string name="poke_sec_title">Near-field 2-finger direct touch</string>
     <string name="poke_en_title">Arm\'s-reach windows &amp; 2-finger poke</string>
-    <string name="poke_en_sub">Pull any window close to your hands for natural two-finger typing and touch</string>
+    <string name="poke_en_sub">Pull any window close for 2-finger typing; tucking your thumb hides the hand laser automatically</string>
     <string name="poke_min_dist_title">Minimum pull distance</string>
     <string name="poke_hover_title">Finger hover range</string>
     <string name="poke_cm_fmt">%1$d cm</string>
-    <string name="poke_reload_note">Pull distance applies immediately; finger poke range takes effect after SpaceFlinger reloads or reboots.</string>
+    <string name="poke_reload_note">Pull distance applies immediately; finger hover range applies after restarting your glasses.</string>
     <string name="dock_btn_pull_near">Pull near</string>
 </resources>

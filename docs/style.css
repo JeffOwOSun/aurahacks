@@ -242,8 +242,6 @@ h3 {
 }
 .pill-green  { background: rgba(52, 211, 153, 0.14); color: var(--green); border: 1px solid rgba(52, 211, 153, 0.3); }
 .pill-blue   { background: rgba(56, 189, 248, 0.14); color: var(--accent); border: 1px solid rgba(56, 189, 248, 0.3); }
-.pill-amber  { background: rgba(251, 191, 36, 0.14); color: var(--amber); border: 1px solid rgba(251, 191, 36, 0.3); }
-.pill-purple { background: rgba(167, 139, 250, 0.14); color: #c4b5fd; border: 1px solid rgba(167, 139, 250, 0.35); }
 
 /* Callouts */
 .callout {
@@ -361,9 +359,6 @@ pre code { background: none; padding: 0; color: inherit; font-size: inherit; }
   border-color: rgba(56, 189, 248, 0.55);
   transform: translateY(-2px);
 }
-.shot-card.wide {
-  grid-column: 1 / -1;
-}
 .shot-card a {
   display: block;
   background: #070b12;
@@ -385,26 +380,6 @@ pre code { background: none; padding: 0; color: inherit; font-size: inherit; }
   color: #fff;
   font-size: 0.94rem;
   margin-bottom: 3px;
-}
-.hud-strip {
-  margin: 18px 0;
-  padding: 18px;
-  background: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  text-align: center;
-}
-.hud-strip img {
-  max-width: 560px;
-  width: 100%;
-  height: auto;
-  border-radius: 12px;
-  display: block;
-  margin: 0 auto 10px;
-}
-.hud-strip figcaption {
-  font-size: 0.86rem;
-  color: var(--muted);
 }
 .tab-btn {
   background: transparent;

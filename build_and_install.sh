@@ -41,7 +41,7 @@ if [ "$BUILD_ONLY" = "0" ]; then
   if [ -n "${ADB_SERIAL:-}" ]; then
     SERIAL="$ADB_SERIAL"
   else
-    SERIAL="$(adb devices -l | awk '/axrpuck|Android_XR_Puck/{print $1; exit}')"
+    SERIAL="$(adb devices -l | awk '/device / && (/axrpuck/ || /Android_XR_Puck/ || /product:axros/) {print $1; exit}')"
   fi
   if [ -z "$SERIAL" ]; then
     echo "ERROR: XREAL Aura Puck (axrpuck) not found in 'adb devices -l'"
@@ -49,6 +49,11 @@ if [ "$BUILD_ONLY" = "0" ]; then
     exit 1
   fi
   ADB=(adb -s "$SERIAL")
+  DEV_NAME="$("${ADB[@]}" shell getprop ro.product.device | tr -d '\r\n')"
+  if [ "$DEV_NAME" != "axrpuck" ]; then
+    echo "ERROR: Target device $SERIAL reported ro.product.device='$DEV_NAME' (expected 'axrpuck'). Refusing to proceed."
+    exit 1
+  fi
   echo "=== Target Puck: $SERIAL ==="
 else
   echo "=== Build-only mode (skipping ADB device deployment) ==="
@@ -95,33 +100,42 @@ if [ "$BUILD_ONLY" = "1" ]; then
   exit 0
 fi
 
-echo "=== [4/6] Installing KernelSU Root auto-start service (/data/adb/service.d/99_aurahacks.sh) ==="
+echo "=== [4/6] Deploying native ARM64 daemon (aura_inputd) ==="
 # Deploy the new aura_inputd BEFORE installing the APK so a newly upgraded AuraService
 # never connects to a stale previous-version daemon on its first migration handshake!
 "${ADB[@]}" push "$BUILD/aura_inputd" /data/local/tmp/aura_inputd
 "${ADB[@]}" shell chmod 755 /data/local/tmp/aura_inputd
 
+IS_ROOT=0
 if "${ADB[@]}" shell 'su -c id' >/dev/null 2>&1; then
-  "${ADB[@]}" push "$ROOT/99_aurahacks.sh" /data/local/tmp/99_aurahacks.sh
-  "${ADB[@]}" shell 'su -c "
+  IS_ROOT=1
+  SUITE_ACTIVE="$("${ADB[@]}" shell 'su -c "[ -d /data/adb/modules/aurahacks_suite ] && [ ! -f /data/adb/modules/aurahacks_suite/disable ] && echo 1 || echo 0"' | tr -d '\r\n')"
+  if [ "$SUITE_ACTIVE" != "1" ]; then
+    "${ADB[@]}" push "$ROOT/99_aurahacks.sh" /data/local/tmp/99_aurahacks.sh
+  fi
+  "${ADB[@]}" shell "su -c '
     mkdir -p /data/adb/aurahacks /data/adb/service.d
     pkill -x aura_inputd 2>/dev/null || true
     sleep 0.3
     rm -f /data/adb/aurahacks/aura_inputd
     cp /data/local/tmp/aura_inputd /data/adb/aurahacks/aura_inputd
     chmod 755 /data/adb/aurahacks/aura_inputd
-    cp -f /data/local/tmp/99_aurahacks.sh /data/adb/service.d/99_aurahacks.sh
-    chmod 755 /data/adb/service.d/99_aurahacks.sh
+    if [ \"$SUITE_ACTIVE\" != \"1\" ] && [ -f /data/local/tmp/99_aurahacks.sh ]; then
+      cp -f /data/local/tmp/99_aurahacks.sh /data/adb/service.d/99_aurahacks.sh
+      chmod 755 /data/adb/service.d/99_aurahacks.sh
+    fi
     [ -f /data/adb/aurahacks/bypass.conf ] || echo \"1 80\" > /data/adb/aurahacks/bypass.conf
-    nohup /data/adb/aurahacks/aura_inputd </dev/null >/data/adb/aurahacks/aura_inputd.log 2>&1 &
+    setsid /data/adb/aurahacks/aura_inputd </dev/null >/data/adb/aurahacks/aura_inputd.log 2>&1 &
     settings put system multi_audio_focus_enabled 1 </dev/null >/dev/null 2>&1 || true
     service call audio 153 i32 1 </dev/null >/dev/null 2>&1 || true
-  "'
-  echo "Deployed Root daemon + KernelSU service.d permanent auto-start!"
+  '"
+  echo "Deployed Root daemon!"
 else
   "${ADB[@]}" shell "pkill -x aura_inputd || true"
   sleep 0.3
   "${ADB[@]}" shell "setsid /data/local/tmp/aura_inputd </dev/null >/data/local/tmp/aura_inputd.log 2>&1 &"
+  "${ADB[@]}" shell "settings put system multi_audio_focus_enabled 1" || true
+  echo "Started non-root daemon (re-run after reboot, or unlock Root for permanent auto-start)."
 fi
 
 echo "=== [5/6] Installing APK & granting permissions on Puck ==="
@@ -147,35 +161,50 @@ echo "Enabled head-following HUD layer: $A11Y_SVC"
 
 # Prepend our Quick Settings tiles if not already present (alongside Wi-Fi / BT / Recenter)
 CUR_TILES="$("${ADB[@]}" shell settings get secure sysui_qs_tiles | tr -d '\r\n')"
+if [[ -z "$CUR_TILES" || "$CUR_TILES" == "null" ]]; then
+  CUR_TILES=""
+fi
 HAND_TILE="custom(${PKG}/.HandGestureTileService)"
 AIR_TILE="custom(${PKG}/.AirMouseTileService)"
 CURVE_TILE="custom(${PKG}/.CurvedPanelTileService)"
 NEW_TILES="$CUR_TILES"
-if [[ "$NEW_TILES" != *"$AIR_TILE"* ]]; then
-  NEW_TILES="${AIR_TILE},${NEW_TILES}"
-fi
-if [[ "$NEW_TILES" != *"$HAND_TILE"* ]]; then
-  NEW_TILES="${HAND_TILE},${NEW_TILES}"
-fi
-if [[ "$NEW_TILES" != *"$CURVE_TILE"* ]]; then
-  NEW_TILES="${CURVE_TILE},${NEW_TILES}"
+prepend_tile() {
+  local tile="$1"
+  if [[ "$NEW_TILES" != *"$tile"* ]]; then
+    if [ -n "$NEW_TILES" ]; then
+      NEW_TILES="${tile},${NEW_TILES}"
+    else
+      NEW_TILES="${tile}"
+    fi
+  fi
+}
+prepend_tile "$AIR_TILE"
+prepend_tile "$HAND_TILE"
+if [ "$IS_ROOT" = "1" ]; then
+  prepend_tile "$CURVE_TILE"
 fi
 if [[ "$NEW_TILES" != "$CUR_TILES" ]]; then
   "${ADB[@]}" shell "settings put secure sysui_qs_tiles '$NEW_TILES'"
-  echo "Added Quick Settings tiles: 曲面与锐度, 手势开关, 空鼠增强"
+  echo "Added Quick Settings tiles: Curved Panels, Hand Gestures, Spatial Pointer"
 fi
 
 echo "=== [6/6] Starting AuraHacks app & live verification ==="
 sleep 0.6
 "${ADB[@]}" shell am start -n "${PKG}/.MainActivity"
 sleep 1.2
-"${ADB[@]}" shell 'su -c "
-  ps -A | grep -E \"aura_inputd|aurahacks\" || true
-  echo \"=== DAEMON LOG ===\"
-  tail -n 20 /data/adb/aurahacks/aura_inputd.log 2>/dev/null || cat /data/local/tmp/aura_inputd.log
-  echo \"=== MULTI AUDIO FOCUS ===\"
-  dumpsys audio | grep -i \"Multi Audio Focus\" | head -n 3
-  echo \"=== BYPASS CHARGING STATUS ===\"
-  echo \"charge_control_en=\$(cat /sys/class/qcom-battery/charge_control_en) end=\$(cat /sys/class/power_supply/battery/charge_control_end_threshold)% restrict=\$(cat /sys/class/qcom-battery/restrict_chg) cur_cap=\$(cat /sys/class/qcom-battery/restrict_cur)uA status=\$(cat /sys/class/power_supply/battery/status) usb2_cur=\$(cat /sys/class/power_supply/usb-2/current_now)uA\"
-"'
-echo "Done! Root daemon & AuraService now auto-start permanently on every reboot."
+if [ "$IS_ROOT" = "1" ]; then
+  "${ADB[@]}" shell 'su -c "
+    ps -A | grep -E \"aura_inputd|aurahacks\" || true
+    echo \"=== DAEMON LOG ===\"
+    tail -n 20 /data/adb/aurahacks/aura_inputd.log 2>/dev/null || cat /data/local/tmp/aura_inputd.log
+    echo \"=== MULTI AUDIO FOCUS ===\"
+    dumpsys audio | grep -i \"Multi Audio Focus\" | head -n 3
+    echo \"=== BYPASS CHARGING STATUS ===\"
+    echo \"charge_control_en=\$(cat /sys/class/qcom-battery/charge_control_en 2>/dev/null) end=\$(cat /sys/class/power_supply/battery/charge_control_end_threshold 2>/dev/null)% restrict=\$(cat /sys/class/qcom-battery/restrict_chg 2>/dev/null) cur_cap=\$(cat /sys/class/qcom-battery/restrict_cur 2>/dev/null)uA status=\$(cat /sys/class/power_supply/battery/status 2>/dev/null)\"
+  "'
+  echo "Done! Root daemon & AuraService are live."
+else
+  "${ADB[@]}" shell 'ps -A | grep -E "aura_inputd|aurahacks" || true'
+  "${ADB[@]}" shell 'tail -n 15 /data/local/tmp/aura_inputd.log 2>/dev/null || true'
+  echo "Done! Non-root AuraHacks is live."
+fi

@@ -134,7 +134,7 @@ public class AuraService extends Service implements SensorEventListener {
     public static volatile int dpinWidth = 0;
     public static volatile int dpinHeight = 0;
     public static volatile int dpinFps = 0;
-    public static volatile boolean dpinEdidEnhanced = true;
+    public static volatile boolean dpinEdidEnhanced = false;
     public static volatile boolean dpinCanSwitch = false;
     public static volatile boolean dpinSwitchBusy = false;
     public static volatile String dpinSwitchMessage = "";
@@ -499,6 +499,7 @@ public class AuraService extends Service implements SensorEventListener {
             refreshLocaleState();
         } else if (ACTION_PREVIEW_HUD.equals(action)) {
             showCurrentTempleHud();
+            Toast.makeText(this, getString(R.string.toast_temple_hud_preview), Toast.LENGTH_LONG).show();
         } else if (ACTION_PREVIEW_TOUCHPAD.equals(action)) {
             overlayManager.previewTouchpad();
         } else if (ACTION_TEST_HAPTIC.equals(action)) {
@@ -826,6 +827,7 @@ public class AuraService extends Service implements SensorEventListener {
         enqueueCmd("CFG laser_beam " + (Prefs.getBool(this, Prefs.KEY_LASER_BEAM, true) ? 1 : 0));
         enqueueCmd(String.format(Locale.US, "CFG laser_sens %.2f", Prefs.getFloat(this, Prefs.KEY_AIR_SENS, 1.0f)));
         enqueueCmd("CFG clap_toggle " + (Prefs.getBool(this, Prefs.KEY_CLAP_TOGGLE, true) ? 1 : 0));
+        enqueueCmd("CFG hz_boot_lock " + (Prefs.getBool(this, Prefs.KEY_HZ_BOOT_LOCK, true) ? 1 : 0));
         enqueueCmd("MULTI_AUDIO " + (Prefs.getBool(this, Prefs.KEY_MULTI_AUDIO, true) ? 1 : 0));
         enqueueCmd("BYPASS " + (Prefs.getBool(this, Prefs.KEY_BYPASS_CHARGING, true) ? 1 : 0)
                 + " " + Prefs.getInt(this, Prefs.KEY_BYPASS_LIMIT, 80));
@@ -1404,11 +1406,12 @@ public class AuraService extends Service implements SensorEventListener {
         } else if (line.startsWith("DPIN_SWITCH_RES ")) {
             String rest = line.substring(16).trim();
             int sp = rest.indexOf(' ');
-            String msg = (sp > 0) ? rest.substring(sp + 1).trim() : rest;
+            String raw = (sp > 0) ? rest.substring(sp + 1).trim() : rest;
+            String msg = localizeDpinSwitchMessage(raw);
             dpinSwitchBusy = false;
             dpinSwitchMessage = msg;
             notifyUi();
-            mainHandler.post(() -> Toast.makeText(AuraService.this, msg, Toast.LENGTH_SHORT).show());
+            mainHandler.post(() -> Toast.makeText(AuraService.this, msg, Toast.LENGTH_LONG).show());
         } else if (line.startsWith("OTA_JSON ")) {
             latestOtaStatus = OtaState.parseOtaStatusJson(line.substring(9).trim());
             notifyUi();
@@ -1426,13 +1429,15 @@ public class AuraService extends Service implements SensorEventListener {
             }
             notifyUi();
         } else if (line.startsWith("UPDATE_PROGRESS ")) {
-            selfUpdateStatus = line.substring(16).trim();
+            String raw = line.substring(16).trim();
+            selfUpdateStatus = localizeUpdateProgress(raw);
             notifyUi();
         } else if (line.startsWith("UPDATE_RES ")) {
             String rest = line.substring(11).trim();
             int sp = rest.indexOf(' ');
             boolean ok = (sp > 0) ? "1".equals(rest.substring(0, sp)) : "1".equals(rest);
-            String msg = (sp > 0) ? rest.substring(sp + 1).trim() : rest;
+            String raw = (sp > 0) ? rest.substring(sp + 1).trim() : rest;
+            String msg = localizeUpdateResult(raw);
             selfUpdateBusy = false;
             selfUpdateSuccess = ok;
             selfUpdateStatus = (ok ? "✓ " : "✗ ") + msg;
@@ -1502,6 +1507,37 @@ public class AuraService extends Service implements SensorEventListener {
                 } catch (Throwable ignored) {}
             }
         }
+    }
+
+    private String localizeDpinSwitchMessage(String code) {
+        if ("OK_ENHANCED".equals(code)) return getString(R.string.svc_dpin_ok_enhanced);
+        if ("OK_STOCK".equals(code)) return getString(R.string.svc_dpin_ok_stock);
+        if ("ERR_NO_TOOL".equals(code)) return getString(R.string.svc_dpin_err_no_tool);
+        if ("ERR_UNPLUG_CABLE".equals(code)) return getString(R.string.svc_dpin_err_unplug);
+        if ("ERR_BUSY".equals(code)) return getString(R.string.wired_edid_busy_toast);
+        return code;
+    }
+
+    private String localizeUpdateProgress(String code) {
+        if ("STAGE_SUITE".equals(code)) return getString(R.string.svc_upd_stage_suite);
+        if ("STAGE_APK".equals(code)) return getString(R.string.svc_upd_stage_apk);
+        return code;
+    }
+
+    private String localizeUpdateResult(String raw) {
+        if ("OK_BOTH".equals(raw)) return getString(R.string.svc_upd_ok_both);
+        if ("OK_SUITE".equals(raw)) return getString(R.string.svc_upd_ok_suite);
+        if ("OK_APK".equals(raw)) return getString(R.string.svc_upd_ok_apk);
+        if ("ERR_NO_KSUD".equals(raw)) return getString(R.string.svc_upd_err_no_ksud);
+        if ("ERR_STAGE_APK".equals(raw)) return getString(R.string.svc_upd_err_stage_apk);
+        if ("ERR_BUSY".equals(raw)) return getString(R.string.svc_upd_err_busy);
+        if (raw.startsWith("ERR_KSUD_FAIL ")) {
+            return getString(R.string.svc_upd_err_ksud_fail, raw.substring("ERR_KSUD_FAIL ".length()));
+        }
+        if (raw.startsWith("ERR_PM_FAIL ")) {
+            return getString(R.string.svc_upd_err_pm_fail, raw.substring("ERR_PM_FAIL ".length()));
+        }
+        return raw;
     }
 
     private void notifyPanelListeners() {

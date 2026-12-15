@@ -45,12 +45,12 @@ bash -n tests/vm/xr_vm.sh
 | Subsystem / Check | Android 34 XR ARM64 VM (`tests/vm/`) | Physical XREAL Aura Puck (`tests/hil/`) |
 | --- | :---: | :---: |
 | **Native ARM64 `aurahacks-patcher` ELF execution** (`--version`, `--help`, `ota-status`, `dpin`, `hz`, fail-closed `sf`) | **Yes** (real Android 14 Bionic ARM64) | **Yes** (real A/B partitions + stock blobs) |
-| **SpaceFlinger 3D window compositing & `dumpsys spf_cpm`** (`space-transform-task-<id>`, `window-task-<id>`, 75 FPS Vulkan compositor, 2558×2558 PNG capture) | **Yes** (official Google XR `libspaceflinger_jni_vulkan.so`) | **Yes** (XREAL Aura SpaceFlinger + 17-hook live bind-mount) |
+| **SpaceFlinger 3D window compositing & `dumpsys spf_cpm`** (`space-transform-task-<id>`, `window-task-<id>`, 75 FPS Vulkan compositor, 2558×2558 PNG capture) | **Yes** (official Google XR `libspaceflinger_jni_vulkan.so`) | **Yes** (XREAL Aura SpaceFlinger + 20-hook live bind-mount) |
 | **`AuraHacks.apk` UI & `AuraService` foreground lifecycle** (0 crashes, XR sensor registration, `input mouse`/`tap`) | **Yes** | **Yes** |
 | **3DoF Spatial Mouse JSONL sensor trace replay** (`afjk/xreal-aura-sensor-lab` `aura.dataset.v1` `sensors.jsonl`) | **Yes** (deterministic offline + VM) | **Yes** (live `icm45686` 200 Hz IMU) |
 | **Native ARM64 `aura_inputd` TCP 19837 & UDP 19838 protocol** (`AuraService` IPC, `CLAP` 16B & `WmInputPacket` 40B coordinate normalization) | **Yes** (loopback socket + real daemon logs) | **Yes** + closed-loop CoreGraphics cursor verification |
 | **KernelSU-GXR feed schema** (`sources.json`, `update.json`, `suite/module.prop` cross-check) | **Yes** (offline CI + VM runner) | N/A |
-| **SpaceFlinger 17-hook live bind-mount** (curved panels, 4K SS, AXRIF laser, curved handles) | **Fail-closed probe only** (Moohan emulator `.so` has 1 `PT_NOTE`, no duplicate slot) | **Required** (Puck stock `.so`) |
+| **SpaceFlinger 20-hook live bind-mount** (curved panels, 4K SS, AXRIF laser, curved handles, Direct Poke, VKB/Swype, WiredMirror cursor hide) | **Fail-closed probe only** (Moohan emulator `.so` has 1 `PT_NOTE`, no duplicate slot) | **Required** (Puck stock `.so`) |
 | **Bootimg v4 A/B slot repacking & KernelSU OTA survival** | Synthetic `--mock-*` unit tests only | **Required** (live `boot_a`/`boot_b` UFS partitions) |
 | **LT7911UXC 8051 SPI firmware, DP-In 4K60/Ultrawide CamX CSI-2 capture** | Out of scope (no LT7911UXC/CamX HW) | **Required** |
 | **USB-C Gadget `/dev/hidg0` host enumeration (Mac/PC cursor)** | Out of scope (no DWC3 UDC) | **Required** |

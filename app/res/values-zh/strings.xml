@@ -54,6 +54,8 @@
     <string name="common_force_flat">强制平面</string>
     <string name="common_live_active">实时生效</string>
     <string name="common_no_change">无变更</string>
+    <string name="common_root_required_prefix">需 Root · </string>
+    <string name="common_root_required_toast">此功能需要 KernelSU Root（见新手指南路径 3）</string>
 
     <!-- Navigation Rail (6 Pages) -->
     <string name="nav_quick">快捷开关</string>
@@ -69,6 +71,14 @@
     <string name="quick_ota_banner_title">系统更新已准备就绪</string>
     <string name="quick_ota_banner_desc">重启安装前请先保留 Root 权限，避免增强功能失效。</string>
     <string name="quick_ota_banner_btn">前往保留 Root</string>
+    <string name="quick_setup_offline_title">后台守护服务未连接</string>
+    <string name="quick_setup_offline_desc">免 Root 用户重启后需连接电脑运行一次 install_prebuilt.sh；已 Root 用户请确认 KernelSU Manager 中 AuraHacks-Suite 模块已启用。</string>
+    <string name="quick_setup_perm_title">还差一步：完成权限授权</string>
+    <string name="quick_setup_perm_desc">开启悬浮窗、修改系统设置与空间随行无障碍服务，让镜框三环浮层与触控提示随时可用。</string>
+    <string name="quick_setup_perm_btn">一键授权</string>
+    <string name="quick_guide_title">新手速览 · 5 个必学交互</string>
+    <string name="quick_guide_dismiss">知道了</string>
+    <string name="quick_guide_body">• 激光指针：手腕自然指向 · 轻点左键 · 触控板直滑翻页 · 重压或双指轻点 = 右键\n• 拖动窗口：直接拖动窗口顶部小药丸 · 拖动时旋转手腕 = 推远 / 拉近距离\n• 近场直戳：把窗口拉近直接双指戳屏打字 · 收起大拇指时自动隐藏手部激光\n• 拍手静音：双掌竖直平拍两下切换手势静音（第一拍有轻震反馈）\n• 镜腿按键：短按小键轮换亮度 / 电致变 / 音量（+/- 调节）· 长按 1 秒居中视角</string>
     <string name="quick_sec_toggles">高频开关</string>
     <string name="quick_sec_actions">快捷操作</string>
 
@@ -139,7 +149,7 @@
     <string name="wired_edid_busy_toast">正在切换 EDID 规格，请稍候…</string>
     <string name="wired_edid_dlg_title_enh">切换为增强 EDID？</string>
     <string name="wired_edid_dlg_title_stock">恢复为原生 EDID？</string>
-    <string name="wired_edid_dlg_body">切换 EDID 规格需要写入桥接芯片配置。操作前请先拔掉连接电脑的 USB-C 线，并保持眼镜连接，过程约 3 秒且不会影响 HDCP。</string>
+    <string name="wired_edid_dlg_body">切换 EDID 规格需要写入桥接芯片配置。操作前请先拔掉连接电脑的 USB-C 线，并保持眼镜连接，过程约 5–10 秒且不会影响 HDCP。</string>
     <string name="wired_edid_dlg_kv_target">目标规格</string>
     <string name="wired_edid_dlg_kv_target_enh">增强 EDID（4K / 超宽 / 90Hz）</string>
     <string name="wired_edid_dlg_kv_target_stock">原生 EDID（仅 1080p 60Hz）</string>
@@ -150,6 +160,9 @@
     <string name="wired_edid_dlg_kv_hdcp_val">完整保留</string>
     <string name="wired_edid_dlg_confirm">确认切换</string>
     <string name="wired_edid_helper">实际输出分辨率请在 Mac / Windows 的「显示器设置」中切换。</string>
+    <string name="wired_edid_reflash_btn">重新写入 EDID</string>
+    <string name="wired_edid_root_needed">切换 EDID 需要 KernelSU Root 并安装 AuraHacks-Suite（或有线超宽独立模块）</string>
+    <string name="wired_mouse_status_prefix">当前状态：%1$s</string>
 
     <!-- EDID Table -->
     <string name="edid_col_spec">分辨率 / 特性</string>
@@ -233,7 +246,7 @@
     <string name="ptr_title">指针与触控</string>
     <string name="ptr_subtitle">激光指向、触控板手势、震动反馈与镜框按键</string>
     <string name="ptr_sec_laser">激光指针</string>
-    <string name="ptr_beam_title">近端渐隐光束</string>
+    <string name="ptr_beam_title">自动渐隐激光光束</string>
     <string name="ptr_beam_sub">靠近屏幕自动淡出，不遮挡画面文字</string>
     <string name="ptr_fov_title">视野边界自动校准</string>
     <string name="ptr_fov_sub">划至视野边缘自动吸收偏移，无需手动回中</string>
@@ -262,6 +275,10 @@
     <string name="ptr_press_thresh">阈值 %1$d</string>
     <string name="ptr_press_reset">清零</string>
     <string name="ptr_force_thresh_title">重压触发阈值</string>
+    <string name="ptr_press_hint">在 Puck 触控板上用力按压观察上方实时压力条，将阈值设为略低于你的峰值即可。</string>
+    <string name="ptr_force_level_light">轻</string>
+    <string name="ptr_force_level_med">中</string>
+    <string name="ptr_force_level_firm">重</string>
     <string name="ptr_handed_title">单手握持习惯</string>
     <string name="ptr_handed_sub">自动优化掌心防误触区域与光束方向</string>
     <string name="ptr_handed_right">右手单持</string>
@@ -290,10 +307,11 @@
     <string name="ptr_sec_gestures">手势与镜框按键</string>
     <string name="ptr_hand_lock_sub">关闭原生手势识别，且不会切换为头控光标</string>
     <string name="ptr_clap_title">双手拍手静音</string>
-    <string name="ptr_clap_sub">双掌竖直平拍两下切换手势静音</string>
+    <string name="ptr_clap_sub">双掌竖直平拍两下切换手势静音（第一拍有轻震反馈）</string>
     <string name="ptr_temple_title">镜框三环按键浮层</string>
-    <string name="ptr_temple_sub">小键轮换亮度、电致变与音量，+/- 双向调节</string>
-    <string name="ptr_dim_levels_title">电致变调光档位</string>
+    <string name="ptr_temple_sub">短按小键轮换亮度、电致变与音量（+/- 双向调节），长按 1 秒居中视角</string>
+    <string name="ptr_dim_levels_title">电致变镜片调光</string>
+    <string name="ptr_dim_fixed_desc" formatted="false">5 档原厂硬件透光率（10% · 30% · 50% · 70% · 90%），支持镜腿 +/- 双向调节</string>
     <string name="ptr_dim_preview">预览浮层</string>
     <string name="ptr_dim_2">2 档</string>
     <string name="ptr_dim_3">3 档</string>
@@ -307,7 +325,7 @@
 
     <!-- Page 6: System & OTA Guardian -->
     <string name="sys_title">系统与守护</string>
-    <string name="sys_subtitle">系统更新 Root 保护、旁路电源、界面语言与模块状态</string>
+    <string name="sys_subtitle">系统更新 Root 保护、旁路电源、应用显示语言与模块状态</string>
     <string name="sys_chip_partial_err">部分异常</string>
     <string name="sys_chip_pending_ota">有待处理更新</string>
     <string name="sys_chip_degraded">部分降级</string>
@@ -401,6 +419,8 @@
     <string name="sys_perm_btn_dev">打开开发者选项</string>
     <string name="sys_perm_dev_toast">请先在关于设备中开启开发者选项</string>
     <string name="sys_perm_all_granted">全部运行权限均已授予</string>
+    <string name="sys_perm_a11y_toast">请在无障碍服务中开启「AuraHacks 空间随行浮窗」，以显示头部随行三环菜单</string>
+    <string name="sys_perm_daemon_missing">Android 权限已就绪；请先启动后台守护服务（免 Root 运行 install_prebuilt.sh，Root 用户请检查 KernelSU 模块）</string>
     <string name="sys_diag_waiting">等待诊断数据…</string>
 
     <!-- Dialogs -->
@@ -431,7 +451,7 @@
 
     <!-- HUD Banner Toasts & AuraService Status -->
     <string name="toast_hand_muted_title">手势追踪已关闭</string>
-    <string name="toast_hand_muted_sub">再次双击拍手可恢复 · 仅保留触摸板 / 指针</string>
+    <string name="toast_hand_muted_sub">再次平掌连拍两下即可恢复 · 仅保留触摸板 / 指针</string>
     <string name="toast_hand_resumed_title">手势追踪已开启</string>
     <string name="toast_hand_resumed_sub">手势射线与捏合交互已恢复</string>
     <string name="toast_walk_sleep_title">竖持休眠锁定</string>
@@ -441,6 +461,7 @@
     <string name="toast_hz_changed">刷新率已切换：%1$s</string>
     <string name="toast_hz_auto_full">自动 (60/72/90 Hz)</string>
     <string name="toast_pad_ready">触控板浮窗已就绪</string>
+    <string name="toast_temple_hud_preview">已预览镜框三环浮层 · 短按镜腿小键切换模式，+/- 键双向调节</string>
 
     <!-- Touchpad Overlay View -->
     <string name="pad_sleep_title">竖持休眠锁定</string>
@@ -478,6 +499,20 @@
     <string name="svc_ota_prep_fail">✗ 保留 Root 失败：%1$s</string>
     <string name="svc_dpin_no_daemon">守护服务未连接，无法切换 EDID 规格</string>
     <string name="svc_dpin_switching">正在切换 EDID 规格，请勿插入电脑 USB-C 线…</string>
+    <string name="svc_dpin_ok_enhanced">已切换为增强 EDID（重新插上电脑 USB-C 线即可生效）</string>
+    <string name="svc_dpin_ok_stock">已恢复为原生 EDID（1080p 60 Hz）</string>
+    <string name="svc_dpin_err_no_tool">未检测到增强显示工具，请先安装 AuraHacks-Suite 或有线超宽独立模块</string>
+    <string name="svc_dpin_err_unplug">切换失败，请先拔掉连接电脑的 USB-C 线后重试</string>
+    <string name="svc_upd_stage_suite">正在安装 AuraHacks-Suite KernelSU 模块…</string>
+    <string name="svc_upd_stage_apk">正在更新 AuraHacks 控制应用…</string>
+    <string name="svc_upd_ok_both">AuraHacks-Suite 模块与应用均已更新（重启后生效新模块）</string>
+    <string name="svc_upd_ok_suite">AuraHacks-Suite 模块已更新（重启后生效）</string>
+    <string name="svc_upd_ok_apk">AuraHacks 控制应用已更新</string>
+    <string name="svc_upd_err_no_ksud">未检测到 KernelSU（缺少 /data/adb/ksud，安装 Suite 模块需要 Root）</string>
+    <string name="svc_upd_err_stage_apk">暂存 APK 到 /data/local/tmp 失败</string>
+    <string name="svc_upd_err_busy">更新任务正在进行中，请稍候</string>
+    <string name="svc_upd_err_ksud_fail">模块安装失败：%1$s</string>
+    <string name="svc_upd_err_pm_fail">应用安装失败：%1$s</string>
 
     <string name="svc_rel_checking">正在连接 GitHub 检查最新版本…</string>
     <string name="svc_rel_parse_err">✗ 无法解析 GitHub Release 响应</string>
@@ -520,7 +555,7 @@
     <string name="diag_detail_fmt">\n详情：%1$s</string>
     <string name="diag_daemon_line">守护通信：aura_inputd (127.0.0.1:19837) · HID：/dev/hidg0 · 校验：SHA256SUMS.txt</string>
     <string name="diag_batt_line">电池遥测：%1$s</string>
-    <string name="diag_ksu_line">KernelSU 构建：cd kernel_build &amp;&amp; ./build_ksu_boot.sh · 释放接管：./stop_daemon.sh</string>
+    <string name="diag_ksu_line">KernelSU 构建：./kernel_build/build_ksu_boot.sh · 释放接管：./stop_daemon.sh</string>
 
     <!-- Virtual Keyboard & Swype (PR #24) -->
     <string name="vkb_sec_title">虚拟键盘与滑行输入</string>
@@ -585,10 +620,10 @@
     <!-- Near-Field 2-Finger Direct Poke & Pull-Near (PR #26) -->
     <string name="poke_sec_title">近场双指直触</string>
     <string name="poke_en_title">解锁近场窗口与双指直接戳屏</string>
-    <string name="poke_en_sub">允许将任意窗口拉近至手边，直接用双手食指戳屏与打字</string>
+    <string name="poke_en_sub">将任意窗口拉近即可双指直接打字；收起大拇指伸出食指时自动隐藏手部激光</string>
     <string name="poke_min_dist_title">最近拉近距离</string>
     <string name="poke_hover_title">手指靠近感应距离</string>
     <string name="poke_cm_fmt">%1$d cm</string>
-    <string name="poke_reload_note">拉近距离立即生效；手指感应距离将在下次界面重载或重启后生效。</string>
+    <string name="poke_reload_note">拉近距离立即生效；手指感应距离将在下次重启眼镜后生效。</string>
     <string name="dock_btn_pull_near">拉近</string>
 </resources>

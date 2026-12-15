@@ -87,6 +87,9 @@ public final class Prefs {
     public static final String KEY_POKE_HOVER_CM = "near_poke_hover_cm";
     public static final String KEY_POKE_TOUCH_MM = "near_poke_touch_mm";
 
+    // Onboarding Quick Start dismissal
+    public static final String KEY_QUICK_START_DISMISSED = "quick_start_dismissed";
+
     private static SharedPreferences sp(Context c) {
         return c.getSharedPreferences(NAME, Context.MODE_PRIVATE);
     }

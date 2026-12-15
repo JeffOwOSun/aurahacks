@@ -4,4 +4,4 @@ version=v4.0.0
 versionCode=400
 author=AuraHacks
 updateJson=https://raw.githubusercontent.com/JeffOwOSun/aurahacks/main/update.json
-description=Unified zero-blob, self-healing KernelSU suite for XREAL Aura (axrpuck): on-device PIC SpaceFlinger v4 (17 hooks), DP-In Ultrawide/4K Preset C, 60/72/90Hz refresh-rate unlock, KMI-safe inactive-slot OTA Root guardian, persistent aura_inputd daemon, bypass charging, and multi-audio focus.
+description=Unified zero-blob, self-healing KernelSU suite for XREAL Aura (axrpuck): on-device PIC SpaceFlinger v4.0 (20 hooks), DP-In Ultrawide/4K Preset C, 60/72/90Hz refresh-rate unlock + drift watchdog, KMI-safe inactive-slot OTA Root guardian, persistent aura_inputd daemon, bypass charging, and multi-audio focus.

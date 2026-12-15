@@ -2572,6 +2572,7 @@ static void handle_clap_udp_packet(const ClapEventPacket *ev) {
 // ---------------- Live Hardware Refresh-Rate Watchdog (60/72/90Hz) ----------------
 
 #define HZ_CONF_FILE "/data/adb/aurahacks/hz.conf"
+#define HZ_BOOT_LOCK_FILE "/data/adb/aurahacks/hz_boot_lock"
 #define HZ_STATE_DIR "/dev/.xr_60_90_unlock_state"
 #define HZ_MANUAL_FILE "/dev/.xr_60_90_unlock_state/manual_hz"
 
@@ -2579,6 +2580,7 @@ static pthread_mutex_t g_hz_mu = PTHREAD_MUTEX_INITIALIZER;
 static char  g_hz_target[16] = "auto";
 static float g_hz_live = 0.0f;
 static int   g_hz_force_check = 0;
+static int   g_hz_boot_lock = 1;
 
 static bool is_valid_hz_mode(const char *m) {
     return m && (strcmp(m, "auto") == 0 || strcmp(m, "60") == 0 ||
@@ -2602,14 +2604,23 @@ static bool hz_module_enabled(void) {
 }
 
 static void load_hz_conf(void) {
+    int boot_lock = 1;
+    FILE *bfp = fopen(HZ_BOOT_LOCK_FILE, "r");
+    if (bfp) {
+        int v = 1;
+        if (fscanf(bfp, "%d", &v) == 1) boot_lock = (v != 0) ? 1 : 0;
+        fclose(bfp);
+    }
     char mode[16] = "";
-    FILE *fp = fopen(HZ_CONF_FILE, "r");
-    if (fp) {
-        if (fscanf(fp, "%15s", mode) != 1) mode[0] = '\0';
-        fclose(fp);
+    if (boot_lock) {
+        FILE *fp = fopen(HZ_CONF_FILE, "r");
+        if (fp) {
+            if (fscanf(fp, "%15s", mode) != 1) mode[0] = '\0';
+            fclose(fp);
+        }
     }
     if (!is_valid_hz_mode(mode)) {
-        fp = fopen(HZ_MANUAL_FILE, "r");
+        FILE *fp = fopen(HZ_MANUAL_FILE, "r");
         if (fp) {
             if (fscanf(fp, "%15s", mode) != 1) mode[0] = '\0';
             fclose(fp);
@@ -2619,14 +2630,12 @@ static void load_hz_conf(void) {
         snprintf(mode, sizeof(mode), "auto");
     }
     pthread_mutex_lock(&g_hz_mu);
+    g_hz_boot_lock = boot_lock;
     snprintf(g_hz_target, sizeof(g_hz_target), "%s", mode);
     pthread_mutex_unlock(&g_hz_mu);
 }
 
-static void save_hz_conf(const char *mode) {
-    if (!is_valid_hz_mode(mode)) return;
-    mkdir("/data/adb/aurahacks", 0755);
-    mkdir(HZ_STATE_DIR, 0755);
+static void write_hz_conf_file(const char *mode) {
     char tmp[128];
     snprintf(tmp, sizeof(tmp), "%s.tmp", HZ_CONF_FILE);
     FILE *fp = fopen(tmp, "w");
@@ -2635,10 +2644,20 @@ static void save_hz_conf(const char *mode) {
         fclose(fp);
         rename(tmp, HZ_CONF_FILE);
     }
+}
+
+static void save_hz_conf(const char *mode) {
+    if (!is_valid_hz_mode(mode)) return;
+    mkdir("/data/adb/aurahacks", 0755);
+    mkdir(HZ_STATE_DIR, 0755);
+    pthread_mutex_lock(&g_hz_mu);
+    int boot_lock = g_hz_boot_lock;
+    pthread_mutex_unlock(&g_hz_mu);
+    write_hz_conf_file(boot_lock ? mode : "auto");
     if (strcmp(mode, "auto") == 0) {
         unlink(HZ_MANUAL_FILE);
     } else {
-        fp = fopen(HZ_MANUAL_FILE, "w");
+        FILE *fp = fopen(HZ_MANUAL_FILE, "w");
         if (fp) {
             fprintf(fp, "%s\n", mode);
             fclose(fp);
@@ -4532,6 +4551,7 @@ static void send_laser_pose_udp(float yaw_rad, float pitch_rad, bool active, boo
 #define DPIN_EDID_BIN     "/data/adb/ksu/bin/dpin-edid"
 #define DPIN_STREAM_INFO  "/sys/devices/platform/soc/soc:lt7911uxc/lt7911_stream_info"
 #define DPIN_DISABLE_FLAG "/data/adb/aurahacks/disable_dpin"
+#define DPIN_FLASHED_FLAG "/data/adb/aurahacks/dpin_edid_flashed"
 #define UPD_PREFIX_TMP    "/data/local/tmp/aurahacks_upd_"
 #define UPD_PREFIX_CACHE  "/data/user/0/com.xreal.aurahacks/cache/"
 #define UPD_STAGE_APK     "/data/local/tmp/aurahacks_upd_stage.apk"
@@ -4852,10 +4872,10 @@ static void *self_update_worker(void *arg) {
 
     if (has_zip) {
         if (access(OTA_KSUD_BIN, X_OK) != 0) {
-            snprintf(msg, sizeof(msg), "未检测到 /data/adb/ksud（安装 Suite 模块需要 KernelSU Root）");
+            snprintf(msg, sizeof(msg), "ERR_NO_KSUD");
             goto done;
         }
-        send_client_line_reliable("UPDATE_PROGRESS 正在安装 AuraHacks-Suite KernelSU 模块…\n");
+        send_client_line_reliable("UPDATE_PROGRESS STAGE_SUITE\n");
         char *argv[] = { (char *)OTA_KSUD_BIN, (char *)"module", (char *)"install", args->zip_path, NULL };
         char out[1024];
         int ec = -1;
@@ -4863,7 +4883,7 @@ static void *self_update_worker(void *arg) {
         ota_sanitize_single_line(out);
         fprintf(stderr, "[aura_inputd] SELF_UPDATE ksud module install r=%d ec=%d out=%.160s\n", r, ec, out);
         if (r != 0 || ec != 0) {
-            snprintf(msg, sizeof(msg), "ksud module install 失败 (exit %d): %.180s", ec, out);
+            snprintf(msg, sizeof(msg), "ERR_KSUD_FAIL %d %.180s", ec, out);
             goto done;
         }
     }
@@ -4873,13 +4893,13 @@ static void *self_update_worker(void *arg) {
         bool staged = false;
         if (strncmp(args->apk_path, UPD_PREFIX_CACHE, strlen(UPD_PREFIX_CACHE)) == 0) {
             if (!stage_file_to_tmp(args->apk_path, UPD_STAGE_APK)) {
-                snprintf(msg, sizeof(msg), "暂存 APK 到 /data/local/tmp 失败");
+                snprintf(msg, sizeof(msg), "ERR_STAGE_APK");
                 goto done;
             }
             install_target = UPD_STAGE_APK;
             staged = true;
         }
-        send_client_line_reliable("UPDATE_PROGRESS 正在覆盖安装 AuraHacks APK…\n");
+        send_client_line_reliable("UPDATE_PROGRESS STAGE_APK\n");
         char *argv[] = { (char *)"/system/bin/pm", (char *)"install", (char *)"-r", (char *)install_target, NULL };
         char out[1024];
         int ec = -1;
@@ -4888,18 +4908,18 @@ static void *self_update_worker(void *arg) {
         ota_sanitize_single_line(out);
         fprintf(stderr, "[aura_inputd] SELF_UPDATE pm install r=%d ec=%d out=%.160s\n", r, ec, out);
         if (r != 0 || ec != 0 || strstr(out, "Success") == NULL) {
-            snprintf(msg, sizeof(msg), "pm install 失败 (exit %d): %.180s", ec, out);
+            snprintf(msg, sizeof(msg), "ERR_PM_FAIL %d %.180s", ec, out);
             goto done;
         }
     }
 
     ok = 1;
     if (has_zip && has_apk) {
-        snprintf(msg, sizeof(msg), "AuraHacks-Suite 模块与 APK 均已更新完成（重启后生效新模块）");
+        snprintf(msg, sizeof(msg), "OK_BOTH");
     } else if (has_zip) {
-        snprintf(msg, sizeof(msg), "AuraHacks-Suite 模块已更新完成（重启后生效）");
+        snprintf(msg, sizeof(msg), "OK_SUITE");
     } else {
-        snprintf(msg, sizeof(msg), "AuraHacks APK 已更新完成");
+        snprintf(msg, sizeof(msg), "OK_APK");
     }
 
 done:
@@ -4928,7 +4948,7 @@ static void run_dpin_status_and_send(void) {
     }
     int connected = (width > 0 && height > 0) ? 1 : 0;
 
-    bool enhanced = false;
+    bool mount_ok = false;
     if (access(DPIN_DISABLE_FLAG, F_OK) != 0) {
         FILE *mp = fopen("/proc/mounts", "r");
         if (mp) {
@@ -4936,13 +4956,16 @@ static void run_dpin_status_and_send(void) {
             while (fgets(line, sizeof(line), mp)) {
                 if (strstr(line, "lt7911_fw.bin") != NULL ||
                     strstr(line, "com.qti.sensormodule.longxunlt7911uxc.bin") != NULL) {
-                    enhanced = true;
+                    mount_ok = true;
                     break;
                 }
             }
             fclose(mp);
         }
     }
+    bool hw_flashed = (access(DPIN_FLASHED_FLAG, F_OK) == 0) ||
+                      (connected && (width > 1920 || height > 1080 || fps > 65));
+    bool enhanced = mount_ok && hw_flashed;
     int can_switch = (access(DPIN_EDID_BIN, X_OK) == 0) ? 1 : 0;
     char reply[160];
     snprintf(reply, sizeof(reply), "DPIN_STAT %d %d %d %d %s %d\n",
@@ -4966,7 +4989,7 @@ static void *dpin_switch_worker(void *arg) {
     char msg[320] = "";
     int ok = 0;
     if (access(DPIN_EDID_BIN, X_OK) != 0) {
-        snprintf(msg, sizeof(msg), "未检测到增强显示工具，请先安装有线超宽模块");
+        snprintf(msg, sizeof(msg), "ERR_NO_TOOL");
         goto done;
     }
     if (want_enhanced) {
@@ -4982,10 +5005,19 @@ static void *dpin_switch_worker(void *arg) {
         fprintf(stderr, "[aura_inputd] DPIN_EDID_SWITCH %s r=%d ec=%d\n", sub, r, ec);
         if (r == 0 && ec == 0) {
             ok = 1;
-            snprintf(msg, sizeof(msg), "%s",
-                     want_enhanced ? "已切换为增强 EDID（重插电脑线生效）" : "已恢复为原生 EDID 规格");
+            if (want_enhanced) {
+                mkdir("/data/adb/aurahacks", 0755);
+                FILE *ff = fopen(DPIN_FLASHED_FLAG, "w");
+                if (ff) {
+                    fprintf(ff, "1\n");
+                    fclose(ff);
+                }
+            } else {
+                unlink(DPIN_FLASHED_FLAG);
+            }
+            snprintf(msg, sizeof(msg), "%s", want_enhanced ? "OK_ENHANCED" : "OK_STOCK");
         } else {
-            snprintf(msg, sizeof(msg), "切换失败，请先拔掉连接电脑的 USB-C 线后重试");
+            snprintf(msg, sizeof(msg), "ERR_UNPLUG_CABLE");
         }
     }
 
@@ -5687,6 +5719,20 @@ static void handle_client_command(const char *line) {
                     fprintf(hf, "hand_muted=%d\nclap_toggle=%d\n", hm_i, ct);
                     fclose(hf);
                 }
+            } else if (strcmp(key, "hz_boot_lock") == 0) {
+                int lock = ((int)val != 0) ? 1 : 0;
+                char cur_target[16];
+                pthread_mutex_lock(&g_hz_mu);
+                g_hz_boot_lock = lock;
+                snprintf(cur_target, sizeof(cur_target), "%s", g_hz_target);
+                pthread_mutex_unlock(&g_hz_mu);
+                mkdir("/data/adb/aurahacks", 0755);
+                FILE *bf = fopen(HZ_BOOT_LOCK_FILE, "w");
+                if (bf) {
+                    fprintf(bf, "%d\n", lock);
+                    fclose(bf);
+                }
+                write_hz_conf_file(lock ? cur_target : "auto");
             } else if (strcmp(key, "haptics_enabled") == 0) {
                 g_cfg.haptics_enabled = (int)val != 0 ? 1 : 0;
             } else if (strcmp(key, "haptics_strength") == 0) {
@@ -5754,7 +5800,7 @@ static void handle_client_command(const char *line) {
         if (strcmp(mode, "enhanced") == 0) want_enhanced = 1;
         else if (strcmp(mode, "stock") == 0) want_enhanced = 0;
         if (want_enhanced < 0) {
-            send_client_line_reliable("DPIN_SWITCH_RES 0 无效的 EDID 规格参数\n");
+            send_client_line_reliable("DPIN_SWITCH_RES 0 ERR_INVALID_MODE\n");
             return;
         }
         bool start = false;
@@ -5765,7 +5811,7 @@ static void handle_client_command(const char *line) {
         }
         pthread_mutex_unlock(&g_ota_mu);
         if (!start) {
-            send_client_line_reliable("DPIN_SWITCH_RES 0 正在切换 EDID 规格，请稍候\n");
+            send_client_line_reliable("DPIN_SWITCH_RES 0 ERR_BUSY\n");
             return;
         }
         int *arg = (int *)malloc(sizeof(int));
@@ -5773,7 +5819,7 @@ static void handle_client_command(const char *line) {
             pthread_mutex_lock(&g_ota_mu);
             g_dpin_switch_busy = false;
             pthread_mutex_unlock(&g_ota_mu);
-            send_client_line_reliable("DPIN_SWITCH_RES 0 内存不足\n");
+            send_client_line_reliable("DPIN_SWITCH_RES 0 ERR_OOM\n");
             return;
         }
         *arg = want_enhanced;
@@ -5782,7 +5828,7 @@ static void handle_client_command(const char *line) {
             pthread_mutex_lock(&g_ota_mu);
             g_dpin_switch_busy = false;
             pthread_mutex_unlock(&g_ota_mu);
-            send_client_line_reliable("DPIN_SWITCH_RES 0 无法启动切换任务\n");
+            send_client_line_reliable("DPIN_SWITCH_RES 0 ERR_SPAWN\n");
         }
         return;
     }
@@ -5846,7 +5892,7 @@ static void handle_client_command(const char *line) {
         }
         pthread_mutex_unlock(&g_ota_mu);
         if (!start) {
-            send_client_line_reliable("UPDATE_RES 0 更新任务正在进行中，请稍候\n");
+            send_client_line_reliable("UPDATE_RES 0 ERR_BUSY\n");
             return;
         }
         SelfUpdateArgs *args = (SelfUpdateArgs *)calloc(1, sizeof(SelfUpdateArgs));
