@@ -9,17 +9,20 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Icon;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
+import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.Window;
 import android.view.WindowManager;
 
+import java.util.Locale;
+
 /**
  * Android XR SystemUI Quick Settings Tile:
- *  - Shows live wrap strength & supersampling sharpness in Quick Settings alongside Wi-Fi / BT / Recenter.
- *  - Tap opens a translucent frosted-glass floating overlay sheet directly over Home Space
- *    (zero app switching) with live 0%~150% wrap slider, per-window overrides, and 4K supersampling.
+ *  - Shows live wrap strength & supersampling sharpness in Quick Settings.
+ *  - Tap opens a movable translucent dark-glass floating sheet offset from center vision
+ *    (persisted x/y position, zero app switching).
  */
 public class CurvedPanelTileService extends TileService {
     private static final String TAG = "AuraHacks.CurveTile";
@@ -42,8 +45,6 @@ public class CurvedPanelTileService extends TileService {
         super.onClick();
         ensureServiceAndRefresh();
 
-        // Present translucent floating panel without switching away from the user's current Home Space apps.
-        // Prefer TileService.showDialog() (native SystemUI QS floating panel); fallback cleanly to AuraService overlay.
         try {
             showSystemQsDialog();
         } catch (Throwable t) {
@@ -87,6 +88,15 @@ public class CurvedPanelTileService extends TileService {
         });
         sheetRef[0] = sheet;
 
+        final int sheetW = dp(470);
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        final int screenW = (dm != null && dm.widthPixels > 0) ? dm.widthPixels : 1920;
+        final int screenH = (dm != null && dm.heightPixels > 0) ? dm.heightPixels : 1200;
+        final int defX = Math.max(dp(16), screenW - sheetW - dp(56));
+        final int defY = Math.max(dp(24), Math.round(screenH * 0.20f));
+        final int maxX = Math.max(dp(16), screenW - sheetW - dp(16));
+        final int maxY = Math.max(dp(24), screenH - dp(320));
+
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setContentView(sheet.buildView());
         dialog.setCanceledOnTouchOutside(true);
@@ -95,16 +105,47 @@ public class CurvedPanelTileService extends TileService {
             refreshTile();
         });
 
-        Window w = dialog.getWindow();
+        final Window w = dialog.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             WindowManager.LayoutParams lp = w.getAttributes();
+            int savedX = Prefs.getInt(this, Prefs.KEY_CURVED_SHEET_X, -1);
+            int savedY = Prefs.getInt(this, Prefs.KEY_CURVED_SHEET_Y, -1);
             lp.dimAmount = 0.0f;
-            lp.width = dp(470);
+            lp.width = sheetW;
             lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
-            lp.gravity = Gravity.CENTER;
+            lp.gravity = Gravity.TOP | Gravity.START;
+            lp.x = Math.max(dp(16), Math.min(maxX, savedX >= 0 ? savedX : defX));
+            lp.y = Math.max(dp(24), Math.min(maxY, savedY >= 0 ? savedY : defY));
             w.setAttributes(lp);
+
+            sheet.setDragHandler(new CurvedPanelSheet.DragHandler() {
+                @Override
+                public void onDragDelta(int dx, int dy) {
+                    WindowManager.LayoutParams cur = w.getAttributes();
+                    cur.x = Math.max(dp(16), Math.min(maxX, cur.x + dx));
+                    cur.y = Math.max(dp(24), Math.min(maxY, cur.y + dy));
+                    w.setAttributes(cur);
+                }
+
+                @Override
+                public void onDragEnd() {
+                    WindowManager.LayoutParams cur = w.getAttributes();
+                    Prefs.putInt(CurvedPanelTileService.this, Prefs.KEY_CURVED_SHEET_X, cur.x);
+                    Prefs.putInt(CurvedPanelTileService.this, Prefs.KEY_CURVED_SHEET_Y, cur.y);
+                }
+
+                @Override
+                public void onResetPosition() {
+                    WindowManager.LayoutParams cur = w.getAttributes();
+                    cur.x = Math.max(dp(16), Math.min(maxX, defX));
+                    cur.y = Math.max(dp(24), Math.min(maxY, defY));
+                    Prefs.putInt(CurvedPanelTileService.this, Prefs.KEY_CURVED_SHEET_X, -1);
+                    Prefs.putInt(CurvedPanelTileService.this, Prefs.KEY_CURVED_SHEET_Y, -1);
+                    w.setAttributes(cur);
+                }
+            });
         }
 
         AuraService.addPanelListener(listener);
@@ -126,11 +167,15 @@ public class CurvedPanelTileService extends TileService {
         PanelState st = AuraService.latestPanelState;
         int str = (st != null) ? st.strengthPct : Prefs.getInt(this, Prefs.KEY_CURVE_STRENGTH, 85);
         float ss = (st != null) ? st.supersample : Prefs.getFloat(this, Prefs.KEY_PANEL_SUPERSAMPLE, 2.0f);
-        String sub = (st != null) ? st.tileSubtitle()
-                : ((str <= 0 ? "平面" : (str + "%")) + " · " + String.format(java.util.Locale.US, "%.1f×", ss));
+        int ov = (st != null) ? st.savedRules.size() : 0;
+        String curveLabel = (str <= 0) ? getString(R.string.tile_curved_flat) : (str + "%");
+        String ssLabel = String.format(Locale.US, "%.1f×", ss);
+        String sub = (ov > 0)
+                ? getString(R.string.tile_curved_overrides, curveLabel, ssLabel, ov)
+                : getString(R.string.tile_curved_simple, curveLabel, ssLabel);
 
         tile.setIcon(Icon.createWithResource(this, R.drawable.ic_tile_curve));
-        tile.setLabel("曲面与锐度");
+        tile.setLabel(getString(R.string.tile_curved_label));
         tile.setSubtitle(sub);
         tile.setState((str > 0 || ss > 1.05f) ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
         tile.updateTile();

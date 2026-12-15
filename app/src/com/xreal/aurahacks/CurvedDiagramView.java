@@ -119,7 +119,7 @@ public final class CurvedDiagramView extends View {
         canvas.drawCircle(cx, 59.5f * sy, 4.8f * sx, headPaint);
 
         // Quiet spatial labels
-        canvas.drawText("屏幕", 10f * sx, 13f * sy, labelPaint);
-        canvas.drawText("视角", 103f * sx, 63f * sy, labelPaint);
+        canvas.drawText(getContext().getString(R.string.curved_diagram_screen), 10f * sx, 13f * sy, labelPaint);
+        canvas.drawText(getContext().getString(R.string.curved_diagram_view), 103f * sx, 63f * sy, labelPaint);
     }
 }

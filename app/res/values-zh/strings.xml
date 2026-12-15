@@ -1,0 +1,524 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- App / Services / Quick Settings Tiles -->
+    <string name="app_name">AuraHacks</string>
+    <string name="device_footer">XREAL Aura</string>
+    <string name="a11y_service_label">AuraHacks 空间随行浮窗</string>
+    <string name="a11y_service_desc">在头部随行空间层显示镜框三环浮层与触控板指示器，不读取任何屏幕内容。</string>
+
+    <string name="tile_hand_label">手势开关</string>
+    <string name="tile_hand_off">手势已关</string>
+    <string name="tile_hand_on">手势已开</string>
+    <string name="tile_hand_sub_off">空鼠锁定防误触</string>
+    <string name="tile_hand_sub_on">点击关闭手势</string>
+    <string name="tile_hand_toast_off">手势已关闭 · 锁定指针模式</string>
+    <string name="tile_hand_toast_on">手势识别已恢复</string>
+    <string name="tile_hand_daemon_needed">请先确保 AuraHacks 后台守护服务已启动</string>
+
+    <string name="tile_airmouse_label">空间指针</string>
+    <string name="tile_airmouse_sub_on">3DoF 激光 + 触控</string>
+    <string name="tile_airmouse_sub_off">原生触控模式</string>
+    <string name="tile_airmouse_toast_on">空间指针与增强触控板已开启</string>
+    <string name="tile_airmouse_toast_off">已恢复原生触控板</string>
+
+    <string name="tile_curved_label">曲面与锐度</string>
+    <string name="tile_curved_flat">平面</string>
+    <string name="tile_curved_overrides">%1$s · %2$s · %3$d 独立</string>
+    <string name="tile_curved_simple">%1$s · %2$s</string>
+
+    <!-- Foreground Notification -->
+    <string name="notif_channel_name">AuraHacks 后台服务</string>
+    <string name="notif_title">AuraHacks 运行中</string>
+    <string name="notif_text">空间指针 · 触控板指示 · 镜框三环浮层</string>
+
+    <!-- Common Controls & Status -->
+    <string name="common_cancel">取消</string>
+    <string name="common_refresh">刷新</string>
+    <string name="common_preview">预览</string>
+    <string name="common_close">关闭</string>
+    <string name="common_open_overlay">打开浮层</string>
+    <string name="common_overlay_short">浮层</string>
+    <string name="common_checking">检测中</string>
+    <string name="common_running_ok">运行正常</string>
+    <string name="common_connected">已连接</string>
+    <string name="common_waiting_connection">等待连接</string>
+    <string name="common_disconnected">未连接</string>
+    <string name="common_granted">已授予</string>
+    <string name="common_not_granted">未授予</string>
+    <string name="common_enabled">开</string>
+    <string name="common_disabled">关</string>
+    <string name="common_flat">纯平面</string>
+    <string name="common_auto">自动</string>
+    <string name="common_custom">自定义</string>
+    <string name="common_reset_auto">恢复自动</string>
+    <string name="common_force_flat">强制平面</string>
+    <string name="common_live_active">实时生效</string>
+    <string name="common_no_change">无变更</string>
+
+    <!-- Navigation Rail (6 Pages) -->
+    <string name="nav_quick">快捷开关</string>
+    <string name="nav_refresh">刷新率</string>
+    <string name="nav_wired">有线显示</string>
+    <string name="nav_curved">曲面与锐度</string>
+    <string name="nav_pointer">指针与触控</string>
+    <string name="nav_system">系统与守护</string>
+
+    <!-- Page 1: Quick Toggles -->
+    <string name="quick_title">快捷开关</string>
+    <string name="quick_subtitle">高频功能一键开关与快捷操作</string>
+    <string name="quick_ota_banner_title">系统更新已准备就绪</string>
+    <string name="quick_ota_banner_desc">重启安装前请先保留 Root 权限，避免增强功能失效。</string>
+    <string name="quick_ota_banner_btn">前往保留 Root</string>
+    <string name="quick_sec_toggles">高频开关</string>
+    <string name="quick_sec_actions">快捷操作</string>
+
+    <string name="quick_hz_title">90 Hz 高刷输出</string>
+    <string name="quick_hz_sub_90">当前 90 Hz · 画面更顺滑</string>
+    <string name="quick_hz_sub_other">当前 %1$s · 点击一键开启 90 Hz</string>
+
+    <string name="quick_curve_title">空间曲面屏</string>
+    <string name="quick_curve_sub_on">当前 %1$s</string>
+    <string name="quick_curve_sub_off">当前 纯平面 (0%%)</string>
+    <string name="quick_curve_toast_on">空间曲面屏已开启 (%1$d%%)</string>
+    <string name="quick_curve_toast_off">空间曲面屏已切换为纯平面</string>
+
+    <string name="quick_air_title">3DoF 激光指针</string>
+    <string name="quick_air_sub">手腕自然指向，触控板整板直滑翻页</string>
+
+    <string name="quick_autosleep_title">平放与静置自动休眠</string>
+    <string name="quick_autosleep_sub">放下自动关闭激光并交还原生手势，拿起即醒</string>
+
+    <string name="quick_hand_title">防手势误触</string>
+    <string name="quick_hand_sub">关闭原生手势识别，保持指针稳定响应</string>
+
+    <string name="quick_wm_title">有线投屏直控电脑</string>
+    <string name="quick_wm_sub">同一根 USB-C 线直接控制 Mac / Windows 鼠标</string>
+
+    <string name="quick_bypass_title">硬件旁路充电</string>
+    <string name="quick_bypass_sub_on">达到 %1$d%% 上限停止给电池充电，降低发热</string>
+    <string name="quick_bypass_sub_off">已关闭 · 正常为电池充电</string>
+
+    <string name="quick_audio_title">多视频同时播放</string>
+    <string name="quick_audio_sub">允许多个视频窗口与有线投屏同时发声</string>
+
+    <string name="quick_act_curved_overlay">打开曲面与锐度浮层</string>
+    <string name="quick_act_relock_screen">重新锁定投屏屏幕</string>
+    <string name="quick_act_relock_toast">正在自动识别并锁定当前投屏区域…</string>
+    <string name="quick_act_preview_hud">预览镜框菜单</string>
+
+    <!-- Page 2: Refresh Rate -->
+    <string name="hz_title">刷新率</string>
+    <string name="hz_subtitle">切换眼镜显示帧率，缓解低频闪烁</string>
+    <string name="hz_sec_target">目标显示频率</string>
+    <string name="hz_row_title">显示刷新率</string>
+    <string name="hz_desc_auto">根据当前应用画面自动在 60 / 72 / 90 Hz 间切换</string>
+    <string name="hz_desc_locked">已锁定全局 %1$s 输出，画面稳定顺滑</string>
+    <string name="hz_seg_auto">自动</string>
+    <string name="hz_seg_60">60 Hz</string>
+    <string name="hz_seg_72">72 Hz</string>
+    <string name="hz_seg_90">90 Hz</string>
+    <string name="hz_toast_switched">刷新率已切换为 %1$s</string>
+    <string name="hz_sec_prefs">偏好与详情</string>
+    <string name="hz_boot_lock_title">重启后保持当前刷新率</string>
+    <string name="hz_boot_lock_sub">开机自动恢复所选帧率，无需重复设置</string>
+    <string name="hz_diag_title">诊断详情</string>
+    <string name="hz_diag_sub">模块校验状态与终端指令</string>
+    <string name="hz_diag_default">模块：aura-refresh-rate\n终端指令：xr-hz auto | 60 | 72 | 90</string>
+    <string name="hz_diag_fmt">独立模块：aura-refresh-rate · 状态 %1$s%2$s%3$s\n终端指令：xr-hz auto | 60 | 72 | 90</string>
+
+    <!-- Page 3: Wired Display -->
+    <string name="wired_title">有线显示</string>
+    <string name="wired_subtitle">管理 USB-C 有线显示 EDID 规格与直控电脑鼠标</string>
+    <string name="wired_chip_connected">已连接电脑</string>
+    <string name="wired_chip_disconnected">未连接</string>
+    <string name="wired_sig_ok">信号正常</string>
+    <string name="wired_sig_waiting">等待输入</string>
+    <string name="wired_sec_edid">EDID 规格与能力对比</string>
+    <string name="wired_edid_stock">原生 EDID</string>
+    <string name="wired_edid_enhanced">增强 EDID（推荐）</string>
+    <string name="wired_edid_busy_toast">正在切换 EDID 规格，请稍候…</string>
+    <string name="wired_edid_dlg_title_enh">切换为增强 EDID？</string>
+    <string name="wired_edid_dlg_title_stock">恢复为原生 EDID？</string>
+    <string name="wired_edid_dlg_body">切换 EDID 规格需要写入桥接芯片配置。操作前请先拔掉连接电脑的 USB-C 线，并保持眼镜连接，过程约 3 秒且不会影响 HDCP。</string>
+    <string name="wired_edid_dlg_kv_target">目标规格</string>
+    <string name="wired_edid_dlg_kv_target_enh">增强 EDID（4K / 超宽 / 90Hz）</string>
+    <string name="wired_edid_dlg_kv_target_stock">原生 EDID（仅 1080p 60Hz）</string>
+    <string name="wired_edid_dlg_kv_modes">可用模式</string>
+    <string name="wired_edid_dlg_kv_modes_enh">6 组高刷 / 超宽 / 4K 模式</string>
+    <string name="wired_edid_dlg_kv_modes_stock">1 组原生 1080p 模式</string>
+    <string name="wired_edid_dlg_kv_hdcp">HDCP 保护</string>
+    <string name="wired_edid_dlg_kv_hdcp_val">完整保留</string>
+    <string name="wired_edid_dlg_confirm">确认切换</string>
+    <string name="wired_edid_helper">实际输出分辨率请在 Mac / Windows 的「显示器设置」中切换。</string>
+
+    <!-- EDID Table -->
+    <string name="edid_col_spec">分辨率 / 特性</string>
+    <string name="edid_col_stock">原生 EDID</string>
+    <string name="edid_col_enhanced">增强 EDID</string>
+    <string name="edid_active_pill">当前生效</string>
+    <string name="edid_tag_rec">16:10 · 推荐</string>
+    <string name="edid_tag_uw">21:9 超宽</string>
+    <string name="edid_tag_dual">32:9 双屏</string>
+    <string name="edid_row_hdcp">HDCP 内容保护</string>
+    <string name="edid_hdcp_supported">支持</string>
+    <string name="edid_hdcp_preserved">完整保留</string>
+
+    <!-- Wired Display Mouse Control -->
+    <string name="wired_sec_mouse">有线投屏直控电脑</string>
+    <string name="wired_mouse_title">用眼镜直接控制电脑鼠标</string>
+    <string name="wired_mouse_sub">隔空捏合或使用控杆操作电脑，移出投屏窗口自动恢复眼镜控制 · 无需在电脑安装软件</string>
+    <string name="wired_mode_title">映射方式</string>
+    <string name="wired_mode_sub">绝对定位适合直接指向点击，相对鼠标适合触控板精细移动</string>
+    <string name="wired_mode_abs_rec">绝对定位（推荐）</string>
+    <string name="wired_mode_rel">相对鼠标</string>
+    <string name="wired_mode_abs_short">绝对定位</string>
+    <string name="wired_cal_title">自动校准投屏区域</string>
+    <string name="wired_cal_sub">多屏电脑自动识别当前投屏区域，约 1 秒</string>
+    <string name="wired_cal_btn">重新锁定当前屏幕</string>
+    <string name="wired_cal_toast">正在自动识别并锁定当前投屏区域（约 1 秒）…</string>
+    <string name="wired_sec_tech">线材与技术详情</string>
+    <string name="wired_tech_title">线材要求与技术详情</string>
+    <string name="wired_tech_sub">全功能视频线规格、HDCP 保护与命令行维护</string>
+    <string name="wired_tech_body">独立模块：aura-dpin-ultrawide · Preset C v2.0.1 · LT7911UXC (4-Lane HBR2)\n原厂 HDCP 密钥区完整保留；直控鼠标由 aura-spatial-mouse 子系统 (/dev/hidg0) 协同提供。\n1. 线材要求：使用支持 DP Alt Mode (USB 3.2 Gen2 / USB4 / TB4) + 5A 供电的编织线。\n2. 切换 EDID 命令行（拔掉电脑线执行）：dpin-edid flash-uw / dpin-edid restore-stock\n3. Mac 快捷切分辨率：./tools/aura-display 16:10 | 21:9-90 | 4k-hidpi | 32:9</string>
+
+    <!-- Page 4: Curved Panels & Sharpness -->
+    <string name="curved_title">曲面与锐度</string>
+    <string name="curved_subtitle">为空间窗口提供环绕曲面与高清晰度文字渲染</string>
+    <string name="curved_sec_global">全局曲面</string>
+    <string name="curved_vis_desc">俯视示意：窗口在前方围绕视角自然弯曲，头部移动无卡顿</string>
+    <string name="curved_sheet_vis_desc">俯视示意：窗口围绕视角自然弯曲</string>
+    <string name="curved_diagram_screen">屏幕</string>
+    <string name="curved_diagram_view">视角</string>
+    <string name="curved_strength_title">弯曲强度</string>
+    <string name="curved_preset_0">纯平面 0%</string>
+    <string name="curved_preset_50">柔和 50%</string>
+    <string name="curved_preset_100">等距 100%</string>
+    <string name="curved_preset_135">沉浸 135%</string>
+    <string name="curved_aspect_title">适用窗口</string>
+    <string name="curved_aspect_sub">按窗口比例自动启用曲面弯曲与曲面缩放边框</string>
+    <string name="curved_aspect_uw">仅超宽屏</string>
+    <string name="curved_aspect_16_10">含 16:10</string>
+    <string name="curved_aspect_all">全部窗口</string>
+
+    <string name="curved_sec_sharpness">窗口文字锐度</string>
+    <string name="curved_sharpness_title">窗口文字锐度</string>
+    <string name="curved_sharpness_sub">凑近看桌面与代码小字时减少模糊；倍率越高文字越清晰，功耗与发热会略有增加</string>
+    <string name="sharpness_preview_tag">放大细节预览</string>
+    <string name="sharpness_preview_sample">Aa 清晰字迹</string>
+    <string name="sharpness_lbl_visual">画面变化</string>
+    <string name="sharpness_lbl_power">功耗与帧率</string>
+    <string name="sharpness_10">1.0× 省电</string>
+    <string name="sharpness_15">1.5× 均衡</string>
+    <string name="sharpness_20">2.0× 推荐</string>
+    <string name="sharpness_30">3.0× 极致</string>
+    <string name="sharpness_toast">窗口文字锐度已调整为 %1$.1f×</string>
+
+    <string name="curved_overlay_row_title">空间浮层控制条</string>
+    <string name="curved_overlay_row_sub">随时在任意应用上方热调节曲面与文字锐度</string>
+    <string name="curved_sec_windows">单窗口独立设置</string>
+    <string name="curved_refresh_windows">刷新窗口</string>
+    <string name="curved_windows_empty">暂无运行中的空间窗口，点击右上角「刷新窗口」更新列表</string>
+    <string name="curved_sheet_windows_count">单窗口独立设置 · %1$d 个窗口</string>
+    <string name="curved_sheet_windows_empty">暂无运行中的空间窗口，点击右上角刷新重试</string>
+    <string name="curved_sheet_offline_hdr">已保存的离线窗口规则</string>
+    <string name="curved_offline_rule_fmt">已保存规则 · %1$s</string>
+    <string name="curved_sheet_title">空间曲面与锐度</string>
+    <string name="curved_sheet_drag_hint">按住顶部拖动位置 · 双击复位</string>
+    <string name="curved_diag_title">诊断详情</string>
+    <string name="curved_diag_sub">模块版本、渲染校验与故障隔离信息</string>
+    <string name="curved_diag_default">独立模块：aura-curved-panels · SpaceFlinger v4\n应用图标由系统 PackageManager.getApplicationIcon() 实时加载；离屏超采样上限 4096 × 4096。</string>
+    <string name="curved_diag_fmt">独立模块：aura-curved-panels · SpaceFlinger v4 · 状态 %1$s%2$s%3$s\n应用图标由 PackageManager.getApplicationIcon() 实时加载；离屏超采样上限 4096 × 4096。</string>
+
+    <!-- Page 5: Pointer & Touch -->
+    <string name="ptr_title">指针与触控</string>
+    <string name="ptr_subtitle">激光指向、触控板手势、震动反馈与镜框按键</string>
+    <string name="ptr_sec_laser">激光指针</string>
+    <string name="ptr_beam_title">近端渐隐光束</string>
+    <string name="ptr_beam_sub">靠近屏幕自动淡出，不遮挡画面文字</string>
+    <string name="ptr_fov_title">视野边界自动校准</string>
+    <string name="ptr_fov_sub">划至视野边缘自动吸收偏移，无需手动回中</string>
+    <string name="ptr_sens_title">指向灵敏度</string>
+    <string name="ptr_adv_laser_title">高级指向设置</string>
+    <string name="ptr_adv_laser_sub">视野边界比例、兜内防误触、离手冻结与轴向反转</string>
+    <string name="ptr_fov_scale_title">视野边界范围</string>
+    <string name="ptr_walk_sleep_title">竖持与兜内防误触</string>
+    <string name="ptr_walk_sleep_sub">手柄垂直垂挂时自动锁定触控板</string>
+    <string name="ptr_clutch_title">离手冻结指针</string>
+    <string name="ptr_clutch_sub">仅手指轻触触控板时移动指针</string>
+    <string name="ptr_inv_x_title">反转水平方向</string>
+    <string name="ptr_inv_y_title">反转垂直方向</string>
+
+    <string name="ptr_sec_touch">触控板与触觉反馈</string>
+    <string name="ptr_haptics_title">线性马达触觉反馈</string>
+    <string name="ptr_haptics_sub">点击、滚动棘轮与重压提供细腻硬件震感</string>
+    <string name="ptr_haptics_strength">震动强度</string>
+    <string name="ptr_haptics_test">测试震感</string>
+    <string name="ptr_force_title">重压右键</string>
+    <string name="ptr_force_sub">用力按下冻结指针防漂移，松手立即触发右键</string>
+    <string name="ptr_roll_zoom_title">重压旋腕缩放</string>
+    <string name="ptr_roll_zoom_sub">保持重压并旋转手腕即可缩放网页或桌面</string>
+    <string name="ptr_press_live">当前压力 %1$d</string>
+    <string name="ptr_press_peak">峰值 %1$d</string>
+    <string name="ptr_press_thresh">阈值 %1$d</string>
+    <string name="ptr_press_reset">清零</string>
+    <string name="ptr_force_thresh_title">重压触发阈值</string>
+    <string name="ptr_handed_title">单手握持习惯</string>
+    <string name="ptr_handed_sub">自动优化掌心防误触区域与光束方向</string>
+    <string name="ptr_handed_right">右手单持</string>
+    <string name="ptr_handed_left">左手单持</string>
+
+    <string name="ptr_pad_adv_title">触控板进阶与实时浮窗</string>
+    <string name="ptr_pad_adv_sub">掌心死区、滚动惯性与触控指示浮窗位置</string>
+    <string name="ptr_custom_pad_title">自定义触控手势</string>
+    <string name="ptr_custom_pad_sub">关闭后立即恢复系统默认触控行为</string>
+    <string name="ptr_v2_scroll_title">全板直滑滚动</string>
+    <string name="ptr_v2_scroll_sub">整块触控板直接滑屏翻页，投屏窗口自动切为平滑滚轮</string>
+    <string name="ptr_inertia_title">滚动惯性</string>
+    <string name="ptr_inertia_sub">滑行后轻触即停</string>
+    <string name="ptr_inv_scroll_title">反转滚动方向</string>
+    <string name="ptr_deadzone_title">边缘防误触区域</string>
+    <string name="ptr_scroll_speed_title">滚动速度</string>
+    <string name="ptr_pad_speed_title">纯触控板光标速度</string>
+    <string name="ptr_overlay_title">实时手指与压力指示浮窗</string>
+    <string name="ptr_overlay_sub">触摸时在视野边缘半透明显示落点位置</string>
+    <string name="ptr_overlay_always_title">始终显示浮窗</string>
+    <string name="ptr_overlay_always_sub">不自动淡出</string>
+    <string name="ptr_overlay_alpha_title">浮窗透明度</string>
+    <string name="ptr_overlay_x_title">浮窗水平位置</string>
+    <string name="ptr_overlay_y_title">浮窗垂直位置</string>
+
+    <string name="ptr_sec_gestures">手势与镜框按键</string>
+    <string name="ptr_hand_lock_sub">关闭原生手势识别，且不会切换为头控光标</string>
+    <string name="ptr_clap_title">双手拍手静音</string>
+    <string name="ptr_clap_sub">双掌竖直平拍两下切换手势静音</string>
+    <string name="ptr_temple_title">镜框三环按键浮层</string>
+    <string name="ptr_temple_sub">小键轮换亮度、电致变与音量，+/- 双向调节</string>
+    <string name="ptr_dim_levels_title">电致变调光档位</string>
+    <string name="ptr_dim_preview">预览浮层</string>
+    <string name="ptr_dim_2">2 档</string>
+    <string name="ptr_dim_3">3 档</string>
+    <string name="ptr_dim_4">4 档</string>
+    <string name="ptr_dim_5">5 档</string>
+
+    <string name="ptr_sec_cross">跨设备控制</string>
+    <string name="ptr_wired_link_on">已开启 · %1$s · 前往「有线显示」管理</string>
+    <string name="ptr_wired_link_off">已关闭 · 前往「有线显示」开启</string>
+    <string name="hand_toggle_failed">切换失败，请检查服务状态</string>
+
+    <!-- Page 6: System & OTA Guardian -->
+    <string name="sys_title">系统与守护</string>
+    <string name="sys_subtitle">系统更新 Root 保护、旁路电源、界面语言与模块状态</string>
+    <string name="sys_chip_partial_err">部分异常</string>
+    <string name="sys_chip_pending_ota">有待处理更新</string>
+    <string name="sys_chip_degraded">部分降级</string>
+    <string name="sys_chip_noroot">免 Root 模式</string>
+    <string name="sys_chip_basic">基础模式</string>
+
+    <string name="sys_sec_ota">系统更新 Root 保护</string>
+    <string name="sys_slot_cur_title">当前系统</string>
+    <string name="sys_slot_cur_loading">正在读取当前系统运行状态…</string>
+    <string name="sys_slot_cur_root_chip">已启用 Root</string>
+    <string name="sys_slot_cur_root_desc">运行稳定，全部增强功能生效</string>
+    <string name="sys_slot_cur_noroot_chip">未启用 Root</string>
+    <string name="sys_slot_cur_noroot_desc">当前为免 Root 模式，基础交互功能正常</string>
+
+    <string name="sys_slot_next_title">待安装更新</string>
+    <string name="sys_slot_next_not_ready_chip">未就绪</string>
+    <string name="sys_slot_next_not_ready_desc">安装守护模块后自动检测系统更新</string>
+    <string name="sys_slot_next_uptodate_chip">已是最新</string>
+    <string name="sys_slot_next_uptodate_desc">暂无待安装的系统更新，推送后将自动提示</string>
+    <string name="sys_slot_next_prepared_chip">Root 已保留</string>
+    <string name="sys_slot_next_prepared_desc">已完成原厂备份与校验，可安全重启</string>
+    <string name="sys_slot_next_incompat_chip">内核不兼容</string>
+    <string name="sys_slot_next_incompat_desc">新系统内核架构已升级，已自动锁定以防无法开机</string>
+    <string name="sys_slot_next_noroot_chip">无法迁移</string>
+    <string name="sys_slot_next_noroot_desc">当前系统未检测到 Root 权限，无法为新系统保留</string>
+    <string name="sys_slot_next_pending_chip">待保留 Root</string>
+    <string name="sys_slot_next_pending_desc">已检测到后台系统更新，内核完全兼容</string>
+
+    <string name="sys_ota_btn_prepare">保留 Root 并准备重启</string>
+    <string name="sys_ota_btn_preparing">正在备份原厂引导并保留 Root…</string>
+    <string name="sys_ota_btn_ready">新系统 Root 已就绪</string>
+    <string name="sys_ota_btn_reboot">重启进入新系统</string>
+
+    <string name="sys_sec_appearance">语言与外观</string>
+    <string name="sys_lang_title">应用显示语言</string>
+    <string name="sys_lang_sub">即时切换设置页面、悬浮提示与快捷开关磁贴语言</string>
+    <string name="sys_lang_system">跟随系统</string>
+    <string name="sys_lang_en">English</string>
+    <string name="sys_lang_zh">简体中文</string>
+
+    <string name="sys_sec_power">电源与音频</string>
+    <string name="sys_bypass_limit_title">充电保护上限</string>
+    <string name="sys_multi_audio_title">多视频同时播放与混音</string>
+    <string name="sys_multi_audio_sub">允许多个视频窗口与有线投屏同时流畅发声</string>
+
+    <string name="sys_sec_modules">功能模块状态</string>
+    <string name="sys_modules_refresh_toast">正在刷新所有功能模块状态…</string>
+    <string name="sys_partial_notice">空间显示模块当前以单功能降级模式安全运行，可在下方诊断详情查看原因</string>
+    <string name="sys_mod_hz_title">刷新率解锁</string>
+    <string name="sys_mod_hz_sub">60 / 72 / 90 Hz 全局输出</string>
+    <string name="sys_mod_dpin_title">有线超宽与 4K 显示</string>
+    <string name="sys_mod_dpin_sub">增强 EDID 规格</string>
+    <string name="sys_mod_curved_title">空间曲面与锐度</string>
+    <string name="sys_mod_curved_sub">全局弯曲与窗口文字锐度渲染</string>
+    <string name="sys_mod_input_title">空间指针与触控</string>
+    <string name="sys_mod_input_sub">激光指向、线性震动与直控电脑</string>
+    <string name="sys_mod_core_title">核心服务与 Root</string>
+    <string name="sys_mod_core_sub">后台守护与 USB 直控</string>
+    <string name="sys_mod_fallback_err">已自动回退至原厂安全运行，可在诊断详情查看原因</string>
+    <string name="sys_mod_fallback_partial">部分功能已安全回退原厂，其余功能正常生效</string>
+    <string name="sys_mod_core_wait_daemon">等待后台守护服务启动</string>
+    <string name="sys_mod_core_checking">正在读取核心服务与权限状态</string>
+    <string name="sys_mod_core_noroot_chip">免 Root</string>
+    <string name="sys_mod_core_noroot_sub">未检测到 Root 权限，基础免 Root 功能正常</string>
+    <string name="sys_mod_core_ready_chip">已就绪</string>
+    <string name="sys_mod_core_ready_sub">后台守护与 USB 直控已连接</string>
+    <string name="sys_mod_core_wait_hid_chip">Root 已就绪</string>
+    <string name="sys_mod_core_wait_hid_sub">后台守护已连接，等待 USB 直控挂载</string>
+
+    <string name="sys_sec_update">软件更新</string>
+    <string name="sys_update_default_sub">点击「检查更新」查看最新版本，安装前自动校验完整性</string>
+    <string name="sys_update_newer_sub">发现新版本 %1$s，安装前自动校验文件完整性</string>
+    <string name="sys_update_latest_sub">当前已是最新版本 (%1$s)</string>
+    <string name="sys_update_btn_check">检查更新</string>
+    <string name="sys_update_btn_checking">检查中…</string>
+    <string name="sys_update_btn_install">下载并安装</string>
+    <string name="sys_update_btn_installing">安装中…</string>
+    <string name="sys_update_btn_reboot">重启生效</string>
+
+    <string name="sys_sec_diag">诊断与权限</string>
+    <string name="sys_diag_title">诊断详情与权限管理</string>
+    <string name="sys_diag_sub">运行权限、系统槽位指纹、补丁校验摘要与命令行信息</string>
+    <string name="sys_diag_perm_ratio">%1$d/4 已授予</string>
+    <string name="sys_perm_daemon">后台守护服务</string>
+    <string name="sys_perm_overlay">悬浮窗权限</string>
+    <string name="sys_perm_a11y">随行浮窗服务</string>
+    <string name="sys_perm_write">修改系统设置</string>
+    <string name="sys_perm_active">已激活</string>
+    <string name="sys_perm_inactive">未激活</string>
+    <string name="sys_perm_btn_grant">检查并授予权限</string>
+    <string name="sys_perm_btn_dev">打开开发者选项</string>
+    <string name="sys_perm_dev_toast">请先在关于设备中开启开发者选项</string>
+    <string name="sys_perm_all_granted">全部运行权限均已授予</string>
+    <string name="sys_diag_waiting">等待诊断数据…</string>
+
+    <!-- Dialogs -->
+    <string name="dlg_reboot_upd_title">确认立即重启生效更新？</string>
+    <string name="dlg_reboot_upd_body">新版本功能模块已安装完成，重启后立即生效。</string>
+    <string name="dlg_reboot_ota_title">确认重启进入新系统？</string>
+    <string name="dlg_reboot_ota_body">已为新系统保留 Root 权限并保存原厂备份。首次开机将自动恢复全部增强功能，无需连接电脑。</string>
+    <string name="dlg_reboot_kv_upd_st">更新状态</string>
+    <string name="dlg_reboot_kv_upd_st_val">已校验并安装</string>
+    <string name="dlg_reboot_kv_upd_how">生效方式</string>
+    <string name="dlg_reboot_kv_upd_how_val">重启后自动生效</string>
+    <string name="dlg_reboot_kv_ota_target">目标系统</string>
+    <string name="dlg_reboot_kv_ota_target_val">待安装系统更新</string>
+    <string name="dlg_reboot_kv_ota_kmi">内核兼容性</string>
+    <string name="dlg_reboot_kv_ota_kmi_val">校验通过</string>
+    <string name="dlg_reboot_kv_ota_bak">原厂引导备份</string>
+    <string name="dlg_reboot_kv_ota_bak_val">已保存</string>
+    <string name="dlg_reboot_confirm">立即重启</string>
+    <string name="dlg_reboot_toast">正在安全重启设备…</string>
+
+    <string name="dlg_selfupd_title">安装 AuraHacks %1$s？</string>
+    <string name="dlg_selfupd_body">下载完成后将自动校验文件完整性并安装，安装完成后本应用会自动重启。</string>
+    <string name="dlg_selfupd_kv_suite">功能模块套件</string>
+    <string name="dlg_selfupd_kv_app">控制应用</string>
+    <string name="dlg_selfupd_kv_verify">完整性校验</string>
+    <string name="dlg_selfupd_kv_verify_val">SHA-256 自动校验</string>
+    <string name="dlg_selfupd_confirm">立即安装</string>
+
+    <!-- HUD Banner Toasts & AuraService Status -->
+    <string name="toast_hand_muted_title">手势追踪已关闭</string>
+    <string name="toast_hand_muted_sub">再次双击拍手可恢复 · 仅保留触摸板 / 指针</string>
+    <string name="toast_hand_resumed_title">手势追踪已开启</string>
+    <string name="toast_hand_resumed_sub">手势射线与捏合交互已恢复</string>
+    <string name="toast_walk_sleep_title">竖持休眠锁定</string>
+    <string name="toast_walk_sleep_sub">抬手自动唤醒指针与触控板</string>
+    <string name="toast_walk_wake_title">已唤醒</string>
+    <string name="toast_recenter_title">视角已居中</string>
+    <string name="toast_hz_changed">刷新率已切换：%1$s</string>
+    <string name="toast_hz_auto_full">自动 (60/72/90 Hz)</string>
+    <string name="toast_pad_ready">触控板浮窗已就绪</string>
+
+    <!-- Touchpad Overlay View -->
+    <string name="pad_sleep_title">竖持休眠锁定</string>
+    <string name="pad_sleep_sub">抬起 Puck 自动唤醒</string>
+    <string name="pad_state_roll_zoom">旋腕缩放</string>
+    <string name="pad_state_force_held">重压锁定 · 松手右键 / 旋腕缩放</string>
+    <string name="pad_state_scroll">触控滑屏</string>
+    <string name="pad_state_dragging">拖动中</string>
+    <string name="pad_state_trackpad">触控板</string>
+    <string name="pad_hint_v2_air">滑屏翻页 · 轻点左键 · 重压右键</string>
+    <string name="pad_hint_v2_pad">单指移动 · 双指滚动 · 重压右键</string>
+    <string name="pad_hint_legacy">滑动移动 · 轻点左键 · 长按右键</string>
+    <string name="pad_toggle_air_on">指针 开</string>
+    <string name="pad_toggle_air_off">指针 关</string>
+    <string name="pad_hscroll">左右滑</string>
+    <string name="pad_vscroll">滚动</string>
+
+    <!-- Viewport Bounds Overlay (debug) -->
+    <string name="bounds_edge_l">左</string>
+    <string name="bounds_edge_r">右</string>
+    <string name="bounds_edge_t">上</string>
+    <string name="bounds_edge_b">下</string>
+    <string name="bounds_edge_none">无</string>
+    <string name="bounds_info_fmt">眼视野(1920×1200) | 软件限位(%1$s %2$d×%3$d) | 虚拟光标(%4$d,%5$d) | 碰边:%6$s</string>
+
+    <!-- Service Telemetry & Update Progress -->
+    <string name="svc_gyro_uninit">未初始化</string>
+    <string name="svc_gyro_missing">未找到陀螺仪</string>
+    <string name="svc_batt_waiting">等待电池数据…</string>
+    <string name="svc_batt_fmt">电量 %1$s%% (%2$s) · 电池 %3$dmA · USB供电 %4$dmA · %5$.1f°C · 旁路%6$s(上限%7$s%%)</string>
+    <string name="svc_ota_no_daemon">✗ 后台守护服务未连接，无法保留 Root</string>
+    <string name="svc_ota_preparing">正在提取当前 KernelSU 内核并写入新系统槽位…</string>
+    <string name="svc_ota_prep_ok">✓ 已成功为槽位 %1$s 保留 Root%2$s</string>
+    <string name="svc_ota_prep_backup">（原厂备份：%1$s）</string>
+    <string name="svc_ota_prep_fail">✗ 保留 Root 失败：%1$s</string>
+    <string name="svc_dpin_no_daemon">守护服务未连接，无法切换 EDID 规格</string>
+    <string name="svc_dpin_switching">正在切换 EDID 规格，请勿插入电脑 USB-C 线…</string>
+
+    <string name="svc_rel_checking">正在连接 GitHub 检查最新版本…</string>
+    <string name="svc_rel_parse_err">✗ 无法解析 GitHub Release 响应</string>
+    <string name="svc_rel_found">发现新版本 %1$s（当前 v%2$s）</string>
+    <string name="svc_rel_latest">当前已是最新版本 %1$s（本机 v%2$s）</string>
+    <string name="svc_rel_fail">✗ 检查更新失败：%1$s</string>
+    <string name="svc_upd_need_check">✗ 请先检查更新并确认存在可下载资产</string>
+    <string name="svc_upd_no_daemon">✗ 后台守护服务未连接，无法自动安装更新</string>
+    <string name="svc_upd_fetch_sums">正在拉取 SHA256SUMS.txt 校验清单…</string>
+    <string name="svc_upd_no_sums">该 Release 缺少 SHA256SUMS.txt，出于安全已拒绝安装</string>
+    <string name="svc_upd_empty_sums">SHA256SUMS.txt 内容为空或格式无效</string>
+    <string name="svc_upd_missing_hash">SHA256SUMS.txt 中缺少 %1$s 校验值</string>
+    <string name="svc_upd_hash_mismatch">%1$s SHA-256 校验不匹配！</string>
+    <string name="svc_upd_unsafe_path">更新路径安全校验未通过</string>
+    <string name="svc_upd_installing_daemon">SHA-256 校验通过，正在交由 Root 守护进程安装…</string>
+    <string name="svc_upd_fail">✗ 更新失败：%1$s</string>
+    <string name="svc_upd_https_only">仅允许 HTTPS 下载地址</string>
+    <string name="svc_upd_redirect_missing">重定向缺少 Location</string>
+    <string name="svc_upd_redirect_many">HTTPS 重定向次数过多</string>
+    <string name="svc_upd_resp_large">响应体积过大</string>
+    <string name="svc_upd_file_large">文件体积超过安全上限 (64MB)</string>
+    <string name="svc_upd_dl_pct">正在下载 %1$s (%2$d%%)…</string>
+    <string name="svc_upd_dl_kb">正在下载 %1$s (%2$d KB)…</string>
+    <string name="svc_wm_cal_locked">投屏光标已自动锁定当前屏幕</string>
+    <string name="svc_wm_waiting_usb">等待 USB-C 连接电脑</string>
+    <string name="svc_wm_disabled">已关闭 · 开启后用隔空捏合或 Puck 鼠标点 WiredMirror 即可直控当前投屏屏幕</string>
+    <string name="svc_wm_no_hidg">等待 USB-C 连接到电脑（/dev/hidg0 未挂载）</string>
+    <string name="svc_wm_open_window">USB HID 已挂载 · 模式：%1$s · 请打开有线投屏窗口</string>
+    <string name="svc_wm_active">已激活 · %1$s · %2$s</string>
+    <string name="svc_wm_cal_rel">相对模式免校准</string>
+    <string name="svc_wm_cal_auto">正在自动锁定当前投屏屏幕…</string>
+    <string name="svc_wm_cal_autolocked">已自动锁定当前屏 [%1$s..%2$s]</string>
+    <string name="svc_wm_cal_manual">已手动锁定 [%1$s..%2$s]</string>
+    <string name="svc_wm_cal_allow">等待电脑「允许」USB 配件或注视投屏窗口自动校准</string>
+    <string name="svc_wm_cal_pending">待自动锁定（指向投屏窗口即自动校准）</string>
+
+    <string name="sys_bypass_sub">达到上限后停止给电池充电，降低长时间使用发热</string>
+    <string name="diag_boot_sha_fmt">\n开机校验：stock %1$s -> patched %2$s</string>
+    <string name="diag_verify_sha_fmt">\n校验摘要：stock %1$s -> patched %2$s</string>
+    <string name="diag_detail_fmt">\n详情：%1$s</string>
+    <string name="diag_daemon_line">守护通信：aura_inputd (127.0.0.1:19837) · HID：/dev/hidg0 · 校验：SHA256SUMS.txt</string>
+    <string name="diag_batt_line">电池遥测：%1$s</string>
+    <string name="diag_ksu_line">KernelSU 构建：cd kernel_build &amp;&amp; ./build_ksu_boot.sh · 释放接管：./stop_daemon.sh</string>
+</resources>

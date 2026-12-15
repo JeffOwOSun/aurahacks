@@ -5,10 +5,12 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.content.res.Configuration;
 import android.database.ContentObserver;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
@@ -22,6 +24,7 @@ import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.Settings;
+import android.service.quicksettings.TileService;
 import android.util.Log;
 import android.widget.Toast;
 
@@ -90,11 +93,12 @@ public class AuraService extends Service implements SensorEventListener {
     public static final String ACTION_DPIN_STATUS = "com.xreal.aurahacks.DPIN_STATUS";
     public static final String ACTION_DPIN_EDID_SWITCH = "com.xreal.aurahacks.DPIN_EDID_SWITCH";
     public static final String EXTRA_EDID_MODE = "edid_mode";
+    public static final String ACTION_REFRESH_LOCALE = "com.xreal.aurahacks.REFRESH_LOCALE";
     public static final String ACTION_STOP = "com.xreal.aurahacks.STOP";
 
     public static volatile boolean isRunning = false;
     public static volatile boolean isDaemonConnected = false;
-    public static volatile String activeGyroName = "未初始化";
+    public static volatile String activeGyroName = "";
     public static volatile String lastGestureLabel = "-";
     public static volatile boolean isAutoSleeping = true;
     public static volatile String autoSleepReason = "IDLE";
@@ -103,11 +107,11 @@ public class AuraService extends Service implements SensorEventListener {
     public static volatile boolean isSfFovHookActive = false;
     public static volatile int livePressure = 0;
     public static volatile int peakPressure = 0;
-    public static volatile String batteryTelemetry = "等待电池数据…";
+    public static volatile String batteryTelemetry = "";
     public static volatile boolean batteryLoaded = false;
     public static volatile int batteryPct = 0;
     public static volatile float batteryTempC = 0f;
-    public static volatile String wmHidTelemetry = "等待 USB-C 连接电脑";
+    public static volatile String wmHidTelemetry = "";
     public static volatile String activeHzMode = "auto";
     public static volatile boolean dpinConnected = false;
     public static volatile int dpinWidth = 0;
@@ -124,7 +128,7 @@ public class AuraService extends Service implements SensorEventListener {
     public static volatile OtaState.OtaPrepareResult lastOtaPrepareResult = null;
     public static volatile boolean releaseCheckBusy = false;
     public static volatile OtaState.ReleaseInfo latestRelease = null;
-    public static volatile String releaseCheckMessage = "点击「检查更新」查看最新版本，安装前自动校验完整性";
+    public static volatile String releaseCheckMessage = "";
     public static volatile boolean selfUpdateBusy = false;
     public static volatile boolean selfUpdateSuccess = false;
     public static volatile String selfUpdateStatus = "";
@@ -259,6 +263,12 @@ public class AuraService extends Service implements SensorEventListener {
         super.onCreate();
         isRunning = true;
         activeInstance = this;
+        if (activeGyroName.isEmpty()) activeGyroName = getString(R.string.svc_gyro_uninit);
+        if (!batteryLoaded) batteryTelemetry = getString(R.string.svc_batt_waiting);
+        if (wmHidTelemetry.isEmpty()) wmHidTelemetry = getString(R.string.svc_wm_waiting_usb);
+        if (latestRelease == null && !releaseCheckBusy && releaseCheckMessage.isEmpty()) {
+            releaseCheckMessage = getString(R.string.sys_update_default_sub);
+        }
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
@@ -343,18 +353,21 @@ public class AuraService extends Service implements SensorEventListener {
         overlayManager.attachIfAllowed();
         overlayManager.updateAirMouseVisual(cfgAirMouse);
         overlayManager.updateInputV2Visual(cfgInputV2, cfgRightHanded, isWalkSleeping);
+        int defaultOverlayX = Prefs.getBool(this, Prefs.KEY_OVERLAY_CENTER, true) ? 50 : 82;
         overlayManager.updateOverlayConfig(
                 Prefs.getBool(this, Prefs.KEY_SHOW_OVERLAY, true),
                 Prefs.getBool(this, Prefs.KEY_OVERLAY_ALWAYS, false),
-                Prefs.getBool(this, Prefs.KEY_OVERLAY_CENTER, true),
+                Prefs.getInt(this, Prefs.KEY_OVERLAY_X_PCT, defaultOverlayX),
                 Prefs.getInt(this, Prefs.KEY_OVERLAY_ALPHA, 58),
-                Prefs.getInt(this, Prefs.KEY_OVERLAY_Y_PCT, 78),
+                Prefs.getInt(this, Prefs.KEY_OVERLAY_Y_PCT, 82),
                 Prefs.getInt(this, Prefs.KEY_EDGE_DEADZONE, 10),
                 Prefs.getBool(this, Prefs.KEY_SHOW_BOUNDS, false)
         );
         pushAllConfigToDaemon();
 
-        if (ACTION_PREVIEW_HUD.equals(action)) {
+        if (ACTION_REFRESH_LOCALE.equals(action)) {
+            refreshLocaleState();
+        } else if (ACTION_PREVIEW_HUD.equals(action)) {
             showCurrentTempleHud();
         } else if (ACTION_PREVIEW_TOUCHPAD.equals(action)) {
             overlayManager.previewTouchpad();
@@ -373,7 +386,13 @@ public class AuraService extends Service implements SensorEventListener {
                 activeHzMode = hz;
                 Prefs.putString(this, Prefs.KEY_REFRESH_MODE, hz);
                 enqueueCmd("HZ " + hz);
-                overlayManager.showTempleBanner("刷新率已切换: " + ("auto".equals(hz) ? "Auto (60/72/90Hz)" : hz + " Hz"));
+                String hzDisplay = "auto".equals(hz) ? getString(R.string.toast_hz_auto_full) : (hz + " Hz");
+                overlayManager.showTempleBanner(
+                        getString(R.string.toast_hz_changed, hzDisplay),
+                        "",
+                        R.drawable.ic_xr_speed,
+                        TempleHudView.ACCENT_SKY
+                );
                 notifyUi();
             }
         } else if (ACTION_QUERY_BATT.equals(action)) {
@@ -406,12 +425,12 @@ public class AuraService extends Service implements SensorEventListener {
         } else if (ACTION_OTA_PREPARE.equals(action)) {
             if (!isDaemonConnected) {
                 otaPrepareBusy = false;
-                otaPrepareMessage = "✗ aura_inputd 未连接，无法保留 Root";
+                otaPrepareMessage = getString(R.string.svc_ota_no_daemon);
                 notifyUi();
             } else if (!otaPrepareBusy) {
                 otaPrepareBusy = true;
                 lastOtaPrepareResult = null;
-                otaPrepareMessage = "正在提取当前 KernelSU 内核并写入新系统槽位…";
+                otaPrepareMessage = getString(R.string.svc_ota_preparing);
                 notifyUi();
                 enqueueCmd("OTA_PREPARE");
             }
@@ -431,11 +450,11 @@ public class AuraService extends Service implements SensorEventListener {
             if ("enhanced".equals(mode) || "stock".equals(mode)) {
                 if (!isDaemonConnected) {
                     dpinSwitchBusy = false;
-                    dpinSwitchMessage = "守护服务未连接，无法切换 EDID 规格";
+                    dpinSwitchMessage = getString(R.string.svc_dpin_no_daemon);
                     notifyUi();
                 } else if (!dpinSwitchBusy) {
                     dpinSwitchBusy = true;
-                    dpinSwitchMessage = "正在切换 EDID 规格，请勿插入电脑 USB-C 线…";
+                    dpinSwitchMessage = getString(R.string.svc_dpin_switching);
                     notifyUi();
                     enqueueCmd("DPIN_EDID_SWITCH " + mode);
                 }
@@ -469,28 +488,60 @@ public class AuraService extends Service implements SensorEventListener {
     }
 
     @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        refreshLocaleState();
+    }
+
+    private void refreshLocaleState() {
+        createNotifChannel();
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm != null) {
+            try {
+                nm.notify(NOTIF_ID, buildNotification());
+            } catch (Throwable ignored) {}
+        }
+        if (puckGyro == null) activeGyroName = getString(R.string.svc_gyro_missing);
+        if (!batteryLoaded) batteryTelemetry = getString(R.string.svc_batt_waiting);
+        if (latestRelease == null && !releaseCheckBusy) {
+            releaseCheckMessage = getString(R.string.sys_update_default_sub);
+        }
+        if (overlayManager != null) overlayManager.onLocaleChanged();
+        if (curveOverlayHost != null) curveOverlayHost.refreshLocale();
+        CurvedPanelTileService.requestRefresh(this);
+        try {
+            TileService.requestListeningState(this, new ComponentName(this, AirMouseTileService.class));
+            TileService.requestListeningState(this, new ComponentName(this, HandGestureTileService.class));
+        } catch (Throwable ignored) {}
+        notifyUi();
+    }
+
+    @Override
     public IBinder onBind(Intent intent) {
         return null;
     }
 
     private void createNotifChannel() {
         NotificationChannel ch = new NotificationChannel(
-                CHANNEL_ID, "AuraHacks 后台服务", NotificationManager.IMPORTANCE_LOW);
+                CHANNEL_ID, getString(R.string.notif_channel_name), NotificationManager.IMPORTANCE_LOW);
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm != null) nm.createNotificationChannel(ch);
     }
 
-    private void startForegroundCompat() {
+    private Notification buildNotification() {
         Intent launch = new Intent(this, MainActivity.class);
         PendingIntent pi = PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE);
-        Notification notif = new Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("AuraHacks 运行中")
-                .setContentText("空鼠激光 · 触控板叠加层 · 镜框三选一菜单")
+        return new Notification.Builder(this, CHANNEL_ID)
+                .setContentTitle(getString(R.string.notif_title))
+                .setContentText(getString(R.string.notif_text))
                 .setSmallIcon(R.drawable.ic_tile_airmouse)
                 .setContentIntent(pi)
                 .setOngoing(true)
                 .build();
-        startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+    }
+
+    private void startForegroundCompat() {
+        startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
     }
 
     private void initSensors() {
@@ -519,7 +570,7 @@ public class AuraService extends Service implements SensorEventListener {
             sensorManager.registerListener(this, puckGyro, 5000);
             Log.i(TAG, "Registered Puck gyro: " + puckGyro.getName());
         } else {
-            activeGyroName = "未找到陀螺仪";
+            activeGyroName = getString(R.string.svc_gyro_missing);
         }
         if (puckAccel != null) {
             sensorManager.registerListener(this, puckAccel, SensorManager.SENSOR_DELAY_GAME);
@@ -772,7 +823,12 @@ public class AuraService extends Service implements SensorEventListener {
                             enqueueCmd("WALK_SLEEP 1");
                             overlayManager.updateInputV2Visual(cfgInputV2, cfgRightHanded, true);
                             mainHandler.post(() -> {
-                                overlayManager.showTempleBanner("⏸ 竖持休眠（空鼠与触控已锁定 · 抬手自动唤醒）");
+                                overlayManager.showTempleBanner(
+                                        getString(R.string.toast_walk_sleep_title),
+                                        getString(R.string.toast_walk_sleep_sub),
+                                        R.drawable.ic_hud_sleep,
+                                        TempleHudView.ACCENT_SKY
+                                );
                                 notifyUi();
                             });
                         }
@@ -790,7 +846,12 @@ public class AuraService extends Service implements SensorEventListener {
                             enqueueCmd("WALK_SLEEP 0");
                             overlayManager.updateInputV2Visual(cfgInputV2, cfgRightHanded, false);
                             mainHandler.post(() -> {
-                                overlayManager.showTempleBanner("▶ 已唤醒");
+                                overlayManager.showTempleBanner(
+                                        getString(R.string.toast_walk_wake_title),
+                                        "",
+                                        R.drawable.ic_hud_pointer,
+                                        TempleHudView.ACCENT_GREEN
+                                );
                                 notifyUi();
                             });
                         }
@@ -1025,7 +1086,7 @@ public class AuraService extends Service implements SensorEventListener {
                 try {
                     int gid = Integer.parseInt(line.substring(sp1 + 1, sp2));
                     String label = line.substring(sp2 + 1);
-                    lastGestureLabel = label;
+                    lastGestureLabel = UiLabels.formatGestureLabel(gid, label, LocaleHelper.getActiveLocale(this));
                     overlayManager.showGesture(gid, label);
                     notifyUi();
                 } catch (Throwable ignored) {}
@@ -1041,7 +1102,7 @@ public class AuraService extends Service implements SensorEventListener {
             if (p.length >= 2) {
                 final boolean muted = !"0".equals(p[1].trim());
                 final boolean fromClap = (p.length >= 4 && "1".equals(p[3].trim()));
-                lastGestureLabel = muted ? "手势追踪已关闭" : "手势追踪已开启";
+                lastGestureLabel = getString(muted ? R.string.toast_hand_muted_title : R.string.toast_hand_resumed_title);
                 mainHandler.post(() -> {
                     playHapticTick();
                     if (overlayManager != null) {
@@ -1049,7 +1110,7 @@ public class AuraService extends Service implements SensorEventListener {
                         if (!overlayManager.canShowOverlay()) {
                             Toast.makeText(
                                     AuraService.this,
-                                    muted ? "手势追踪已关闭（双击拍手可恢复）" : "手势追踪已开启",
+                                    getString(muted ? R.string.tile_hand_toast_off : R.string.tile_hand_toast_on),
                                     Toast.LENGTH_SHORT
                             ).show();
                         }
@@ -1074,9 +1135,12 @@ public class AuraService extends Service implements SensorEventListener {
                         batteryTempC = tempC;
                         batteryLoaded = true;
                     } catch (Throwable ignored) {}
-                    batteryTelemetry = String.format(Locale.US,
-                            "电量 %s%% (%s) · 电池 %dmA · USB供电 %dmA · %.1f°C · 旁路%s(上限%s%%)",
-                            cap, st, bma, uma, tempC, byp ? "已开✓" : "关", endPct);
+                    batteryTelemetry = getString(
+                            R.string.svc_batt_fmt,
+                            cap, st, bma, uma, tempC,
+                            getString(byp ? R.string.common_enabled : R.string.common_disabled),
+                            endPct
+                    );
                     notifyUi();
                 } catch (Throwable ignored) {}
             }
@@ -1090,29 +1154,29 @@ public class AuraService extends Service implements SensorEventListener {
                     int tid = Integer.parseInt(p[3]);
                     int mode = Integer.parseInt(p[4]);
                     int calSt = (p.length >= 10) ? Integer.parseInt(p[9]) : 0;
-                    String mStr = (mode == 0) ? "绝对定位" : "相对鼠标";
+                    String mStr = getString(mode == 0 ? R.string.wired_mode_abs_short : R.string.wired_mode_rel);
                     String calStr;
                     if (mode != 0) {
-                        calStr = "相对模式免校准";
+                        calStr = getString(R.string.svc_wm_cal_rel);
                     } else if (calSt == 1) {
-                        calStr = "正在自动锁定当前投屏屏幕…";
+                        calStr = getString(R.string.svc_wm_cal_auto);
                     } else if (calSt == 2) {
-                        calStr = "已自动锁定当前屏 ✓ [" + p[5] + ".." + p[7] + "]";
+                        calStr = getString(R.string.svc_wm_cal_autolocked, p[5], p[7]);
                     } else if (calSt == 3) {
-                        calStr = "已手动锁定 ✓ [" + p[5] + ".." + p[7] + "]";
+                        calStr = getString(R.string.svc_wm_cal_manual, p[5], p[7]);
                     } else if (calSt == 4) {
-                        calStr = "等待电脑「允许」USB 配件或注视投屏窗口自动校准";
+                        calStr = getString(R.string.svc_wm_cal_allow);
                     } else {
-                        calStr = "待自动锁定（指向投屏窗口即自动校准）";
+                        calStr = getString(R.string.svc_wm_cal_pending);
                     }
                     if (!en) {
-                        wmHidTelemetry = "已关闭 · 开启后用隔空捏合或 Puck 鼠标点 WiredMirror 即可直控当前投屏屏幕";
+                        wmHidTelemetry = getString(R.string.svc_wm_disabled);
                     } else if (!hidg) {
-                        wmHidTelemetry = "等待 USB-C 连接到电脑（/dev/hidg0 未挂载）";
+                        wmHidTelemetry = getString(R.string.svc_wm_no_hidg);
                     } else if (tid <= 0) {
-                        wmHidTelemetry = "USB HID 已挂载 ✓ · 模式: " + mStr + " · 请打开有线投屏窗口";
+                        wmHidTelemetry = getString(R.string.svc_wm_open_window, mStr);
                     } else {
-                        wmHidTelemetry = "已激活 ✓ (Task #" + tid + ") · " + mStr + " · " + calStr;
+                        wmHidTelemetry = getString(R.string.svc_wm_active, mStr, calStr);
                     }
                     notifyUi();
                 } catch (Throwable ignored) {}
@@ -1167,10 +1231,12 @@ public class AuraService extends Service implements SensorEventListener {
             lastOtaPrepareResult = res;
             otaPrepareBusy = false;
             if (res.ok) {
-                otaPrepareMessage = "✓ 已成功为槽位 " + res.targetSlot + " 保留 Root"
-                        + (res.backupPath.isEmpty() ? "" : "（原厂备份：" + res.backupPath + "）");
+                String backupSuffix = res.backupPath.isEmpty()
+                        ? ""
+                        : getString(R.string.svc_ota_prep_backup, res.backupPath);
+                otaPrepareMessage = getString(R.string.svc_ota_prep_ok, res.targetSlot, backupSuffix);
             } else {
-                otaPrepareMessage = "✗ 保留 Root 失败：" + res.reason;
+                otaPrepareMessage = getString(R.string.svc_ota_prep_fail, res.reason);
             }
             notifyUi();
         } else if (line.startsWith("UPDATE_PROGRESS ")) {
@@ -1219,11 +1285,27 @@ public class AuraService extends Service implements SensorEventListener {
 
     private void handleTempleCommand(String cmd) {
         if ("RECENTER".equals(cmd)) {
-            overlayManager.showTempleBanner("⌖ 已居中 Recenter");
+            overlayManager.showTempleBanner(
+                    getString(R.string.toast_recenter_title),
+                    "",
+                    R.drawable.ic_hud_pointer,
+                    TempleHudView.ACCENT_SKY
+            );
             return;
         }
         if (cmd.startsWith("BANNER ")) {
-            overlayManager.showTempleBanner(cmd.substring(7));
+            String raw = cmd.substring(7).trim();
+            if (raw.contains("投屏光标已自动锁定")) {
+                overlayManager.showTempleBanner(
+                        getString(R.string.svc_wm_cal_locked),
+                        "",
+                        R.drawable.ic_xr_monitor,
+                        TempleHudView.ACCENT_GREEN
+                );
+            } else {
+                String clean = raw.replace("✓ ", "").replace("⌖ ", "").trim();
+                overlayManager.showTempleBanner(clean, "", R.drawable.ic_hud_pointer, TempleHudView.ACCENT_SKY);
+            }
             return;
         }
         if ("CYCLE".equals(cmd)) {
@@ -1326,25 +1408,25 @@ public class AuraService extends Service implements SensorEventListener {
     private void startCheckGitHubRelease() {
         if (releaseCheckBusy) return;
         releaseCheckBusy = true;
-        releaseCheckMessage = "正在连接 GitHub 检查最新版本…";
+        releaseCheckMessage = getString(R.string.svc_rel_checking);
         notifyUi();
         new Thread(() -> {
             try {
                 String json = fetchHttpsText(OtaState.GITHUB_LATEST_RELEASE_URL, "application/vnd.github+json");
                 OtaState.ReleaseInfo rel = OtaState.parseGitHubReleaseJson(json);
                 if (rel == null) {
-                    releaseCheckMessage = "✗ 无法解析 GitHub Release 响应";
+                    releaseCheckMessage = getString(R.string.svc_rel_parse_err);
                 } else {
                     latestRelease = rel;
                     String localVer = getInstalledAppVersionName();
                     boolean newer = OtaState.isNewerVersion(rel.tagName, localVer);
                     releaseCheckMessage = newer
-                            ? "发现新版本 " + rel.tagName + "（当前 v" + localVer + "）"
-                            : "当前已是最新版本 " + rel.tagName + "（本机 v" + localVer + "）";
+                            ? getString(R.string.svc_rel_found, rel.tagName, localVer)
+                            : getString(R.string.svc_rel_latest, rel.tagName, localVer);
                 }
             } catch (Throwable t) {
                 Log.w(TAG, "GitHub release check failed", t);
-                releaseCheckMessage = "✗ 检查更新失败：" + safeErrMsg(t);
+                releaseCheckMessage = getString(R.string.svc_rel_fail, safeErrMsg(t));
             } finally {
                 releaseCheckBusy = false;
                 notifyUi();
@@ -1356,18 +1438,18 @@ public class AuraService extends Service implements SensorEventListener {
         if (selfUpdateBusy) return;
         final OtaState.ReleaseInfo rel = latestRelease;
         if (rel == null || !rel.hasInstallableAsset()) {
-            selfUpdateStatus = "✗ 请先检查更新并确认存在可下载资产";
+            selfUpdateStatus = getString(R.string.svc_upd_need_check);
             notifyUi();
             return;
         }
         if (!isDaemonConnected) {
-            selfUpdateStatus = "✗ aura_inputd 未连接，无法自动安装更新";
+            selfUpdateStatus = getString(R.string.svc_upd_no_daemon);
             notifyUi();
             return;
         }
         selfUpdateBusy = true;
         selfUpdateSuccess = false;
-        selfUpdateStatus = "正在拉取 SHA256SUMS.txt 校验清单…";
+        selfUpdateStatus = getString(R.string.svc_upd_fetch_sums);
         notifyUi();
 
         new Thread(() -> {
@@ -1375,12 +1457,12 @@ public class AuraService extends Service implements SensorEventListener {
             File apkFile = null;
             try {
                 if (rel.shaSumsUrl.isEmpty()) {
-                    throw new IllegalStateException("该 Release 缺少 SHA256SUMS.txt，出于安全已拒绝安装");
+                    throw new IllegalStateException(getString(R.string.svc_upd_no_sums));
                 }
                 String sumsText = fetchHttpsText(rel.shaSumsUrl, "text/plain");
                 Map<String, String> sums = OtaState.parseSha256Sums(sumsText);
                 if (sums.isEmpty()) {
-                    throw new IllegalStateException("SHA256SUMS.txt 内容为空或格式无效");
+                    throw new IllegalStateException(getString(R.string.svc_upd_empty_sums));
                 }
 
                 String zipPathArg = null;
@@ -1390,13 +1472,13 @@ public class AuraService extends Service implements SensorEventListener {
                 if (rel.hasSuiteZip()) {
                     String expected = sums.get(rel.suiteZipName);
                     if (expected == null) {
-                        throw new IllegalStateException("SHA256SUMS.txt 中缺少 " + rel.suiteZipName + " 校验值");
+                        throw new IllegalStateException(getString(R.string.svc_upd_missing_hash, rel.suiteZipName));
                     }
                     zipFile = new File(cacheDir, "aurahacks_upd_suite.zip");
                     String actual = downloadHttpsFileWithSha256(rel.suiteZipUrl, zipFile, rel.suiteZipName, rel.suiteZipSize);
                     if (!OtaState.verifySha256Hex(expected, actual)) {
                         zipFile.delete();
-                        throw new IllegalStateException(rel.suiteZipName + " SHA-256 校验不匹配！");
+                        throw new IllegalStateException(getString(R.string.svc_upd_hash_mismatch, rel.suiteZipName));
                     }
                     zipPathArg = OtaState.normalizeCachePath(zipFile.getAbsolutePath());
                 }
@@ -1404,22 +1486,22 @@ public class AuraService extends Service implements SensorEventListener {
                 if (rel.hasApk()) {
                     String expected = sums.get(rel.apkName);
                     if (expected == null) {
-                        throw new IllegalStateException("SHA256SUMS.txt 中缺少 " + rel.apkName + " 校验值");
+                        throw new IllegalStateException(getString(R.string.svc_upd_missing_hash, rel.apkName));
                     }
                     apkFile = new File(cacheDir, "aurahacks_upd_app.apk");
                     String actual = downloadHttpsFileWithSha256(rel.apkUrl, apkFile, rel.apkName, rel.apkSize);
                     if (!OtaState.verifySha256Hex(expected, actual)) {
                         apkFile.delete();
-                        throw new IllegalStateException(rel.apkName + " SHA-256 校验不匹配！");
+                        throw new IllegalStateException(getString(R.string.svc_upd_hash_mismatch, rel.apkName));
                     }
                     apkPathArg = OtaState.normalizeCachePath(apkFile.getAbsolutePath());
                 }
 
                 String cmd = OtaState.buildSelfUpdateCmd(zipPathArg, apkPathArg);
                 if (cmd == null) {
-                    throw new IllegalStateException("更新路径安全校验未通过");
+                    throw new IllegalStateException(getString(R.string.svc_upd_unsafe_path));
                 }
-                selfUpdateStatus = "SHA-256 校验通过 ✓，正在交由 Root 守护进程安装…";
+                selfUpdateStatus = getString(R.string.svc_upd_installing_daemon);
                 notifyUi();
                 enqueueCmd(cmd);
             } catch (Throwable t) {
@@ -1428,7 +1510,7 @@ public class AuraService extends Service implements SensorEventListener {
                 if (apkFile != null) apkFile.delete();
                 selfUpdateBusy = false;
                 selfUpdateSuccess = false;
-                selfUpdateStatus = "✗ 更新失败：" + safeErrMsg(t);
+                selfUpdateStatus = getString(R.string.svc_upd_fail, safeErrMsg(t));
                 notifyUi();
             }
         }, "AuraSelfUpdate").start();
@@ -1438,7 +1520,7 @@ public class AuraService extends Service implements SensorEventListener {
         String current = urlStr;
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
             if (current == null || !current.startsWith("https://")) {
-                throw new IllegalArgumentException("仅允许 HTTPS 下载地址");
+                throw new IllegalArgumentException(getString(R.string.svc_upd_https_only));
             }
             HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
             conn.setInstanceFollowRedirects(false);
@@ -1456,7 +1538,7 @@ public class AuraService extends Service implements SensorEventListener {
                 String loc = conn.getHeaderField("Location");
                 conn.disconnect();
                 if (loc == null || loc.isEmpty()) {
-                    throw new IllegalStateException("重定向缺少 Location");
+                    throw new IllegalStateException(getString(R.string.svc_upd_redirect_missing));
                 }
                 current = new URL(new URL(current), loc).toString();
                 continue;
@@ -1467,7 +1549,7 @@ public class AuraService extends Service implements SensorEventListener {
             }
             return conn;
         }
-        throw new IllegalStateException("HTTPS 重定向次数过多");
+        throw new IllegalStateException(getString(R.string.svc_upd_redirect_many));
     }
 
     private String fetchHttpsText(String urlStr, String acceptHeader) throws Exception {
@@ -1479,7 +1561,7 @@ public class AuraService extends Service implements SensorEventListener {
             int n;
             while ((n = is.read(buf)) > 0) {
                 total += n;
-                if (total > 512 * 1024) throw new IllegalStateException("响应体积过大");
+                if (total > 512 * 1024) throw new IllegalStateException(getString(R.string.svc_upd_resp_large));
                 bos.write(buf, 0, n);
             }
             return bos.toString("UTF-8");
@@ -1494,7 +1576,7 @@ public class AuraService extends Service implements SensorEventListener {
         if (contentLen <= 0) contentLen = expectedSize;
         if (contentLen > MAX_DOWNLOAD_BYTES) {
             conn.disconnect();
-            throw new IllegalStateException("文件体积超过安全上限 (64MB)");
+            throw new IllegalStateException(getString(R.string.svc_upd_file_large));
         }
         MessageDigest md = MessageDigest.getInstance("SHA-256");
         long done = 0L;
@@ -1505,7 +1587,7 @@ public class AuraService extends Service implements SensorEventListener {
             while ((n = is.read(buf)) > 0) {
                 done += n;
                 if (done > MAX_DOWNLOAD_BYTES) {
-                    throw new IllegalStateException("下载超出 64MB 安全上限");
+                    throw new IllegalStateException(getString(R.string.svc_upd_file_large));
                 }
                 fos.write(buf, 0, n);
                 md.update(buf, 0, n);
@@ -1514,9 +1596,9 @@ public class AuraService extends Service implements SensorEventListener {
                     lastUiMs = now;
                     if (contentLen > 0) {
                         int pct = (int) Math.min(100L, (done * 100L) / contentLen);
-                        selfUpdateStatus = "正在下载 " + label + " (" + pct + "%)…";
+                        selfUpdateStatus = getString(R.string.svc_upd_dl_pct, label, pct);
                     } else {
-                        selfUpdateStatus = "正在下载 " + label + " (" + (done / 1024) + " KB)…";
+                        selfUpdateStatus = getString(R.string.svc_upd_dl_kb, label, (int) (done / 1024L));
                     }
                     notifyUi();
                 }

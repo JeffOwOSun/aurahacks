@@ -153,6 +153,7 @@ public class MainActivity extends Activity {
     private TextView otaPrepMsgTv;
     private TextView btnOtaPrepare;
     private TextView btnOtaReboot;
+    private XrWidgets.XrSegmentedBar langSegBar;
     private XrWidgets.XrStatusChip bypassLiveChip;
     private XrWidgets.XrSwitch sysBypassSwitch;
     private XrWidgets.XrSwitch sysMultiAudioSwitch;
@@ -223,7 +224,7 @@ public class MainActivity extends Activity {
         brandRow.addView(logoBox, lblp);
 
         TextView brandTv = new TextView(this);
-        brandTv.setText("AuraHacks");
+        brandTv.setText(getString(R.string.app_name));
         brandTv.setTextColor(XrTheme.ON_SURFACE);
         brandTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
         brandTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -242,7 +243,7 @@ public class MainActivity extends Activity {
 
         // Quiet Footer
         TextView footerTv = new TextView(this);
-        footerTv.setText("XREAL Aura");
+        footerTv.setText(getString(R.string.device_footer));
         footerTv.setTextColor(XrTheme.ON_SURFACE_MUTED);
         footerTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         footerTv.setPadding(dp(14), dp(12), dp(14), dp(2));
@@ -262,14 +263,14 @@ public class MainActivity extends Activity {
         splitRoot.addView(detailContainer, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
-        registerPage(navList, detailContainer, PAGE_QUICK, R.drawable.ic_xr_tune, "快捷开关", false, buildQuickPage());
+        registerPage(navList, detailContainer, PAGE_QUICK, R.drawable.ic_xr_tune, getString(R.string.nav_quick), false, buildQuickPage());
         addRailDivider(navList);
-        registerPage(navList, detailContainer, PAGE_REFRESH, R.drawable.ic_xr_speed, "刷新率", false, buildRefreshPage());
-        registerPage(navList, detailContainer, PAGE_DPIN, R.drawable.ic_xr_monitor, "有线显示", false, buildWiredDisplayPage());
-        registerPage(navList, detailContainer, PAGE_CURVED, R.drawable.ic_xr_curved, "曲面与锐度", false, buildCurvedPage());
-        registerPage(navList, detailContainer, PAGE_POINTER, R.drawable.ic_xr_pointer, "指针与触控", false, buildPointerPage());
+        registerPage(navList, detailContainer, PAGE_REFRESH, R.drawable.ic_xr_speed, getString(R.string.nav_refresh), false, buildRefreshPage());
+        registerPage(navList, detailContainer, PAGE_DPIN, R.drawable.ic_xr_monitor, getString(R.string.nav_wired), false, buildWiredDisplayPage());
+        registerPage(navList, detailContainer, PAGE_CURVED, R.drawable.ic_xr_curved, getString(R.string.nav_curved), false, buildCurvedPage());
+        registerPage(navList, detailContainer, PAGE_POINTER, R.drawable.ic_xr_pointer, getString(R.string.nav_pointer), false, buildPointerPage());
         addRailDivider(navList);
-        registerPage(navList, detailContainer, PAGE_SYSTEM, R.drawable.ic_xr_shield, "系统与守护", true, buildSystemPage());
+        registerPage(navList, detailContainer, PAGE_SYSTEM, R.drawable.ic_xr_shield, getString(R.string.nav_system), true, buildSystemPage());
 
         setContentView(splitRoot);
         selectPage(selectedPage, null);
@@ -371,7 +372,7 @@ public class MainActivity extends Activity {
 
     private LinearLayout buildQuickPage() {
         LinearLayout page = makePageCanvas();
-        quickHeaderChip = addPageHeader(page, "快捷开关", "高频功能一键开关与快捷操作");
+        quickHeaderChip = addPageHeader(page, getString(R.string.quick_title), getString(R.string.quick_subtitle));
 
         // Conditional Pending System Update Inline Banner (visible when otaStaged && !prepared)
         quickOtaBanner = new LinearLayout(this);
@@ -393,14 +394,14 @@ public class MainActivity extends Activity {
         LinearLayout warnTextCol = new LinearLayout(this);
         warnTextCol.setOrientation(LinearLayout.VERTICAL);
         TextView wt1 = new TextView(this);
-        wt1.setText("系统更新已准备就绪");
+        wt1.setText(getString(R.string.quick_ota_banner_title));
         wt1.setTextColor(XrTheme.WARN_FG);
         wt1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
         wt1.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         warnTextCol.addView(wt1);
 
         quickOtaBannerDesc = new TextView(this);
-        quickOtaBannerDesc.setText("重启安装前请先保留 Root 权限，避免增强功能失效。");
+        quickOtaBannerDesc.setText(getString(R.string.quick_ota_banner_desc));
         quickOtaBannerDesc.setTextColor(XrTheme.WARN_DESC);
         quickOtaBannerDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         quickOtaBannerDesc.setPadding(0, dp(2), 0, 0);
@@ -409,34 +410,39 @@ public class MainActivity extends Activity {
         wtlp.rightMargin = dp(16);
         quickOtaBanner.addView(warnTextCol, wtlp);
 
-        TextView btnJumpOta = XrWidgets.makeButton(this, "前往保留 Root", 0, XrWidgets.BTN_WARN_TONAL, false);
+        TextView btnJumpOta = XrWidgets.makeButton(this, getString(R.string.quick_ota_banner_btn), 0, XrWidgets.BTN_WARN_TONAL, false);
         btnJumpOta.setHeight(dp(44));
         btnJumpOta.setOnClickListener(v -> selectPage(PAGE_SYSTEM, null));
         quickOtaBanner.addView(btnJumpOta);
         page.addView(quickOtaBanner, blp);
 
         // High-Frequency Synced Quick Toggles Card (8 real switches)
-        page.addView(XrWidgets.makeSectionHeader(this, "高频开关", null));
+        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.quick_sec_toggles), null));
         LinearLayout card = XrWidgets.makePrefCard(this);
 
         // 1. 90 Hz High Refresh Rate
         XrWidgets.ToggleRowHolder hzRow = XrWidgets.addToggleRow(this, card, false,
-                R.drawable.ic_xr_speed, "90 Hz 高刷输出", "当前 90 Hz · 画面更顺滑",
+                R.drawable.ic_xr_speed, getString(R.string.quick_hz_title), getString(R.string.quick_hz_sub_90),
                 "90".equals(Prefs.getString(this, Prefs.KEY_REFRESH_MODE, "auto")), null,
                 (sw, checked) -> applyRefreshMode(checked ? "90" : "auto", true));
         qtHzSwitch = hzRow.sw;
         qtHzSub = hzRow.subTv;
 
         // 2. Curved Screen + inline Overlay pill
-        TextView btnInlineOverlay = XrWidgets.makeButton(this, "浮层", 0, XrWidgets.BTN_SECONDARY, true);
+        TextView btnInlineOverlay = XrWidgets.makeButton(this, getString(R.string.common_overlay_short), 0, XrWidgets.BTN_SECONDARY, true);
         btnInlineOverlay.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_SHOW_CURVE_PANEL));
+        int initQuickCurve = Prefs.getInt(this, Prefs.KEY_CURVE_STRENGTH, 85);
         XrWidgets.ToggleRowHolder curveRow = XrWidgets.addToggleRow(this, card, true,
-                R.drawable.ic_xr_curved, "空间曲面屏", "当前 85% · 眼心等距",
-                Prefs.getInt(this, Prefs.KEY_CURVE_STRENGTH, 85) > 0, btnInlineOverlay,
+                R.drawable.ic_xr_curved, getString(R.string.quick_curve_title),
+                initQuickCurve > 0
+                        ? getString(R.string.quick_curve_sub_on, UiLabels.friendlyStrengthLabel(initQuickCurve, LocaleHelper.getActiveLocale(this)))
+                        : getString(R.string.quick_curve_sub_off),
+                initQuickCurve > 0, btnInlineOverlay,
                 (sw, checked) -> {
                     int next = checked ? Math.max(25, lastNonZeroCurveStrength) : 0;
                     applyGlobalCurvature(next, true);
-                    Toast.makeText(this, next > 0 ? ("空间曲面屏已开启 (" + next + "%)") : "空间曲面屏已切换为纯平面",
+                    Toast.makeText(this,
+                            next > 0 ? getString(R.string.quick_curve_toast_on, next) : getString(R.string.quick_curve_toast_off),
                             Toast.LENGTH_SHORT).show();
                 });
         qtCurveSwitch = curveRow.sw;
@@ -444,7 +450,7 @@ public class MainActivity extends Activity {
 
         // 3. 3DoF Laser Pointer
         qtAirSwitch = XrWidgets.addToggleRow(this, card, true,
-                R.drawable.ic_xr_pointer, "3DoF 激光指针", "手腕自然指向，触控板整板直滑翻页",
+                R.drawable.ic_xr_pointer, getString(R.string.quick_air_title), getString(R.string.quick_air_sub),
                 Prefs.getBool(this, Prefs.KEY_AIR_MOUSE, true), null,
                 (sw, checked) -> {
                     Prefs.putBool(this, Prefs.KEY_AIR_MOUSE, checked);
@@ -454,7 +460,7 @@ public class MainActivity extends Activity {
 
         // 4. Auto-Sleep
         qtAutoSleepSwitch = XrWidgets.addToggleRow(this, card, true,
-                R.drawable.ic_xr_glasses, "平放与静置自动休眠", "放下自动关闭激光并交还原生手势，拿起即醒",
+                R.drawable.ic_xr_glasses, getString(R.string.quick_autosleep_title), getString(R.string.quick_autosleep_sub),
                 Prefs.getBool(this, Prefs.KEY_AUTO_SLEEP, true), null,
                 (sw, checked) -> {
                     Prefs.putBool(this, Prefs.KEY_AUTO_SLEEP, checked);
@@ -464,13 +470,13 @@ public class MainActivity extends Activity {
 
         // 5. Hand-Gesture Lock
         qtHandSwitch = XrWidgets.addToggleRow(this, card, true,
-                R.drawable.ic_xr_hand, "防手势误触", "关闭原生手势识别，保持指针稳定响应",
+                R.drawable.ic_xr_hand, getString(R.string.quick_hand_title), getString(R.string.quick_hand_sub),
                 HandGestureHelper.isHandGesturesDisabled(this), null,
                 (sw, checked) -> applyHandToggle(checked)).sw;
 
         // 6. Wired Display Mouse Forwarding
         qtWmHidSwitch = XrWidgets.addToggleRow(this, card, true,
-                R.drawable.ic_xr_usb, "有线投屏直控电脑", "同一根 USB-C 线直接控制 Mac / Windows 鼠标",
+                R.drawable.ic_xr_usb, getString(R.string.quick_wm_title), getString(R.string.quick_wm_sub),
                 Prefs.getBool(this, Prefs.KEY_WM_HID_ENABLED, false), null,
                 (sw, checked) -> {
                     Prefs.putBool(this, Prefs.KEY_WM_HID_ENABLED, checked);
@@ -479,8 +485,10 @@ public class MainActivity extends Activity {
                 }).sw;
 
         // 7. Hardware Bypass Charging
+        int initBypassLim = Prefs.getInt(this, Prefs.KEY_BYPASS_LIMIT, 80);
         XrWidgets.ToggleRowHolder bypassRow = XrWidgets.addToggleRow(this, card, true,
-                R.drawable.ic_xr_bolt, "硬件旁路充电", "达到 80% 上限停止给电池充电，降低发热",
+                R.drawable.ic_xr_bolt, getString(R.string.quick_bypass_title),
+                getString(R.string.quick_bypass_sub_on, initBypassLim),
                 Prefs.getBool(this, Prefs.KEY_BYPASS_CHARGING, true), null,
                 (sw, checked) -> {
                     Prefs.putBool(this, Prefs.KEY_BYPASS_CHARGING, checked);
@@ -492,7 +500,7 @@ public class MainActivity extends Activity {
 
         // 8. Multi-Video Simultaneous Audio
         qtMultiAudioSwitch = XrWidgets.addToggleRow(this, card, true,
-                R.drawable.ic_xr_audio, "多视频同时播放", "允许多个视频窗口与有线投屏同时发声",
+                R.drawable.ic_xr_audio, getString(R.string.quick_audio_title), getString(R.string.quick_audio_sub),
                 Prefs.getBool(this, Prefs.KEY_MULTI_AUDIO, true), null,
                 (sw, checked) -> {
                     Prefs.putBool(this, Prefs.KEY_MULTI_AUDIO, checked);
@@ -503,24 +511,24 @@ public class MainActivity extends Activity {
         page.addView(card);
 
         // Quick Actions Row
-        page.addView(XrWidgets.makeSectionHeader(this, "快捷操作", null));
+        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.quick_sec_actions), null));
         LinearLayout actionRow = new LinearLayout(this);
         actionRow.setOrientation(LinearLayout.HORIZONTAL);
 
-        TextView btnOpenOverlay = XrWidgets.makeButton(this, "打开曲面与锐度浮层",
+        TextView btnOpenOverlay = XrWidgets.makeButton(this, getString(R.string.quick_act_curved_overlay),
                 R.drawable.ic_xr_layers, XrWidgets.BTN_TONAL, false);
         btnOpenOverlay.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_SHOW_CURVE_PANEL));
         addSpacedView(actionRow, btnOpenOverlay, 12);
 
-        TextView btnRelockScreen = XrWidgets.makeButton(this, "重新锁定投屏屏幕",
+        TextView btnRelockScreen = XrWidgets.makeButton(this, getString(R.string.quick_act_relock_screen),
                 R.drawable.ic_xr_monitor, XrWidgets.BTN_SECONDARY, false);
         btnRelockScreen.setOnClickListener(v -> {
             sendServiceAction(AuraService.ACTION_CAL_WM_HID);
-            Toast.makeText(this, "正在自动识别并锁定当前投屏区域…", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, getString(R.string.quick_act_relock_toast), Toast.LENGTH_SHORT).show();
         });
         addSpacedView(actionRow, btnRelockScreen, 12);
 
-        TextView btnPreviewTemple = XrWidgets.makeButton(this, "预览镜框菜单",
+        TextView btnPreviewTemple = XrWidgets.makeButton(this, getString(R.string.quick_act_preview_hud),
                 R.drawable.ic_xr_glasses, XrWidgets.BTN_SECONDARY, false);
         btnPreviewTemple.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_PREVIEW_HUD));
         actionRow.addView(btnPreviewTemple);
@@ -530,14 +538,14 @@ public class MainActivity extends Activity {
     }
 
     // =========================================================================
-    // PAGE 2: REFRESH RATE (刷新率)
+    // PAGE 2: REFRESH RATE
     // =========================================================================
 
     private LinearLayout buildRefreshPage() {
         LinearLayout page = makePageCanvas();
-        hzHeaderChip = addPageHeader(page, "刷新率", "切换眼镜显示帧率，缓解低频闪烁");
+        hzHeaderChip = addPageHeader(page, getString(R.string.hz_title), getString(R.string.hz_subtitle));
 
-        page.addView(XrWidgets.makeSectionHeader(this, "目标显示频率", null));
+        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.hz_sec_target), null));
         LinearLayout card1 = XrWidgets.makePrefCard(this);
         LinearLayout block1 = XrWidgets.makePrefBlock(this);
 
@@ -546,9 +554,9 @@ public class MainActivity extends Activity {
         hdr.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout txtCol = new LinearLayout(this);
         txtCol.setOrientation(LinearLayout.VERTICAL);
-        TextView t1 = makeRowTitle("显示刷新率");
+        TextView t1 = makeRowTitle(getString(R.string.hz_row_title));
         txtCol.addView(t1);
-        hzModeDesc = makeRowSubtitle("根据当前应用画面自动在 60 / 72 / 90 Hz 间切换");
+        hzModeDesc = makeRowSubtitle(getString(R.string.hz_desc_auto));
         txtCol.addView(hzModeDesc);
         hdr.addView(txtCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -563,7 +571,12 @@ public class MainActivity extends Activity {
         block1.addView(hdr, hlp);
 
         hzSegBar = new XrWidgets.XrSegmentedBar(
-                this, new String[]{"自动", "60 Hz", "72 Hz", "90 Hz"},
+                this, new String[]{
+                        getString(R.string.hz_seg_auto),
+                        getString(R.string.hz_seg_60),
+                        getString(R.string.hz_seg_72),
+                        getString(R.string.hz_seg_90)
+                },
                 UiLabels.hzModeIndex(Prefs.getString(this, Prefs.KEY_REFRESH_MODE, "auto")), false);
         hzSegBar.setOnSegmentSelectedListener((idx, label) -> applyRefreshMode(UiLabels.hzModeFromIndex(idx), true));
         block1.addView(hzSegBar, new LinearLayout.LayoutParams(
@@ -571,17 +584,17 @@ public class MainActivity extends Activity {
         card1.addView(block1);
         page.addView(card1);
 
-        page.addView(XrWidgets.makeSectionHeader(this, "偏好与详情", null));
+        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.hz_sec_prefs), null));
         LinearLayout card2 = XrWidgets.makePrefCard(this);
         hzBootLockSwitch = XrWidgets.addToggleRow(this, card2, false, 0,
-                "重启后保持当前刷新率", "开机自动恢复所选帧率，无需重复设置",
+                getString(R.string.hz_boot_lock_title), getString(R.string.hz_boot_lock_sub),
                 Prefs.getBool(this, Prefs.KEY_HZ_BOOT_LOCK, true), null,
                 (sw, checked) -> Prefs.putBool(this, Prefs.KEY_HZ_BOOT_LOCK, checked)).sw;
 
         XrWidgets.addInsetDivider(this, card2);
         XrWidgets.XrExpandableSection hzDiag = new XrWidgets.XrExpandableSection(
-                this, "诊断详情", "模块校验状态与终端指令", false);
-        hzDiagText = XrWidgets.makeMonoDiagText(this, "模块：aura-refresh-rate\n终端指令：xr-hz auto | 60 | 72 | 90");
+                this, getString(R.string.hz_diag_title), getString(R.string.hz_diag_sub), false);
+        hzDiagText = XrWidgets.makeMonoDiagText(this, getString(R.string.hz_diag_default));
         hzDiag.getBody().addView(hzDiagText);
         card2.addView(hzDiag);
         page.addView(card2);
@@ -590,12 +603,12 @@ public class MainActivity extends Activity {
     }
 
     // =========================================================================
-    // PAGE 3: WIRED DISPLAY (有线显示 — LIVE SIGNAL + 2-COL EDID TABLE + USB MOUSE)
+    // PAGE 3: WIRED DISPLAY (LIVE SIGNAL + 2-COL EDID TABLE + USB MOUSE)
     // =========================================================================
 
     private LinearLayout buildWiredDisplayPage() {
         LinearLayout page = makePageCanvas();
-        wiredHeaderChip = addPageHeader(page, "有线显示", "管理 USB-C 有线显示 EDID 规格与直控电脑鼠标");
+        wiredHeaderChip = addPageHeader(page, getString(R.string.wired_title), getString(R.string.wired_subtitle));
 
         // Top Live Host Output Signal Card
         LinearLayout sigCard = XrWidgets.makePrefCard(this);
@@ -620,7 +633,7 @@ public class MainActivity extends Activity {
         signalTitleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         sigTextCol.addView(signalTitleTv);
 
-        signalSubTv = makeRowSubtitle("使用支持视频传输的 USB-C 线连接 Mac 或 Windows 后自动识别");
+        signalSubTv = makeRowSubtitle(UiLabels.wiredSignalSubtitle(false, true, LocaleHelper.getActiveLocale(this)));
         signalSubTv.setSingleLine(false);
         sigTextCol.addView(signalSubTv);
         LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -633,28 +646,30 @@ public class MainActivity extends Activity {
         page.addView(sigCard);
 
         // Card 1: EDID Switcher + Non-Clickable 2-Column Comparison Table
-        page.addView(XrWidgets.makeSectionHeader(this, "EDID 规格与能力对比", null));
+        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.wired_sec_edid), null));
         LinearLayout edidCard = XrWidgets.makePrefCard(this);
         LinearLayout edidBlock = XrWidgets.makePrefBlock(this);
 
         edidSegBar = new XrWidgets.XrSegmentedBar(
-                this, new String[]{"原生 EDID", "增强 EDID（推荐）"}, 1, false);
+                this, new String[]{getString(R.string.wired_edid_stock), getString(R.string.wired_edid_enhanced)}, 1, false);
         edidSegBar.setOnSegmentSelectedListener((idx, label) -> {
             boolean wantEnhanced = (idx == 1);
             if (wantEnhanced == AuraService.dpinEdidEnhanced) return;
             if (AuraService.dpinSwitchBusy) {
-                Toast.makeText(this, "正在切换 EDID 规格，请稍候…", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, getString(R.string.wired_edid_busy_toast), Toast.LENGTH_SHORT).show();
                 return;
             }
             String[][] kv = {
-                    {"目标规格", wantEnhanced ? "增强 EDID（4K / 超宽 / 90Hz）" : "原生 EDID（仅 1080p 60Hz）"},
-                    {"可用模式", wantEnhanced ? "6 组高刷 / 超宽 / 4K 模式" : "1 组原生 1080p 模式"},
-                    {"HDCP 保护", "完整保留"}
+                    {getString(R.string.wired_edid_dlg_kv_target),
+                            getString(wantEnhanced ? R.string.wired_edid_dlg_kv_target_enh : R.string.wired_edid_dlg_kv_target_stock)},
+                    {getString(R.string.wired_edid_dlg_kv_modes),
+                            getString(wantEnhanced ? R.string.wired_edid_dlg_kv_modes_enh : R.string.wired_edid_dlg_kv_modes_stock)},
+                    {getString(R.string.wired_edid_dlg_kv_hdcp), getString(R.string.wired_edid_dlg_kv_hdcp_val)}
             };
             XrWidgets.showSpatialDialog(this, R.drawable.ic_xr_monitor,
-                    wantEnhanced ? "切换为增强 EDID？" : "恢复为原生 EDID？",
-                    "切换 EDID 规格需要写入桥接芯片配置。操作前请先拔掉连接电脑的 USB-C 线，并保持眼镜连接，过程约 3 秒且不会影响 HDCP。",
-                    kv, "确认切换", () -> {
+                    getString(wantEnhanced ? R.string.wired_edid_dlg_title_enh : R.string.wired_edid_dlg_title_stock),
+                    getString(R.string.wired_edid_dlg_body),
+                    kv, getString(R.string.wired_edid_dlg_confirm), () -> {
                         Intent i = new Intent(this, AuraService.class);
                         i.setAction(AuraService.ACTION_DPIN_EDID_SWITCH);
                         i.putExtra(AuraService.EXTRA_EDID_MODE, wantEnhanced ? "enhanced" : "stock");
@@ -671,7 +686,7 @@ public class MainActivity extends Activity {
         edidBlock.addView(edidTableView, tblLp);
 
         TextView helperCaption = new TextView(this);
-        helperCaption.setText("实际输出分辨率请在 Mac / Windows 的「显示器设置」中切换。");
+        helperCaption.setText(getString(R.string.wired_edid_helper));
         helperCaption.setTextColor(XrTheme.ON_SURFACE_VARIANT);
         helperCaption.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         helperCaption.setPadding(0, dp(12), 0, 0);
@@ -688,14 +703,14 @@ public class MainActivity extends Activity {
         page.addView(edidCard);
 
         // Card 2: Wired Screen Direct Mouse Forwarding
-        LinearLayout wmSecHdr = XrWidgets.makeSectionHeader(this, "有线投屏直控电脑", null);
+        LinearLayout wmSecHdr = XrWidgets.makeSectionHeader(this, getString(R.string.wired_sec_mouse), null);
         wiredMouseAnchor = wmSecHdr;
         page.addView(wmSecHdr);
 
         LinearLayout wmCard = XrWidgets.makePrefCard(this);
         dpinWmHidSwitch = XrWidgets.addToggleRow(this, wmCard, false, R.drawable.ic_xr_usb,
-                "用眼镜直接控制电脑鼠标",
-                "隔空捏合或使用控杆操作电脑，移出投屏窗口自动恢复眼镜控制 · 无需在电脑安装软件",
+                getString(R.string.wired_mouse_title),
+                getString(R.string.wired_mouse_sub),
                 Prefs.getBool(this, Prefs.KEY_WM_HID_ENABLED, false), null,
                 (sw, checked) -> {
                     Prefs.putBool(this, Prefs.KEY_WM_HID_ENABLED, checked);
@@ -708,15 +723,15 @@ public class MainActivity extends Activity {
         XrWidgets.addInsetDivider(this, wiredMouseSubControls);
 
         LinearLayout modeBlock = XrWidgets.makePrefBlock(this);
-        modeBlock.addView(makeRowTitle("映射方式"));
-        TextView modeSub = makeRowSubtitle("绝对定位适合直接指向点击，相对鼠标适合触控板精细移动");
+        modeBlock.addView(makeRowTitle(getString(R.string.wired_mode_title)));
+        TextView modeSub = makeRowSubtitle(getString(R.string.wired_mode_sub));
         LinearLayout.LayoutParams mslp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         mslp.bottomMargin = dp(12);
         modeBlock.addView(modeSub, mslp);
 
         wmModeSegBar = new XrWidgets.XrSegmentedBar(
-                this, new String[]{"绝对定位（推荐）", "相对鼠标"},
+                this, new String[]{getString(R.string.wired_mode_abs_rec), getString(R.string.wired_mode_rel)},
                 Prefs.getInt(this, Prefs.KEY_WM_HID_MODE, 0), false);
         wmModeSegBar.setOnSegmentSelectedListener((idx, label) -> {
             Prefs.putInt(this, Prefs.KEY_WM_HID_MODE, idx);
@@ -736,14 +751,14 @@ public class MainActivity extends Activity {
         calRow.setPadding(dp(22), dp(13), dp(22), dp(13));
         LinearLayout calText = new LinearLayout(this);
         calText.setOrientation(LinearLayout.VERTICAL);
-        calText.addView(makeRowTitle("自动校准投屏区域"));
-        calText.addView(makeRowSubtitle("多屏电脑自动识别当前投屏区域，约 1 秒"));
+        calText.addView(makeRowTitle(getString(R.string.wired_cal_title)));
+        calText.addView(makeRowSubtitle(getString(R.string.wired_cal_sub)));
         calRow.addView(calText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView btnCal = XrWidgets.makeButton(this, "重新锁定当前屏幕", 0, XrWidgets.BTN_TONAL, true);
+        TextView btnCal = XrWidgets.makeButton(this, getString(R.string.wired_cal_btn), 0, XrWidgets.BTN_TONAL, true);
         btnCal.setOnClickListener(v -> {
             sendServiceAction(AuraService.ACTION_CAL_WM_HID);
-            Toast.makeText(this, "正在自动识别并锁定当前投屏区域（约 1 秒）…", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, getString(R.string.wired_cal_toast), Toast.LENGTH_SHORT).show();
         });
         calRow.addView(btnCal);
         wiredMouseSubControls.addView(calRow);
@@ -751,16 +766,11 @@ public class MainActivity extends Activity {
         page.addView(wmCard);
 
         // Collapsed Cable & Technical Details Drawer
-        page.addView(XrWidgets.makeSectionHeader(this, "线材与技术详情", null));
+        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.wired_sec_tech), null));
         LinearLayout techCard = XrWidgets.makePrefCard(this);
         XrWidgets.XrExpandableSection techExp = new XrWidgets.XrExpandableSection(
-                this, "线材要求与技术详情", "全功能视频线规格、HDCP 保护与命令行维护", false);
-        techExp.getBody().addView(XrWidgets.makeMonoDiagText(this,
-                "独立模块：aura-dpin-ultrawide · Preset C v2.0.1 · LT7911UXC (4-Lane HBR2)\n"
-                        + "原厂 HDCP 密钥区完整保留；直控鼠标由 aura-spatial-mouse 子系统 (/dev/hidg0) 协同提供。\n"
-                        + "1. 线材要求：使用支持 DP Alt Mode (USB 3.2 Gen2 / USB4 / TB4) + 5A 供电的编织线。\n"
-                        + "2. 切换 EDID 命令行（拔掉电脑线执行）：dpin-edid flash-uw / dpin-edid restore-stock\n"
-                        + "3. Mac 快捷切分辨率：./tools/aura-display 16:10 | 21:9-90 | 4k-hidpi | 32:9"));
+                this, getString(R.string.wired_tech_title), getString(R.string.wired_tech_sub), false);
+        techExp.getBody().addView(XrWidgets.makeMonoDiagText(this, getString(R.string.wired_tech_body)));
         techCard.addView(techExp);
         page.addView(techCard);
 
@@ -768,15 +778,15 @@ public class MainActivity extends Activity {
     }
 
     // =========================================================================
-    // PAGE 4: CURVED PANELS & SHARPNESS (曲面与锐度)
+    // PAGE 4: CURVED PANELS & SHARPNESS
     // =========================================================================
 
     private LinearLayout buildCurvedPage() {
         LinearLayout page = makePageCanvas();
-        curveHeaderChip = addPageHeader(page, "曲面与锐度", "为空间窗口提供环绕曲面与高清晰度文字渲染");
+        curveHeaderChip = addPageHeader(page, getString(R.string.curved_title), getString(R.string.curved_subtitle));
 
         // Card 1: Global Curvature + Corrected Top-Down Diagram
-        page.addView(XrWidgets.makeSectionHeader(this, "全局曲面", null));
+        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.curved_sec_global), null));
         LinearLayout card1 = XrWidgets.makePrefCard(this);
         LinearLayout block1 = XrWidgets.makePrefBlock(this);
 
@@ -794,7 +804,7 @@ public class MainActivity extends Activity {
         curveHeroLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         visInfo.addView(curveHeroLabel);
 
-        TextView visDesc = makeRowSubtitle("俯视示意：窗口在前方围绕视角自然弯曲，头部移动无卡顿");
+        TextView visDesc = makeRowSubtitle(getString(R.string.curved_vis_desc));
         visDesc.setSingleLine(false);
         visInfo.addView(visDesc);
         LinearLayout.LayoutParams vilp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -815,7 +825,7 @@ public class MainActivity extends Activity {
 
         LinearLayout slHead = new LinearLayout(this);
         slHead.setOrientation(LinearLayout.HORIZONTAL);
-        slHead.addView(makeRowTitle("弯曲强度"), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        slHead.addView(makeRowTitle(getString(R.string.curved_strength_title)), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         curveSliderValTv = new TextView(this);
         curveSliderValTv.setTextColor(XrTheme.PRIMARY);
         curveSliderValTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
@@ -845,7 +855,12 @@ public class MainActivity extends Activity {
 
         LinearLayout presetRow = new LinearLayout(this);
         presetRow.setOrientation(LinearLayout.HORIZONTAL);
-        String[] presetLabels = {"纯平面 0%", "柔和 50%", "等距 100%", "沉浸 135%"};
+        String[] presetLabels = {
+                getString(R.string.curved_preset_0),
+                getString(R.string.curved_preset_50),
+                getString(R.string.curved_preset_100),
+                getString(R.string.curved_preset_135)
+        };
         for (int i = 0; i < 4; i++) {
             final int pv = curvePresetVals[i];
             TextView chip = XrWidgets.makeChoiceChip(this, presetLabels[i]);
@@ -867,15 +882,19 @@ public class MainActivity extends Activity {
 
         XrWidgets.addInsetDivider(this, card1);
         LinearLayout aspBlock = XrWidgets.makePrefBlock(this);
-        aspBlock.addView(makeRowTitle("适用窗口"));
-        TextView aspSub = makeRowSubtitle("按窗口比例自动启用曲面弯曲与曲面缩放边框");
+        aspBlock.addView(makeRowTitle(getString(R.string.curved_aspect_title)));
+        TextView aspSub = makeRowSubtitle(getString(R.string.curved_aspect_sub));
         LinearLayout.LayoutParams aslp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         aslp.bottomMargin = dp(12);
         aspBlock.addView(aspSub, aslp);
 
         curveAspectBar = new XrWidgets.XrSegmentedBar(
-                this, new String[]{"仅超宽屏", "含 16:10", "全部窗口"},
+                this, new String[]{
+                        getString(R.string.curved_aspect_uw),
+                        getString(R.string.curved_aspect_16_10),
+                        getString(R.string.curved_aspect_all)
+                },
                 PanelState.aspectBucket(Prefs.getFloat(this, Prefs.KEY_CURVE_MIN_ASPECT, PanelState.ASPECT_16_10)), false);
         curveAspectBar.setOnSegmentSelectedListener((idx, label) -> {
             float asp = curveAspectVals[idx];
@@ -892,7 +911,7 @@ public class MainActivity extends Activity {
         page.addView(card1);
 
         // Card 2: Window Text Sharpness (Live Specimen + Honest Impact)
-        page.addView(XrWidgets.makeSectionHeader(this, "窗口文字锐度", null));
+        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.curved_sec_sharpness), null));
         LinearLayout card2 = XrWidgets.makePrefCard(this);
         LinearLayout ssBlock = XrWidgets.makePrefBlock(this);
 
@@ -901,8 +920,8 @@ public class MainActivity extends Activity {
         ssHdr.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout ssTitleCol = new LinearLayout(this);
         ssTitleCol.setOrientation(LinearLayout.VERTICAL);
-        ssTitleCol.addView(makeRowTitle("窗口文字锐度"));
-        TextView ssSub = makeRowSubtitle("凑近看桌面与代码小字时减少模糊；倍率越高文字越清晰，功耗与发热会略有增加");
+        ssTitleCol.addView(makeRowTitle(getString(R.string.curved_sharpness_title)));
+        TextView ssSub = makeRowSubtitle(getString(R.string.curved_sharpness_sub));
         ssSub.setSingleLine(false);
         ssTitleCol.addView(ssSub);
         ssHdr.addView(ssTitleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -928,7 +947,12 @@ public class MainActivity extends Activity {
 
         float initSs = Prefs.getFloat(this, Prefs.KEY_PANEL_SUPERSAMPLE, 2.0f);
         ssSegBar = new XrWidgets.XrSegmentedBar(
-                this, new String[]{"1.0× 省电", "1.5× 均衡", "2.0× 推荐", "3.0× 极致"},
+                this, new String[]{
+                        getString(R.string.sharpness_10),
+                        getString(R.string.sharpness_15),
+                        getString(R.string.sharpness_20),
+                        getString(R.string.sharpness_30)
+                },
                 UiLabels.sharpnessBucket(initSs), false);
         ssSegBar.setOnSegmentSelectedListener((idx, label) -> {
             float ss = UiLabels.sharpnessFromBucket(idx);
@@ -939,7 +963,7 @@ public class MainActivity extends Activity {
                     Prefs.getInt(this, Prefs.KEY_CURVE_STRENGTH, 85),
                     Prefs.getFloat(this, Prefs.KEY_CURVE_MIN_ASPECT, PanelState.ASPECT_16_10),
                     ss);
-            Toast.makeText(this, String.format(Locale.US, "窗口文字锐度已调整为 %.1f×", ss), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, getString(R.string.sharpness_toast, ss), Toast.LENGTH_SHORT).show();
         });
         ssBlock.addView(ssSegBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -953,19 +977,19 @@ public class MainActivity extends Activity {
         ovRow.setPadding(dp(22), dp(13), dp(22), dp(13));
         LinearLayout ovTxt = new LinearLayout(this);
         ovTxt.setOrientation(LinearLayout.VERTICAL);
-        ovTxt.addView(makeRowTitle("空间浮层控制条"));
-        ovTxt.addView(makeRowSubtitle("随时在任意应用上方热调节曲面与文字锐度"));
+        ovTxt.addView(makeRowTitle(getString(R.string.curved_overlay_row_title)));
+        ovTxt.addView(makeRowSubtitle(getString(R.string.curved_overlay_row_sub)));
         ovRow.addView(ovTxt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView btnOv = XrWidgets.makeButton(this, "打开浮层", 0, XrWidgets.BTN_TONAL, true);
+        TextView btnOv = XrWidgets.makeButton(this, getString(R.string.common_open_overlay), 0, XrWidgets.BTN_TONAL, true);
         btnOv.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_SHOW_CURVE_PANEL));
         ovRow.addView(btnOv);
         card2.addView(ovRow);
         page.addView(card2);
 
         // Card 3: Per-Window Independent Settings (Real 40dp Native App Icons, Zero Task #)
-        TextView btnRefWin = XrWidgets.makeButton(this, "刷新窗口", R.drawable.ic_xr_refresh, XrWidgets.BTN_SECONDARY, true);
+        TextView btnRefWin = XrWidgets.makeButton(this, getString(R.string.curved_refresh_windows), R.drawable.ic_xr_refresh, XrWidgets.BTN_SECONDARY, true);
         btnRefWin.setOnClickListener(v -> AuraService.requestPanelState(this));
-        page.addView(XrWidgets.makeSectionHeader(this, "单窗口独立设置", btnRefWin));
+        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.curved_sec_windows), btnRefWin));
 
         LinearLayout card3 = XrWidgets.makePrefCard(this);
         windowListContainer = new LinearLayout(this);
@@ -974,10 +998,8 @@ public class MainActivity extends Activity {
 
         XrWidgets.addInsetDivider(this, card3);
         XrWidgets.XrExpandableSection curvedDiag = new XrWidgets.XrExpandableSection(
-                this, "诊断详情", "模块版本、渲染校验与故障隔离信息", false);
-        curvedDiagText = XrWidgets.makeMonoDiagText(this,
-                "独立模块：aura-curved-panels · SpaceFlinger v4\n"
-                        + "应用图标由系统 PackageManager.getApplicationIcon() 实时加载；离屏超采样上限 4096 × 4096。");
+                this, getString(R.string.curved_diag_title), getString(R.string.curved_diag_sub), false);
+        curvedDiagText = XrWidgets.makeMonoDiagText(this, getString(R.string.curved_diag_default));
         curvedDiag.getBody().addView(curvedDiagText);
         card3.addView(curvedDiag);
         page.addView(card3);
@@ -993,13 +1015,13 @@ public class MainActivity extends Activity {
 
     private LinearLayout buildPointerPage() {
         LinearLayout page = makePageCanvas();
-        pointerHeaderChip = addPageHeader(page, "指针与触控", "激光指向、触控板手势、震动反馈与镜框按键");
+        pointerHeaderChip = addPageHeader(page, getString(R.string.ptr_title), getString(R.string.ptr_subtitle));
 
         // Card 1: Laser Pointer
-        page.addView(XrWidgets.makeSectionHeader(this, "激光指针", null));
+        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.ptr_sec_laser), null));
         LinearLayout cardLaser = XrWidgets.makePrefCard(this);
         ptrAirSwitch = XrWidgets.addToggleRow(this, cardLaser, false, 0,
-                "3DoF 激光指针", "手腕自然指向，触控板整板直滑翻页",
+                getString(R.string.quick_air_title), getString(R.string.quick_air_sub),
                 Prefs.getBool(this, Prefs.KEY_AIR_MOUSE, true), null,
                 (sw, checked) -> {
                     Prefs.putBool(this, Prefs.KEY_AIR_MOUSE, checked);
@@ -1008,73 +1030,73 @@ public class MainActivity extends Activity {
                 }).sw;
 
         XrWidgets.addToggleRow(this, cardLaser, true, 0,
-                "近端渐隐光束", "靠近屏幕自动淡出，不遮挡画面文字",
+                getString(R.string.ptr_beam_title), getString(R.string.ptr_beam_sub),
                 Prefs.getBool(this, Prefs.KEY_LASER_BEAM, true), null,
                 (sw, c) -> { Prefs.putBool(this, Prefs.KEY_LASER_BEAM, c); syncService(); });
 
         XrWidgets.addToggleRow(this, cardLaser, true, 0,
-                "视野边界自动校准", "划至视野边缘自动吸收偏移，无需手动回中",
+                getString(R.string.ptr_fov_title), getString(R.string.ptr_fov_sub),
                 Prefs.getBool(this, Prefs.KEY_SF_FOV_CLAMP, true), null,
                 (sw, c) -> { Prefs.putBool(this, Prefs.KEY_SF_FOV_CLAMP, c); syncService(); });
 
-        addSliderBlock(cardLaser, true, "指向灵敏度", 40, 250, 1,
+        addSliderBlock(cardLaser, true, getString(R.string.ptr_sens_title), 40, 250, 1,
                 Math.round(Prefs.getFloat(this, Prefs.KEY_AIR_SENS, 1.0f) * 100f),
                 new int[]{100, 150, 200}, null,
                 v -> String.format(Locale.US, "%.2f×", v / 100f),
                 v -> { Prefs.putFloat(this, Prefs.KEY_AIR_SENS, v / 100f); syncService(); });
 
         ptrAutoSleepSwitch = XrWidgets.addToggleRow(this, cardLaser, true, 0,
-                "平放与静置自动休眠", "静置后自动关闭激光并交还原生手势，拿起即醒",
+                getString(R.string.quick_autosleep_title), getString(R.string.quick_autosleep_sub),
                 Prefs.getBool(this, Prefs.KEY_AUTO_SLEEP, true), null,
                 (sw, c) -> { Prefs.putBool(this, Prefs.KEY_AUTO_SLEEP, c); syncService(); refreshAllStatus(); }).sw;
 
         XrWidgets.addInsetDivider(this, cardLaser);
         XrWidgets.XrExpandableSection advLaser = new XrWidgets.XrExpandableSection(
-                this, "高级指向设置", "视野边界比例、兜内防误触、离手冻结与轴向反转", false);
+                this, getString(R.string.ptr_adv_laser_title), getString(R.string.ptr_adv_laser_sub), false);
         LinearLayout alBody = advLaser.getBody();
-        addSliderBlock(alBody, false, "视野边界范围", 60, 105, 1,
+        addSliderBlock(alBody, false, getString(R.string.ptr_fov_scale_title), 60, 105, 1,
                 Prefs.getInt(this, Prefs.KEY_SF_FOV_SCALE, 88), new int[]{80, 88, 100}, null,
                 v -> v + "%", v -> { Prefs.putInt(this, Prefs.KEY_SF_FOV_SCALE, v); syncService(); });
         XrWidgets.addToggleRow(this, alBody, true, 0,
-                "竖持与兜内防误触", "手柄垂直垂挂时自动锁定触控板",
+                getString(R.string.ptr_walk_sleep_title), getString(R.string.ptr_walk_sleep_sub),
                 Prefs.getBool(this, Prefs.KEY_WALK_SLEEP, false), null,
                 (sw, c) -> { Prefs.putBool(this, Prefs.KEY_WALK_SLEEP, c); syncService(); });
         XrWidgets.addToggleRow(this, alBody, true, 0,
-                "离手冻结指针", "仅手指轻触触控板时移动指针",
+                getString(R.string.ptr_clutch_title), getString(R.string.ptr_clutch_sub),
                 Prefs.getBool(this, Prefs.KEY_TOUCH_CLUTCH, false), null,
                 (sw, c) -> { Prefs.putBool(this, Prefs.KEY_TOUCH_CLUTCH, c); syncService(); });
         XrWidgets.addToggleRow(this, alBody, true, 0,
-                "反转水平方向", null,
+                getString(R.string.ptr_inv_x_title), null,
                 Prefs.getBool(this, Prefs.KEY_INVERT_X, false), null,
                 (sw, c) -> { Prefs.putBool(this, Prefs.KEY_INVERT_X, c); syncService(); });
         XrWidgets.addToggleRow(this, alBody, true, 0,
-                "反转垂直方向", null,
+                getString(R.string.ptr_inv_y_title), null,
                 Prefs.getBool(this, Prefs.KEY_INVERT_Y, false), null,
                 (sw, c) -> { Prefs.putBool(this, Prefs.KEY_INVERT_Y, c); syncService(); });
         cardLaser.addView(advLaser);
         page.addView(cardLaser);
 
         // Card 2: Touchpad & Haptics
-        page.addView(XrWidgets.makeSectionHeader(this, "触控板与触觉反馈", null));
+        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.ptr_sec_touch), null));
         LinearLayout cardTouch = XrWidgets.makePrefCard(this);
         XrWidgets.addToggleRow(this, cardTouch, false, 0,
-                "线性马达触觉反馈", "点击、滚动棘轮与重压提供细腻硬件震感",
+                getString(R.string.ptr_haptics_title), getString(R.string.ptr_haptics_sub),
                 Prefs.getBool(this, Prefs.KEY_HAPTICS_ENABLED, true), null,
                 (sw, c) -> { Prefs.putBool(this, Prefs.KEY_HAPTICS_ENABLED, c); syncService(); });
 
-        TextView btnTestHap = XrWidgets.makeButton(this, "测试震感", 0, XrWidgets.BTN_SECONDARY, true);
+        TextView btnTestHap = XrWidgets.makeButton(this, getString(R.string.ptr_haptics_test), 0, XrWidgets.BTN_SECONDARY, true);
         btnTestHap.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_TEST_HAPTIC));
-        addSliderBlock(cardTouch, true, "震动强度", 10, 100, 1,
+        addSliderBlock(cardTouch, true, getString(R.string.ptr_haptics_strength), 10, 100, 1,
                 Prefs.getInt(this, Prefs.KEY_HAPTICS_STRENGTH, 75), new int[]{25, 50, 75, 100}, btnTestHap,
                 v -> v + "%", v -> { Prefs.putInt(this, Prefs.KEY_HAPTICS_STRENGTH, v); syncService(); });
 
         XrWidgets.addToggleRow(this, cardTouch, true, 0,
-                "重压右键", "用力按下冻结指针防漂移，松手立即触发右键",
+                getString(R.string.ptr_force_title), getString(R.string.ptr_force_sub),
                 Prefs.getBool(this, Prefs.KEY_FORCE_PRESS, true), null,
                 (sw, c) -> { Prefs.putBool(this, Prefs.KEY_FORCE_PRESS, c); syncService(); });
 
         XrWidgets.addToggleRow(this, cardTouch, true, 0,
-                "重压旋腕缩放", "保持重压并旋转手腕即可缩放网页或桌面",
+                getString(R.string.ptr_roll_zoom_title), getString(R.string.ptr_roll_zoom_sub),
                 Prefs.getBool(this, Prefs.KEY_ROLL_ZOOM, true), null,
                 (sw, c) -> { Prefs.putBool(this, Prefs.KEY_ROLL_ZOOM, c); syncService(); });
 
@@ -1091,9 +1113,10 @@ public class MainActivity extends Activity {
         pMeter.setOrientation(LinearLayout.VERTICAL);
         LinearLayout pNums = new LinearLayout(this);
         pNums.setOrientation(LinearLayout.HORIZONTAL);
-        livePressValTv = makeMeterStat("当前压力 0");
-        peakPressValTv = makeMeterStat("峰值 0");
-        threshPressValTv = makeMeterStat("阈值 " + Prefs.getInt(this, Prefs.KEY_FORCE_THRESH, 3200));
+        int initTh = Prefs.getInt(this, Prefs.KEY_FORCE_THRESH, 3200);
+        livePressValTv = makeMeterStat(getString(R.string.ptr_press_live, 0));
+        peakPressValTv = makeMeterStat(getString(R.string.ptr_press_peak, 0));
+        threshPressValTv = makeMeterStat(getString(R.string.ptr_press_thresh, initTh));
         addSpacedView(pNums, livePressValTv, 16);
         addSpacedView(pNums, peakPressValTv, 16);
         pNums.addView(threshPressValTv);
@@ -1108,7 +1131,7 @@ public class MainActivity extends Activity {
         pmlp.rightMargin = dp(14);
         pWell.addView(pMeter, pmlp);
 
-        TextView btnResetPeak = XrWidgets.makeButton(this, "清零", 0, XrWidgets.BTN_OUTLINED, true);
+        TextView btnResetPeak = XrWidgets.makeButton(this, getString(R.string.ptr_press_reset), 0, XrWidgets.BTN_OUTLINED, true);
         btnResetPeak.setOnClickListener(v -> {
             AuraService.peakPressure = 0;
             refreshAllStatus();
@@ -1121,9 +1144,8 @@ public class MainActivity extends Activity {
 
         LinearLayout thHdr = new LinearLayout(this);
         thHdr.setOrientation(LinearLayout.HORIZONTAL);
-        thHdr.addView(makeRowTitle("重压触发阈值"), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        thHdr.addView(makeRowTitle(getString(R.string.ptr_force_thresh_title)), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView thValTv = new TextView(this);
-        int initTh = Prefs.getInt(this, Prefs.KEY_FORCE_THRESH, 3200);
         thValTv.setText(String.valueOf(initTh));
         thValTv.setTextColor(XrTheme.PRIMARY);
         thValTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
@@ -1148,14 +1170,14 @@ public class MainActivity extends Activity {
         // Handedness
         XrWidgets.addInsetDivider(this, cardTouch);
         LinearLayout handBlock = XrWidgets.makePrefBlock(this);
-        handBlock.addView(makeRowTitle("单手握持习惯"));
-        TextView handSub = makeRowSubtitle("自动优化掌心防误触区域与光束方向");
+        handBlock.addView(makeRowTitle(getString(R.string.ptr_handed_title)));
+        TextView handSub = makeRowSubtitle(getString(R.string.ptr_handed_sub));
         LinearLayout.LayoutParams hslp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         hslp.bottomMargin = dp(12);
         handBlock.addView(handSub, hslp);
         XrWidgets.XrSegmentedBar handBar = new XrWidgets.XrSegmentedBar(
-                this, new String[]{"右手单持", "左手单持"},
+                this, new String[]{getString(R.string.ptr_handed_right), getString(R.string.ptr_handed_left)},
                 Prefs.getBool(this, Prefs.KEY_RIGHT_HANDED, true) ? 0 : 1, false);
         handBar.setOnSegmentSelectedListener((idx, label) -> {
             handBar.setSelectedIndex(idx);
@@ -1169,73 +1191,73 @@ public class MainActivity extends Activity {
         // Collapsed Touchpad Advanced & Overlay Drawer
         XrWidgets.addInsetDivider(this, cardTouch);
         XrWidgets.XrExpandableSection padAdv = new XrWidgets.XrExpandableSection(
-                this, "触控板进阶与实时浮窗", "掌心死区、滚动惯性与触控指示浮窗", false);
+                this, getString(R.string.ptr_pad_adv_title), getString(R.string.ptr_pad_adv_sub), false);
         LinearLayout pb = padAdv.getBody();
         XrWidgets.addToggleRow(this, pb, false, 0,
-                "自定义触控手势", "关闭后立即恢复系统默认触控行为",
+                getString(R.string.ptr_custom_pad_title), getString(R.string.ptr_custom_pad_sub),
                 Prefs.getBool(this, Prefs.KEY_CUSTOM_PAD, true), null,
                 (sw, c) -> { Prefs.putBool(this, Prefs.KEY_CUSTOM_PAD, c); syncService(); });
         XrWidgets.addToggleRow(this, pb, true, 0,
-                "全板直滑滚动", "整块触控板直接滑屏翻页，投屏窗口自动切为平滑滚轮",
+                getString(R.string.ptr_v2_scroll_title), getString(R.string.ptr_v2_scroll_sub),
                 Prefs.getBool(this, Prefs.KEY_INPUT_V2, true), null,
                 (sw, c) -> { Prefs.putBool(this, Prefs.KEY_INPUT_V2, c); syncService(); });
         XrWidgets.addToggleRow(this, pb, true, 0,
-                "滚动惯性", "滑行后轻触即停",
+                getString(R.string.ptr_inertia_title), getString(R.string.ptr_inertia_sub),
                 Prefs.getBool(this, Prefs.KEY_SCROLL_INERTIA, true), null,
                 (sw, c) -> { Prefs.putBool(this, Prefs.KEY_SCROLL_INERTIA, c); syncService(); });
         XrWidgets.addToggleRow(this, pb, true, 0,
-                "反转滚动方向", null,
+                getString(R.string.ptr_inv_scroll_title), null,
                 Prefs.getBool(this, Prefs.KEY_INVERT_SCROLL, false), null,
                 (sw, c) -> { Prefs.putBool(this, Prefs.KEY_INVERT_SCROLL, c); syncService(); });
-        addSliderBlock(pb, true, "边缘防误触区域", 0, 22, 1,
+        addSliderBlock(pb, true, getString(R.string.ptr_deadzone_title), 0, 22, 1,
                 Prefs.getInt(this, Prefs.KEY_EDGE_DEADZONE, 10), new int[]{10}, null,
                 v -> v + "%", v -> { Prefs.putInt(this, Prefs.KEY_EDGE_DEADZONE, v); syncService(); });
-        addSliderBlock(pb, true, "滚动速度", 30, 250, 1,
+        addSliderBlock(pb, true, getString(R.string.ptr_scroll_speed_title), 30, 250, 1,
                 Math.round(Prefs.getFloat(this, Prefs.KEY_SCROLL_SENS, 1.0f) * 100f), new int[]{100}, null,
                 v -> String.format(Locale.US, "%.2f×", v / 100f),
                 v -> { Prefs.putFloat(this, Prefs.KEY_SCROLL_SENS, v / 100f); syncService(); });
-        addSliderBlock(pb, true, "纯触控板光标速度", 30, 250, 1,
+        addSliderBlock(pb, true, getString(R.string.ptr_pad_speed_title), 30, 250, 1,
                 Math.round(Prefs.getFloat(this, Prefs.KEY_PAD_SENS, 1.15f) * 100f), new int[]{115}, null,
                 v -> String.format(Locale.US, "%.2f×", v / 100f),
                 v -> { Prefs.putFloat(this, Prefs.KEY_PAD_SENS, v / 100f); syncService(); });
-        TextView btnPrevPad = XrWidgets.makeButton(this, "预览", 0, XrWidgets.BTN_SECONDARY, true);
+        TextView btnPrevPad = XrWidgets.makeButton(this, getString(R.string.common_preview), 0, XrWidgets.BTN_SECONDARY, true);
         btnPrevPad.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_PREVIEW_TOUCHPAD));
         XrWidgets.addToggleRow(this, pb, true, 0,
-                "实时手指与压力指示浮窗", "触摸时在视野下方半透明显示落点位置",
+                getString(R.string.ptr_overlay_title), getString(R.string.ptr_overlay_sub),
                 Prefs.getBool(this, Prefs.KEY_SHOW_OVERLAY, true), btnPrevPad,
                 (sw, c) -> { Prefs.putBool(this, Prefs.KEY_SHOW_OVERLAY, c); syncService(); });
         XrWidgets.addToggleRow(this, pb, true, 0,
-                "始终显示浮窗", "不自动淡出",
+                getString(R.string.ptr_overlay_always_title), getString(R.string.ptr_overlay_always_sub),
                 Prefs.getBool(this, Prefs.KEY_OVERLAY_ALWAYS, false), null,
                 (sw, c) -> { Prefs.putBool(this, Prefs.KEY_OVERLAY_ALWAYS, c); syncService(); });
-        XrWidgets.addToggleRow(this, pb, true, 0,
-                "浮窗居下居中显示", "关闭为右下角偏下",
-                Prefs.getBool(this, Prefs.KEY_OVERLAY_CENTER, true), null,
-                (sw, c) -> { Prefs.putBool(this, Prefs.KEY_OVERLAY_CENTER, c); syncService(); });
-        addSliderBlock(pb, true, "浮窗透明度", 20, 95, 1,
+        addSliderBlock(pb, true, getString(R.string.ptr_overlay_alpha_title), 20, 95, 1,
                 Prefs.getInt(this, Prefs.KEY_OVERLAY_ALPHA, 58), new int[]{58}, null,
                 v -> v + "%", v -> { Prefs.putInt(this, Prefs.KEY_OVERLAY_ALPHA, v); syncService(); });
-        addSliderBlock(pb, true, "浮窗垂直位置", 55, 95, 1,
-                Prefs.getInt(this, Prefs.KEY_OVERLAY_Y_PCT, 78), new int[]{78}, null,
+        int defaultOverlayX = Prefs.getBool(this, Prefs.KEY_OVERLAY_CENTER, true) ? 50 : 82;
+        addSliderBlock(pb, true, getString(R.string.ptr_overlay_x_title), 15, 85, 1,
+                Prefs.getInt(this, Prefs.KEY_OVERLAY_X_PCT, defaultOverlayX), new int[]{20, 50, 80}, null,
+                v -> v + "%", v -> { Prefs.putInt(this, Prefs.KEY_OVERLAY_X_PCT, v); syncService(); });
+        addSliderBlock(pb, true, getString(R.string.ptr_overlay_y_title), 15, 92, 1,
+                Prefs.getInt(this, Prefs.KEY_OVERLAY_Y_PCT, 82), new int[]{25, 55, 82}, null,
                 v -> v + "%", v -> { Prefs.putInt(this, Prefs.KEY_OVERLAY_Y_PCT, v); syncService(); });
         cardTouch.addView(padAdv);
         page.addView(cardTouch);
 
         // Card 3: Gestures & Temple HUD
-        page.addView(XrWidgets.makeSectionHeader(this, "手势与镜框按键", null));
+        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.ptr_sec_gestures), null));
         LinearLayout cardGest = XrWidgets.makePrefCard(this);
         ptrHandSwitch = XrWidgets.addToggleRow(this, cardGest, false, R.drawable.ic_xr_hand,
-                "防手势误触", "关闭原生手势识别，且不会切换为头控光标",
+                getString(R.string.quick_hand_title), getString(R.string.ptr_hand_lock_sub),
                 HandGestureHelper.isHandGesturesDisabled(this), null,
                 (sw, checked) -> applyHandToggle(checked)).sw;
 
         XrWidgets.addToggleRow(this, cardGest, true, 0,
-                "双手拍手静音", "双掌竖直平拍两下切换手势静音",
+                getString(R.string.ptr_clap_title), getString(R.string.ptr_clap_sub),
                 Prefs.getBool(this, Prefs.KEY_CLAP_TOGGLE, true), null,
                 (sw, c) -> { Prefs.putBool(this, Prefs.KEY_CLAP_TOGGLE, c); syncService(); });
 
         XrWidgets.addToggleRow(this, cardGest, true, R.drawable.ic_xr_glasses,
-                "镜框三选一按键菜单", "小键轮换亮度、电致变与音量，+/- 双向调节",
+                getString(R.string.ptr_temple_title), getString(R.string.ptr_temple_sub),
                 Prefs.getBool(this, Prefs.KEY_TEMPLE_HUD, true), null,
                 (sw, c) -> { Prefs.putBool(this, Prefs.KEY_TEMPLE_HUD, c); syncService(); });
 
@@ -1244,8 +1266,8 @@ public class MainActivity extends Activity {
         LinearLayout dimHdr = new LinearLayout(this);
         dimHdr.setOrientation(LinearLayout.HORIZONTAL);
         dimHdr.setGravity(Gravity.CENTER_VERTICAL);
-        dimHdr.addView(makeRowTitle("电致变调光档位"), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView btnPrevHud = XrWidgets.makeButton(this, "预览菜单", 0, XrWidgets.BTN_SECONDARY, true);
+        dimHdr.addView(makeRowTitle(getString(R.string.ptr_dim_levels_title)), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView btnPrevHud = XrWidgets.makeButton(this, getString(R.string.ptr_dim_preview), 0, XrWidgets.BTN_SECONDARY, true);
         btnPrevHud.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_PREVIEW_HUD));
         dimHdr.addView(btnPrevHud);
         LinearLayout.LayoutParams dhlp = new LinearLayout.LayoutParams(
@@ -1255,7 +1277,12 @@ public class MainActivity extends Activity {
 
         int initDim = Math.max(2, Math.min(5, Prefs.getInt(this, Prefs.KEY_DIMMING_LEVELS, 5)));
         XrWidgets.XrSegmentedBar dimBar = new XrWidgets.XrSegmentedBar(
-                this, new String[]{"2 档", "3 档", "4 档", "5 档"}, initDim - 2, false);
+                this, new String[]{
+                        getString(R.string.ptr_dim_2),
+                        getString(R.string.ptr_dim_3),
+                        getString(R.string.ptr_dim_4),
+                        getString(R.string.ptr_dim_5)
+                }, initDim - 2, false);
         dimBar.setOnSegmentSelectedListener((idx, label) -> {
             dimBar.setSelectedIndex(idx);
             Prefs.putInt(this, Prefs.KEY_DIMMING_LEVELS, idx + 2);
@@ -1266,7 +1293,7 @@ public class MainActivity extends Activity {
         page.addView(cardGest);
 
         // Card 4: Clean 1-Row Cross-Link to Wired Display Mouse Controls
-        page.addView(XrWidgets.makeSectionHeader(this, "跨设备控制", null));
+        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.ptr_sec_cross), null));
         LinearLayout linkCard = XrWidgets.makePrefCard(this);
         LinearLayout linkRow = new LinearLayout(this);
         linkRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1286,8 +1313,8 @@ public class MainActivity extends Activity {
 
         LinearLayout linkTxt = new LinearLayout(this);
         linkTxt.setOrientation(LinearLayout.VERTICAL);
-        linkTxt.addView(makeRowTitle("有线投屏直控电脑"));
-        ptrWiredMouseSub = makeRowSubtitle("前往「有线显示」管理");
+        linkTxt.addView(makeRowTitle(getString(R.string.quick_wm_title)));
+        ptrWiredMouseSub = makeRowSubtitle(getString(R.string.ptr_wired_link_off));
         linkTxt.addView(ptrWiredMouseSub);
         linkRow.addView(linkTxt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -1301,15 +1328,15 @@ public class MainActivity extends Activity {
     }
 
     // =========================================================================
-    // PAGE 6: SYSTEM & OTA GUARDIAN (系统与守护)
+    // PAGE 6: SYSTEM & OTA GUARDIAN
     // =========================================================================
 
     private LinearLayout buildSystemPage() {
         LinearLayout page = makePageCanvas();
-        sysHeaderChip = addPageHeader(page, "系统与守护", "系统更新 Root 保护、硬件旁路充电与功能健康状态");
+        sysHeaderChip = addPageHeader(page, getString(R.string.sys_title), getString(R.string.sys_subtitle));
 
         // Card 1: System Update Root Guard
-        page.addView(XrWidgets.makeSectionHeader(this, "系统更新 Root 保护", null));
+        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.sys_sec_ota), null));
         LinearLayout otaCard = XrWidgets.makePrefCard(this);
         LinearLayout otaPad = XrWidgets.makePrefBlock(this);
 
@@ -1321,13 +1348,13 @@ public class MainActivity extends Activity {
         LinearLayout slotATop = new LinearLayout(this);
         slotATop.setOrientation(LinearLayout.HORIZONTAL);
         slotATop.setGravity(Gravity.CENTER_VERTICAL);
-        TextView slotATitle = makeRowTitle("当前系统");
+        TextView slotATitle = makeRowTitle(getString(R.string.sys_slot_cur_title));
         slotATitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
         slotATop.addView(slotATitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         slotAChip = new XrWidgets.XrStatusChip(this);
         slotATop.addView(slotAChip);
         slotABox.addView(slotATop);
-        slotAMetaTv = makeRowSubtitle("运行稳定，正在检测状态…");
+        slotAMetaTv = makeRowSubtitle(getString(R.string.sys_slot_cur_loading));
         slotAMetaTv.setSingleLine(false);
         slotAMetaTv.setPadding(0, dp(8), 0, 0);
         slotABox.addView(slotAMetaTv);
@@ -1337,13 +1364,13 @@ public class MainActivity extends Activity {
         LinearLayout slotBTop = new LinearLayout(this);
         slotBTop.setOrientation(LinearLayout.HORIZONTAL);
         slotBTop.setGravity(Gravity.CENTER_VERTICAL);
-        TextView slotBTitle = makeRowTitle("待安装更新");
+        TextView slotBTitle = makeRowTitle(getString(R.string.sys_slot_next_title));
         slotBTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
         slotBTop.addView(slotBTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         slotBChip = new XrWidgets.XrStatusChip(this);
         slotBTop.addView(slotBChip);
         slotBBox.addView(slotBTop);
-        slotBMetaTv = makeRowSubtitle("暂无待安装的系统更新，推送后将自动提示");
+        slotBMetaTv = makeRowSubtitle(getString(R.string.sys_slot_next_uptodate_desc));
         slotBMetaTv.setSingleLine(false);
         slotBMetaTv.setPadding(0, dp(8), 0, 0);
         slotBBox.addView(slotBMetaTv);
@@ -1365,12 +1392,12 @@ public class MainActivity extends Activity {
 
         LinearLayout otaBtns = new LinearLayout(this);
         otaBtns.setOrientation(LinearLayout.HORIZONTAL);
-        btnOtaPrepare = XrWidgets.makeButton(this, "保留 Root 并准备重启",
+        btnOtaPrepare = XrWidgets.makeButton(this, getString(R.string.sys_ota_btn_prepare),
                 R.drawable.ic_xr_shield, XrWidgets.BTN_PRIMARY, false);
         btnOtaPrepare.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_OTA_PREPARE));
         addSpacedView(otaBtns, btnOtaPrepare, 12);
 
-        btnOtaReboot = XrWidgets.makeButton(this, "重启进入新系统",
+        btnOtaReboot = XrWidgets.makeButton(this, getString(R.string.sys_ota_btn_reboot),
                 R.drawable.ic_xr_restart, XrWidgets.BTN_SECONDARY, false);
         btnOtaReboot.setOnClickListener(v -> showOtaRebootDialog(false));
         otaBtns.addView(btnOtaReboot);
@@ -1379,34 +1406,64 @@ public class MainActivity extends Activity {
         otaCard.addView(otaPad);
         page.addView(otaCard);
 
-        // Card 2: Power & Audio
-        page.addView(XrWidgets.makeSectionHeader(this, "电源与音频", null));
+        // Card 2: Appearance & Language (Android 14 Native Per-App Locale)
+        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.sys_sec_appearance), null));
+        LinearLayout langCard = XrWidgets.makePrefCard(this);
+        LinearLayout langBlock = XrWidgets.makePrefBlock(this);
+        langBlock.addView(makeRowTitle(getString(R.string.sys_lang_title)));
+        TextView langSub = makeRowSubtitle(getString(R.string.sys_lang_sub));
+        langSub.setSingleLine(false);
+        LinearLayout.LayoutParams lslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lslp.bottomMargin = dp(12);
+        langBlock.addView(langSub, lslp);
+
+        langSegBar = new XrWidgets.XrSegmentedBar(
+                this, new String[]{
+                        getString(R.string.sys_lang_system),
+                        getString(R.string.sys_lang_en),
+                        getString(R.string.sys_lang_zh)
+                },
+                LocaleHelper.languageSegmentIndex(this), false);
+        langSegBar.setOnSegmentSelectedListener((idx, label) -> {
+            langSegBar.setSelectedIndex(idx);
+            String targetLang = LocaleHelper.languageFromSegmentIndex(idx);
+            LocaleHelper.applyLanguage(this, targetLang);
+            sendServiceAction(AuraService.ACTION_REFRESH_LOCALE);
+        });
+        langBlock.addView(langSegBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        langCard.addView(langBlock);
+        page.addView(langCard);
+
+        // Card 3: Power & Audio
+        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.sys_sec_power), null));
         LinearLayout powerCard = XrWidgets.makePrefCard(this);
         bypassLiveChip = new XrWidgets.XrStatusChip(this);
         bypassLiveChip.setVisibility(View.GONE);
         sysBypassSwitch = XrWidgets.addToggleRow(this, powerCard, false, R.drawable.ic_xr_bolt,
-                "硬件旁路充电", "达到上限后停止给电池充电，降低长时间使用发热",
+                getString(R.string.quick_bypass_title), getString(R.string.sys_bypass_sub),
                 Prefs.getBool(this, Prefs.KEY_BYPASS_CHARGING, true), bypassLiveChip,
                 (sw, c) -> { Prefs.putBool(this, Prefs.KEY_BYPASS_CHARGING, c); syncService(); refreshAllStatus(); }).sw;
 
-        addSliderBlock(powerCard, true, "充电保护上限", 50, 95, 1,
+        addSliderBlock(powerCard, true, getString(R.string.sys_bypass_limit_title), 50, 95, 1,
                 Prefs.getInt(this, Prefs.KEY_BYPASS_LIMIT, 80), new int[]{60, 70, 80, 90}, null,
                 v -> v + "%", v -> { Prefs.putInt(this, Prefs.KEY_BYPASS_LIMIT, v); syncService(); refreshAllStatus(); });
 
         sysMultiAudioSwitch = XrWidgets.addToggleRow(this, powerCard, true, R.drawable.ic_xr_audio,
-                "多视频同时播放与混音", "允许多个视频窗口与有线投屏同时流畅发声",
+                getString(R.string.sys_multi_audio_title), getString(R.string.sys_multi_audio_sub),
                 Prefs.getBool(this, Prefs.KEY_MULTI_AUDIO, true), null,
                 (sw, c) -> { Prefs.putBool(this, Prefs.KEY_MULTI_AUDIO, c); syncService(); refreshAllStatus(); }).sw;
         page.addView(powerCard);
 
-        // Card 3: 5-Row Decoupled Feature Module Health
-        TextView btnRefMod = XrWidgets.makeButton(this, "刷新", R.drawable.ic_xr_refresh, XrWidgets.BTN_SECONDARY, true);
+        // Card 4: 5-Row Decoupled Feature Module Health
+        TextView btnRefMod = XrWidgets.makeButton(this, getString(R.string.common_refresh), R.drawable.ic_xr_refresh, XrWidgets.BTN_SECONDARY, true);
         btnRefMod.setOnClickListener(v -> {
             sendServiceAction(AuraService.ACTION_OTA_STATUS);
             sendServiceAction(AuraService.ACTION_DPIN_STATUS);
-            Toast.makeText(this, "正在刷新所有功能模块状态…", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, getString(R.string.sys_modules_refresh_toast), Toast.LENGTH_SHORT).show();
         });
-        page.addView(XrWidgets.makeSectionHeader(this, "功能模块状态", btnRefMod));
+        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.sys_sec_modules), btnRefMod));
 
         LinearLayout modCard = XrWidgets.makePrefCard(this);
         sysPartialNotice = new LinearLayout(this);
@@ -1426,20 +1483,20 @@ public class MainActivity extends Activity {
         sysPartialNotice.addView(sysPartialNoticeTv);
         modCard.addView(sysPartialNotice);
 
-        Object[] r1 = addModuleHealthRow(modCard, false, "刷新率解锁", "60 / 72 / 90 Hz 全局输出");
+        Object[] r1 = addModuleHealthRow(modCard, false, getString(R.string.sys_mod_hz_title), getString(R.string.sys_mod_hz_sub));
         modHzSubTv = (TextView) r1[0]; modHzChip = (XrWidgets.XrStatusChip) r1[1];
-        Object[] r2 = addModuleHealthRow(modCard, true, "有线超宽与 4K 显示", "增强 EDID 规格");
+        Object[] r2 = addModuleHealthRow(modCard, true, getString(R.string.sys_mod_dpin_title), getString(R.string.sys_mod_dpin_sub));
         modDpinSubTv = (TextView) r2[0]; modDpinChip = (XrWidgets.XrStatusChip) r2[1];
-        Object[] r3 = addModuleHealthRow(modCard, true, "空间曲面与锐度", "全局弯曲与窗口文字锐度渲染");
+        Object[] r3 = addModuleHealthRow(modCard, true, getString(R.string.sys_mod_curved_title), getString(R.string.sys_mod_curved_sub));
         modCurvedSubTv = (TextView) r3[0]; modCurvedChip = (XrWidgets.XrStatusChip) r3[1];
-        Object[] r4 = addModuleHealthRow(modCard, true, "空间指针与触控", "激光指向、线性震动与直控电脑");
+        Object[] r4 = addModuleHealthRow(modCard, true, getString(R.string.sys_mod_input_title), getString(R.string.sys_mod_input_sub));
         modInputSubTv = (TextView) r4[0]; modInputChip = (XrWidgets.XrStatusChip) r4[1];
-        Object[] r5 = addModuleHealthRow(modCard, true, "核心服务与 Root", "后台守护与 USB 直控");
+        Object[] r5 = addModuleHealthRow(modCard, true, getString(R.string.sys_mod_core_title), getString(R.string.sys_mod_core_sub));
         modCoreSubTv = (TextView) r5[0]; modCoreChip = (XrWidgets.XrStatusChip) r5[1];
         page.addView(modCard);
 
-        // Card 4: PC-Free Software Self-Update
-        page.addView(XrWidgets.makeSectionHeader(this, "软件更新", null));
+        // Card 5: PC-Free Software Self-Update
+        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.sys_sec_update), null));
         LinearLayout updCard = XrWidgets.makePrefCard(this);
         LinearLayout updRow = new LinearLayout(this);
         updRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1457,7 +1514,7 @@ public class MainActivity extends Activity {
         updTextCol.setOrientation(LinearLayout.VERTICAL);
         selfUpdateTitleTv = makeRowTitle("AuraHacks " + getInstalledAppVersion());
         updTextCol.addView(selfUpdateTitleTv);
-        selfUpdateSubTv = makeRowSubtitle("点击「检查更新」查看最新版本，安装前自动校验完整性");
+        selfUpdateSubTv = makeRowSubtitle(getString(R.string.sys_update_default_sub));
         selfUpdateSubTv.setSingleLine(false);
         updTextCol.addView(selfUpdateSubTv);
         selfUpdateProgTv = new TextView(this);
@@ -1469,15 +1526,15 @@ public class MainActivity extends Activity {
         utlp.rightMargin = dp(12);
         updRow.addView(updTextCol, utlp);
 
-        btnCheckUpdate = XrWidgets.makeButton(this, "检查更新", 0, XrWidgets.BTN_SECONDARY, true);
+        btnCheckUpdate = XrWidgets.makeButton(this, getString(R.string.sys_update_btn_check), 0, XrWidgets.BTN_SECONDARY, true);
         btnCheckUpdate.setOnClickListener(v -> sendServiceAction(AuraService.ACTION_CHECK_RELEASE));
         addSpacedView(updRow, btnCheckUpdate, 10);
 
-        btnInstallUpdate = XrWidgets.makeButton(this, "下载并安装", 0, XrWidgets.BTN_TONAL, true);
+        btnInstallUpdate = XrWidgets.makeButton(this, getString(R.string.sys_update_btn_install), 0, XrWidgets.BTN_TONAL, true);
         btnInstallUpdate.setOnClickListener(v -> showSelfUpdateDialog());
         updRow.addView(btnInstallUpdate);
 
-        btnPostUpdateReboot = XrWidgets.makeButton(this, "重启生效", 0, XrWidgets.BTN_PRIMARY, true);
+        btnPostUpdateReboot = XrWidgets.makeButton(this, getString(R.string.sys_update_btn_reboot), 0, XrWidgets.BTN_PRIMARY, true);
         btnPostUpdateReboot.setVisibility(View.GONE);
         btnPostUpdateReboot.setOnClickListener(v -> showOtaRebootDialog(true));
         LinearLayout.LayoutParams prbLp = new LinearLayout.LayoutParams(
@@ -1488,46 +1545,46 @@ public class MainActivity extends Activity {
         updCard.addView(updRow);
         page.addView(updCard);
 
-        // Card 5: Collapsed Diagnostics & Permissions Drawer (Sole home for technical IDs!)
-        page.addView(XrWidgets.makeSectionHeader(this, "诊断与权限", null));
+        // Card 6: Collapsed Diagnostics & Permissions Drawer (Sole home for technical IDs!)
+        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.sys_sec_diag), null));
         LinearLayout diagCard = XrWidgets.makePrefCard(this);
         diagExpandable = new XrWidgets.XrExpandableSection(
-                this, "诊断详情与权限管理", "运行权限、系统槽位指纹、补丁校验摘要与 Root 指引", true);
+                this, getString(R.string.sys_diag_title), getString(R.string.sys_diag_sub), true);
         LinearLayout db = diagExpandable.getBody();
 
         // 2x2 Permission Grid
         LinearLayout permRow1 = new LinearLayout(this);
         permRow1.setOrientation(LinearLayout.HORIZONTAL);
         permRow1.setPadding(dp(22), dp(16), dp(22), dp(8));
-        permDaemonChip = addPermTile(permRow1, "后台守护服务", true);
-        permOverlayChip = addPermTile(permRow1, "悬浮窗权限", false);
+        permDaemonChip = addPermTile(permRow1, getString(R.string.sys_perm_daemon), true);
+        permOverlayChip = addPermTile(permRow1, getString(R.string.sys_perm_overlay), false);
         db.addView(permRow1);
 
         LinearLayout permRow2 = new LinearLayout(this);
         permRow2.setOrientation(LinearLayout.HORIZONTAL);
         permRow2.setPadding(dp(22), 0, dp(22), dp(12));
-        permA11yChip = addPermTile(permRow2, "随行浮窗服务", true);
-        permWriteChip = addPermTile(permRow2, "修改系统设置", false);
+        permA11yChip = addPermTile(permRow2, getString(R.string.sys_perm_a11y), true);
+        permWriteChip = addPermTile(permRow2, getString(R.string.sys_perm_write), false);
         db.addView(permRow2);
 
         LinearLayout permBtns = new LinearLayout(this);
         permBtns.setOrientation(LinearLayout.HORIZONTAL);
         permBtns.setPadding(dp(22), dp(4), dp(22), dp(6));
-        TextView btnPerm = XrWidgets.makeButton(this, "检查并授予权限", 0, XrWidgets.BTN_SECONDARY, true);
+        TextView btnPerm = XrWidgets.makeButton(this, getString(R.string.sys_perm_btn_grant), 0, XrWidgets.BTN_SECONDARY, true);
         btnPerm.setOnClickListener(v -> checkPermissions());
         addSpacedView(permBtns, btnPerm, 10);
-        TextView btnDev = XrWidgets.makeButton(this, "打开开发者选项", 0, XrWidgets.BTN_OUTLINED, true);
+        TextView btnDev = XrWidgets.makeButton(this, getString(R.string.sys_perm_btn_dev), 0, XrWidgets.BTN_OUTLINED, true);
         btnDev.setOnClickListener(v -> {
             try {
                 startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
             } catch (Throwable t) {
-                Toast.makeText(this, "请先在关于设备中开启开发者选项", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, getString(R.string.sys_perm_dev_toast), Toast.LENGTH_SHORT).show();
             }
         });
         permBtns.addView(btnDev);
         db.addView(permBtns);
 
-        sysDiagMonoTv = XrWidgets.makeMonoDiagText(this, "等待诊断数据…");
+        sysDiagMonoTv = XrWidgets.makeMonoDiagText(this, getString(R.string.sys_diag_waiting));
         db.addView(sysDiagMonoTv);
         diagCard.addView(diagExpandable);
         page.addView(diagCard);
@@ -1681,7 +1738,9 @@ public class MainActivity extends Activity {
         try { startForegroundService(i); } catch (Throwable ignored) {}
         refreshAllStatus();
         if (notifyToast) {
-            Toast.makeText(this, "刷新率已切换为 " + UiLabels.friendlyHzLabel(mode), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this,
+                    getString(R.string.hz_toast_switched, UiLabels.friendlyHzLabel(mode, LocaleHelper.getActiveLocale(this))),
+                    Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -1703,13 +1762,14 @@ public class MainActivity extends Activity {
     private void applyHandToggle(boolean checked) {
         boolean ok = HandGestureHelper.setHandGesturesDisabled(this, checked);
         if (!ok) {
-            Toast.makeText(this, "切换失败，请检查服务状态", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, getString(R.string.hand_toggle_failed), Toast.LENGTH_SHORT).show();
         }
         refreshAllStatus();
     }
 
     private void updateCurvatureControls(int strengthPct) {
-        if (curveHeroLabel != null) curveHeroLabel.setText(UiLabels.friendlyStrengthLabel(strengthPct));
+        Locale loc = LocaleHelper.getActiveLocale(this);
+        if (curveHeroLabel != null) curveHeroLabel.setText(UiLabels.friendlyStrengthLabel(strengthPct, loc));
         if (curveSliderValTv != null) curveSliderValTv.setText(strengthPct + "%");
         if (curvedDiagramView != null) curvedDiagramView.setStrengthPct(strengthPct);
         for (int i = 0; i < curvePresetChips.length; i++) {
@@ -1718,8 +1778,8 @@ public class MainActivity extends Activity {
             }
         }
         if (curveHeaderChip != null) {
-            if (strengthPct > 0) curveHeaderChip.setState(XrWidgets.STATUS_OK, "已开启");
-            else curveHeaderChip.setState(XrWidgets.STATUS_NEUTRAL, "纯平面");
+            if (strengthPct > 0) curveHeaderChip.setState(XrWidgets.STATUS_OK, getString(R.string.common_enabled));
+            else curveHeaderChip.setState(XrWidgets.STATUS_NEUTRAL, getString(R.string.common_flat));
         }
     }
 
@@ -1732,7 +1792,9 @@ public class MainActivity extends Activity {
         boolean on = strengthPct > 0;
         if (qtCurveSwitch != null) qtCurveSwitch.setCheckedQuiet(on);
         if (qtCurveSub != null) {
-            qtCurveSub.setText(on ? ("当前 " + UiLabels.friendlyStrengthLabel(strengthPct)) : "当前 纯平面 (0%)");
+            qtCurveSub.setText(on
+                    ? getString(R.string.quick_curve_sub_on, UiLabels.friendlyStrengthLabel(strengthPct, LocaleHelper.getActiveLocale(this)))
+                    : getString(R.string.quick_curve_sub_off));
         }
     }
 
@@ -1758,7 +1820,7 @@ public class MainActivity extends Activity {
         Set<String> shown = new HashSet<>();
         if (st.tasks.isEmpty()) {
             TextView empty = new TextView(this);
-            empty.setText("暂无运行中的空间窗口，点击右上角「刷新窗口」更新列表");
+            empty.setText(getString(R.string.curved_windows_empty));
             empty.setTextColor(XrTheme.ON_SURFACE_VARIANT);
             empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
             empty.setPadding(dp(22), dp(18), dp(22), dp(18));
@@ -1782,6 +1844,7 @@ public class MainActivity extends Activity {
     }
 
     private View buildPerWindowRow(PanelState.TaskEntry task) {
+        Locale loc = LocaleHelper.getActiveLocale(this);
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setPadding(dp(22), dp(13), dp(22), dp(13));
@@ -1799,13 +1862,13 @@ public class MainActivity extends Activity {
 
         LinearLayout txtCol = new LinearLayout(this);
         txtCol.setOrientation(LinearLayout.VERTICAL);
-        TextView nameTv = makeRowTitle(UiLabels.friendlyAppName(task.pkg, resolvePmLabel(task.pkg)));
+        TextView nameTv = makeRowTitle(UiLabels.friendlyAppName(task.pkg, resolvePmLabel(task.pkg), loc));
         nameTv.setSingleLine(true);
         nameTv.setEllipsize(TextUtils.TruncateAt.END);
         txtCol.addView(nameTv);
 
         // Rule #11: clean resolution & aspect subtitle (ZERO Task #!)
-        TextView subTv = makeRowSubtitle(UiLabels.windowResolutionSubtitle(task.width, task.height, task.visible));
+        TextView subTv = makeRowSubtitle(UiLabels.windowResolutionSubtitle(task.width, task.height, task.visible, loc));
         txtCol.addView(subTv);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         tlp.rightMargin = dp(12);
@@ -1813,10 +1876,10 @@ public class MainActivity extends Activity {
 
         final String ruleKey = (task.pkg != null && !task.pkg.isEmpty()) ? task.pkg : ("task:" + task.taskId);
         int curMode = (task.overrideVal < 0) ? 0 : (task.overrideVal == 0 ? 1 : 2);
-        String customLabel = (task.overrideVal > 0) ? (task.overrideVal + "%") : "自定义";
+        String customLabel = (task.overrideVal > 0) ? (task.overrideVal + "%") : getString(R.string.common_custom);
 
         XrWidgets.XrSegmentedBar seg = new XrWidgets.XrSegmentedBar(
-                this, new String[]{"自动", "平面", customLabel}, curMode, true);
+                this, new String[]{getString(R.string.common_auto), getString(R.string.common_flat), customLabel}, curMode, true);
         seg.setOnSegmentSelectedListener((idx, label) -> {
             if (idx == 0) {
                 AuraService.sendPanelOverride(this, ruleKey, -1);
@@ -1876,6 +1939,7 @@ public class MainActivity extends Activity {
     }
 
     private View buildOfflineWindowRow(String key, int val) {
+        Locale loc = LocaleHelper.getActiveLocale(this);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -1889,17 +1953,19 @@ public class MainActivity extends Activity {
 
         LinearLayout txt = new LinearLayout(this);
         txt.setOrientation(LinearLayout.VERTICAL);
-        txt.addView(makeRowTitle(UiLabels.friendlyAppName(key, resolvePmLabel(key))));
-        txt.addView(makeRowSubtitle("已保存规则 · " + (val == 0 ? "强制平面" : (val + "%"))));
+        txt.addView(makeRowTitle(UiLabels.friendlyAppName(key, resolvePmLabel(key), loc)));
+        String ruleStr = (val == 0) ? getString(R.string.common_force_flat) : (val + "%");
+        txt.addView(makeRowSubtitle(getString(R.string.curved_offline_rule_fmt, ruleStr)));
         row.addView(txt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView clearBtn = XrWidgets.makeButton(this, "恢复自动", 0, XrWidgets.BTN_SECONDARY, true);
+        TextView clearBtn = XrWidgets.makeButton(this, getString(R.string.common_reset_auto), 0, XrWidgets.BTN_SECONDARY, true);
         clearBtn.setOnClickListener(v -> AuraService.sendPanelOverride(this, key, -1));
         row.addView(clearBtn);
         return row;
     }
 
     private void refreshAllStatus() {
+        Locale loc = LocaleHelper.getActiveLocale(this);
         boolean daemonOk = AuraService.isDaemonConnected;
         boolean headFollowOk = OverlayManager.isUsingHeadFollowLayer();
         boolean overlayOk = Settings.canDrawOverlays(this);
@@ -1915,18 +1981,18 @@ public class MainActivity extends Activity {
         boolean multiAudioOn = Prefs.getBool(this, Prefs.KEY_MULTI_AUDIO, true);
         String hzMode = AuraService.activeHzMode;
         if (hzMode == null || hzMode.isEmpty()) hzMode = Prefs.getString(this, Prefs.KEY_REFRESH_MODE, "auto");
-        String hzLabel = UiLabels.friendlyHzLabel(hzMode);
+        String hzLabel = UiLabels.friendlyHzLabel(hzMode, loc);
         int curveStr = Prefs.getInt(this, Prefs.KEY_CURVE_STRENGTH, 85);
 
         // Page 1 Quick Toggles sync
         if (quickHeaderChip != null) {
             quickHeaderChip.setState(daemonOk ? XrWidgets.STATUS_OK : XrWidgets.STATUS_NEUTRAL,
-                    daemonOk ? "运行正常" : "等待连接");
+                    getString(daemonOk ? R.string.common_running_ok : R.string.common_waiting_connection));
         }
         boolean is90 = "90".equals(hzMode);
         if (qtHzSwitch != null) qtHzSwitch.setCheckedQuiet(is90);
         if (qtHzSub != null) {
-            qtHzSub.setText(is90 ? "当前 90 Hz · 画面更顺滑" : ("当前 " + hzLabel + " · 点击一键开启 90 Hz"));
+            qtHzSub.setText(is90 ? getString(R.string.quick_hz_sub_90) : getString(R.string.quick_hz_sub_other, hzLabel));
         }
         refreshQuickCurveRow(curveStr);
         if (qtAirSwitch != null) qtAirSwitch.setCheckedQuiet(airOn);
@@ -1936,8 +2002,8 @@ public class MainActivity extends Activity {
         if (qtBypassSwitch != null) qtBypassSwitch.setCheckedQuiet(bypassOn);
         if (qtBypassSub != null) {
             qtBypassSub.setText(bypassOn
-                    ? ("达到 " + bypassLimit + "% 上限停止给电池充电，降低发热")
-                    : "已关闭 · 正常为电池充电");
+                    ? getString(R.string.quick_bypass_sub_on, bypassLimit)
+                    : getString(R.string.quick_bypass_sub_off));
         }
         if (qtMultiAudioSwitch != null) qtMultiAudioSwitch.setCheckedQuiet(multiAudioOn);
 
@@ -1946,8 +2012,8 @@ public class MainActivity extends Activity {
         if (hzLiveVal != null) hzLiveVal.setText(hzLabel);
         if (hzModeDesc != null) {
             hzModeDesc.setText("auto".equals(hzMode)
-                    ? "根据当前应用画面自动在 60 / 72 / 90 Hz 间切换"
-                    : ("已锁定全局 " + hzLabel + " 输出，画面稳定顺滑"));
+                    ? getString(R.string.hz_desc_auto)
+                    : getString(R.string.hz_desc_locked, hzLabel));
         }
         if (hzSegBar != null) hzSegBar.setSelectedIndex(UiLabels.hzModeIndex(hzMode));
         if (hzBootLockSwitch != null) {
@@ -1959,7 +2025,7 @@ public class MainActivity extends Activity {
         boolean enhEdid = AuraService.dpinEdidEnhanced;
         if (wiredHeaderChip != null) {
             wiredHeaderChip.setState(wiredConn ? XrWidgets.STATUS_OK : XrWidgets.STATUS_NEUTRAL,
-                    wiredConn ? "已连接电脑" : "未连接");
+                    getString(wiredConn ? R.string.wired_chip_connected : R.string.wired_chip_disconnected));
         }
         if (signalIconWell != null && signalIconIv != null) {
             signalIconWell.setBackground(XrTheme.roundedBg(this,
@@ -1969,14 +2035,14 @@ public class MainActivity extends Activity {
         }
         if (signalTitleTv != null) {
             signalTitleTv.setText(UiLabels.wiredSignalTitle(
-                    wiredConn, AuraService.dpinWidth, AuraService.dpinHeight, AuraService.dpinFps));
+                    wiredConn, AuraService.dpinWidth, AuraService.dpinHeight, AuraService.dpinFps, loc));
         }
         if (signalSubTv != null) {
-            signalSubTv.setText(UiLabels.wiredSignalSubtitle(wiredConn, enhEdid));
+            signalSubTv.setText(UiLabels.wiredSignalSubtitle(wiredConn, enhEdid, loc));
         }
         if (signalBadgeChip != null) {
             signalBadgeChip.setState(wiredConn ? XrWidgets.STATUS_OK : XrWidgets.STATUS_NEUTRAL,
-                    wiredConn ? "信号正常" : "等待输入");
+                    getString(wiredConn ? R.string.wired_sig_ok : R.string.wired_sig_waiting));
         }
         if (edidSegBar != null) edidSegBar.setSelectedIndex(enhEdid ? 1 : 0);
         if (edidTableView != null) edidTableView.setActiveEnhanced(enhEdid);
@@ -1999,21 +2065,21 @@ public class MainActivity extends Activity {
         // Page 5 Pointer & Touch sync
         if (pointerHeaderChip != null) {
             pointerHeaderChip.setState(daemonOk ? XrWidgets.STATUS_OK : XrWidgets.STATUS_NEUTRAL,
-                    daemonOk ? "已连接" : "等待连接");
+                    getString(daemonOk ? R.string.common_connected : R.string.common_waiting_connection));
         }
         if (ptrAirSwitch != null) ptrAirSwitch.setCheckedQuiet(airOn);
         if (ptrAutoSleepSwitch != null) ptrAutoSleepSwitch.setCheckedQuiet(autoSleepOn);
         if (ptrHandSwitch != null) ptrHandSwitch.setCheckedQuiet(handOff);
         int th = Prefs.getInt(this, Prefs.KEY_FORCE_THRESH, 3200);
-        if (livePressValTv != null) livePressValTv.setText("当前压力 " + AuraService.livePressure);
-        if (peakPressValTv != null) peakPressValTv.setText("峰值 " + AuraService.peakPressure);
-        if (threshPressValTv != null) threshPressValTv.setText("阈值 " + th);
+        if (livePressValTv != null) livePressValTv.setText(getString(R.string.ptr_press_live, AuraService.livePressure));
+        if (peakPressValTv != null) peakPressValTv.setText(getString(R.string.ptr_press_peak, AuraService.peakPressure));
+        if (threshPressValTv != null) threshPressValTv.setText(getString(R.string.ptr_press_thresh, th));
         if (pressureBarView != null) pressureBarView.setValues(AuraService.livePressure, th);
         if (ptrWiredMouseSub != null) {
-            String mLabel = (wmMode == 0) ? "绝对定位" : "相对鼠标";
+            String mLabel = getString(wmMode == 0 ? R.string.wired_mode_abs_short : R.string.wired_mode_rel);
             ptrWiredMouseSub.setText(wmHidOn
-                    ? ("已开启 · " + mLabel + " · 前往「有线显示」管理")
-                    : "已关闭 · 前往「有线显示」开启");
+                    ? getString(R.string.ptr_wired_link_on, mLabel)
+                    : getString(R.string.ptr_wired_link_off));
         }
 
         // Page 6 System & OTA Guardian sync
@@ -2022,6 +2088,7 @@ public class MainActivity extends Activity {
 
     private void refreshSystemOtaUi(boolean daemonOk, boolean headFollowOk, boolean overlayOk,
                                     boolean writeOk, boolean bypassOn, boolean multiAudioOn) {
+        Locale loc = LocaleHelper.getActiveLocale(this);
         OtaState.OtaStatus ota = AuraService.latestOtaStatus;
         boolean showOtaWarn = ota.needsOtaWarning();
 
@@ -2033,6 +2100,9 @@ public class MainActivity extends Activity {
         if (sysRail != null && sysRail.otaDot != null) {
             sysRail.otaDot.setVisibility(showOtaWarn ? View.VISIBLE : View.GONE);
         }
+        if (langSegBar != null) {
+            langSegBar.setSelectedIndex(LocaleHelper.languageSegmentIndex(this));
+        }
 
         // Overall System Header Chip (truthful to Root & module state)
         if (sysHeaderChip != null) {
@@ -2041,53 +2111,54 @@ public class MainActivity extends Activity {
                     || ota.patchStatus.effectiveCurved().health() == OtaState.Health.RED
                     || ota.patchStatus.effectiveInput().health() == OtaState.Health.RED;
             if (!daemonOk) {
-                sysHeaderChip.setState(XrWidgets.STATUS_NEUTRAL, "等待连接");
+                sysHeaderChip.setState(XrWidgets.STATUS_NEUTRAL, getString(R.string.common_waiting_connection));
             } else if (anyRed) {
-                sysHeaderChip.setState(XrWidgets.STATUS_ERR, "部分异常");
+                sysHeaderChip.setState(XrWidgets.STATUS_ERR, getString(R.string.sys_chip_partial_err));
             } else if (showOtaWarn || ota.patchStatus.sf.isPartial()) {
-                sysHeaderChip.setState(XrWidgets.STATUS_WARN, showOtaWarn ? "有待处理更新" : "部分降级");
+                sysHeaderChip.setState(XrWidgets.STATUS_WARN,
+                        getString(showOtaWarn ? R.string.sys_chip_pending_ota : R.string.sys_chip_degraded));
             } else if (ota.loaded && !ota.activeHasKsu) {
-                sysHeaderChip.setState(XrWidgets.STATUS_NEUTRAL, "免 Root 模式");
+                sysHeaderChip.setState(XrWidgets.STATUS_NEUTRAL, getString(R.string.sys_chip_noroot));
             } else if (!ota.loaded || !ota.patcherInstalled) {
-                sysHeaderChip.setState(XrWidgets.STATUS_NEUTRAL, "基础模式");
+                sysHeaderChip.setState(XrWidgets.STATUS_NEUTRAL, getString(R.string.sys_chip_basic));
             } else {
-                sysHeaderChip.setState(XrWidgets.STATUS_OK, "运行正常");
+                sysHeaderChip.setState(XrWidgets.STATUS_OK, getString(R.string.common_running_ok));
             }
         }
 
         // Current System vs Staged Update Cards (Rule #11: clean human copy, zero raw slot/KMI jargon!)
         if (slotAChip != null && slotAMetaTv != null) {
             if (!ota.loaded) {
-                slotAChip.setState(XrWidgets.STATUS_NEUTRAL, "检测中");
-                slotAMetaTv.setText("正在读取当前系统运行状态…");
+                slotAChip.setState(XrWidgets.STATUS_NEUTRAL, getString(R.string.common_checking));
+                slotAMetaTv.setText(getString(R.string.sys_slot_cur_loading));
             } else if (ota.activeHasKsu) {
-                slotAChip.setState(XrWidgets.STATUS_OK, "已启用 Root");
-                slotAMetaTv.setText("运行稳定，全部增强功能生效");
+                slotAChip.setState(XrWidgets.STATUS_OK, getString(R.string.sys_slot_cur_root_chip));
+                slotAMetaTv.setText(getString(R.string.sys_slot_cur_root_desc));
             } else {
-                slotAChip.setState(XrWidgets.STATUS_NEUTRAL, "未启用 Root");
-                slotAMetaTv.setText("当前为免 Root 模式，基础交互功能正常");
+                slotAChip.setState(XrWidgets.STATUS_NEUTRAL, getString(R.string.sys_slot_cur_noroot_chip));
+                slotAMetaTv.setText(getString(R.string.sys_slot_cur_noroot_desc));
             }
         }
 
         if (slotBChip != null && slotBMetaTv != null) {
             if (!ota.loaded || !ota.patcherInstalled) {
-                slotBChip.setState(XrWidgets.STATUS_NEUTRAL, "未就绪");
-                slotBMetaTv.setText("安装守护模块后自动检测系统更新");
+                slotBChip.setState(XrWidgets.STATUS_NEUTRAL, getString(R.string.sys_slot_next_not_ready_chip));
+                slotBMetaTv.setText(getString(R.string.sys_slot_next_not_ready_desc));
             } else if (!ota.otaStaged) {
-                slotBChip.setState(XrWidgets.STATUS_NEUTRAL, "已是最新");
-                slotBMetaTv.setText("暂无待安装的系统更新，推送后将自动提示");
+                slotBChip.setState(XrWidgets.STATUS_NEUTRAL, getString(R.string.sys_slot_next_uptodate_chip));
+                slotBMetaTv.setText(getString(R.string.sys_slot_next_uptodate_desc));
             } else if (ota.prepared) {
-                slotBChip.setState(XrWidgets.STATUS_OK, "Root 已保留");
-                slotBMetaTv.setText("已完成原厂备份与校验，可安全重启");
+                slotBChip.setState(XrWidgets.STATUS_OK, getString(R.string.sys_slot_next_prepared_chip));
+                slotBMetaTv.setText(getString(R.string.sys_slot_next_prepared_desc));
             } else if (!ota.kmiCompatible) {
-                slotBChip.setState(XrWidgets.STATUS_ERR, "内核不兼容");
-                slotBMetaTv.setText("新系统内核架构已升级，已自动锁定以防无法开机");
+                slotBChip.setState(XrWidgets.STATUS_ERR, getString(R.string.sys_slot_next_incompat_chip));
+                slotBMetaTv.setText(getString(R.string.sys_slot_next_incompat_desc));
             } else if (!ota.activeHasKsu) {
-                slotBChip.setState(XrWidgets.STATUS_ERR, "无法迁移");
-                slotBMetaTv.setText("当前系统未检测到 Root 权限，无法为新系统保留");
+                slotBChip.setState(XrWidgets.STATUS_ERR, getString(R.string.sys_slot_next_noroot_chip));
+                slotBMetaTv.setText(getString(R.string.sys_slot_next_noroot_desc));
             } else {
-                slotBChip.setState(XrWidgets.STATUS_WARN, "待保留 Root");
-                slotBMetaTv.setText("已检测到后台系统更新，内核完全兼容");
+                slotBChip.setState(XrWidgets.STATUS_WARN, getString(R.string.sys_slot_next_pending_chip));
+                slotBMetaTv.setText(getString(R.string.sys_slot_next_pending_desc));
             }
         }
 
@@ -2106,8 +2177,9 @@ public class MainActivity extends Activity {
 
         if (btnOtaPrepare != null) {
             boolean canPrep = daemonOk && ota.canPrepareOta() && !AuraService.otaPrepareBusy;
-            String lbl = AuraService.otaPrepareBusy ? "正在备份原厂引导并保留 Root…"
-                    : ((ota.prepared && ota.otaStaged) ? "新系统 Root 已就绪" : "保留 Root 并准备重启");
+            String lbl = AuraService.otaPrepareBusy
+                    ? getString(R.string.sys_ota_btn_preparing)
+                    : getString((ota.prepared && ota.otaStaged) ? R.string.sys_ota_btn_ready : R.string.sys_ota_btn_prepare);
             btnOtaPrepare.setText(lbl);
             XrWidgets.styleButton(btnOtaPrepare,
                     canPrep ? XrWidgets.BTN_PRIMARY : XrWidgets.BTN_SECONDARY,
@@ -2138,32 +2210,32 @@ public class MainActivity extends Activity {
         if (sysPartialNotice != null && sysPartialNoticeTv != null) {
             if (ota.patchStatus.sf.isPartial()) {
                 sysPartialNotice.setVisibility(View.VISIBLE);
-                sysPartialNoticeTv.setText("空间显示模块当前以单功能降级模式安全运行，可在下方诊断详情查看原因");
+                sysPartialNoticeTv.setText(getString(R.string.sys_partial_notice));
             } else {
                 sysPartialNotice.setVisibility(View.GONE);
             }
         }
-        bindModuleHealthRow(modHzChip, modHzSubTv, ota.patchStatus.hz, "60 / 72 / 90 Hz 全局输出");
-        bindModuleHealthRow(modDpinChip, modDpinSubTv, ota.patchStatus.dpin, "增强 EDID 规格");
-        bindModuleHealthRow(modCurvedChip, modCurvedSubTv, ota.patchStatus.effectiveCurved(), "全局弯曲与窗口文字锐度渲染");
-        bindModuleHealthRow(modInputChip, modInputSubTv, ota.patchStatus.effectiveInput(), "激光指向、线性震动与直控电脑");
+        bindModuleHealthRow(modHzChip, modHzSubTv, ota.patchStatus.hz, getString(R.string.sys_mod_hz_sub), loc);
+        bindModuleHealthRow(modDpinChip, modDpinSubTv, ota.patchStatus.dpin, getString(R.string.sys_mod_dpin_sub), loc);
+        bindModuleHealthRow(modCurvedChip, modCurvedSubTv, ota.patchStatus.effectiveCurved(), getString(R.string.sys_mod_curved_sub), loc);
+        bindModuleHealthRow(modInputChip, modInputSubTv, ota.patchStatus.effectiveInput(), getString(R.string.sys_mod_input_sub), loc);
 
         if (modCoreChip != null && modCoreSubTv != null) {
             if (!daemonOk) {
-                modCoreChip.setState(XrWidgets.STATUS_NEUTRAL, "未连接");
-                modCoreSubTv.setText("等待后台守护服务启动");
+                modCoreChip.setState(XrWidgets.STATUS_NEUTRAL, getString(R.string.common_disconnected));
+                modCoreSubTv.setText(getString(R.string.sys_mod_core_wait_daemon));
             } else if (!ota.loaded) {
-                modCoreChip.setState(XrWidgets.STATUS_NEUTRAL, "检测中");
-                modCoreSubTv.setText("正在读取核心服务与权限状态");
+                modCoreChip.setState(XrWidgets.STATUS_NEUTRAL, getString(R.string.common_checking));
+                modCoreSubTv.setText(getString(R.string.sys_mod_core_checking));
             } else if (!ota.activeHasKsu) {
-                modCoreChip.setState(XrWidgets.STATUS_NEUTRAL, "免 Root");
-                modCoreSubTv.setText("未检测到 Root 权限，基础免 Root 功能正常");
+                modCoreChip.setState(XrWidgets.STATUS_NEUTRAL, getString(R.string.sys_mod_core_noroot_chip));
+                modCoreSubTv.setText(getString(R.string.sys_mod_core_noroot_sub));
             } else if (ota.activeHasHid) {
-                modCoreChip.setState(XrWidgets.STATUS_OK, "已就绪");
-                modCoreSubTv.setText("后台守护与 USB 直控已连接");
+                modCoreChip.setState(XrWidgets.STATUS_OK, getString(R.string.sys_mod_core_ready_chip));
+                modCoreSubTv.setText(getString(R.string.sys_mod_core_ready_sub));
             } else {
-                modCoreChip.setState(XrWidgets.STATUS_WARN, "Root 已就绪");
-                modCoreSubTv.setText("后台守护已连接，等待 USB 直控挂载");
+                modCoreChip.setState(XrWidgets.STATUS_WARN, getString(R.string.sys_mod_core_wait_hid_chip));
+                modCoreSubTv.setText(getString(R.string.sys_mod_core_wait_hid_sub));
             }
         }
 
@@ -2176,11 +2248,13 @@ public class MainActivity extends Activity {
             if (rel != null) {
                 boolean newer = OtaState.isNewerVersion(rel.tagName, getInstalledAppVersion());
                 selfUpdateSubTv.setText(newer
-                        ? ("发现新版本 " + rel.tagName + "，安装前自动校验文件完整性")
-                        : ("当前已是最新版本 (" + rel.tagName + ")"));
+                        ? getString(R.string.sys_update_newer_sub, rel.tagName)
+                        : getString(R.string.sys_update_latest_sub, rel.tagName));
             } else {
                 String msg = AuraService.releaseCheckMessage;
-                selfUpdateSubTv.setText(msg != null ? msg.replace("✗ ", "") : "检查最新版本");
+                selfUpdateSubTv.setText((msg != null && !msg.isEmpty())
+                        ? msg.replace("✗ ", "")
+                        : getString(R.string.sys_update_default_sub));
             }
         }
         if (selfUpdateProgTv != null) {
@@ -2196,14 +2270,16 @@ public class MainActivity extends Activity {
         }
         if (btnCheckUpdate != null) {
             boolean canChk = !AuraService.releaseCheckBusy && !AuraService.selfUpdateBusy;
-            btnCheckUpdate.setText(AuraService.releaseCheckBusy ? "检查中…" : "检查更新");
+            btnCheckUpdate.setText(getString(AuraService.releaseCheckBusy
+                    ? R.string.sys_update_btn_checking : R.string.sys_update_btn_check));
             XrWidgets.styleButton(btnCheckUpdate, XrWidgets.BTN_SECONDARY, canChk, 0);
         }
         if (btnInstallUpdate != null) {
             OtaState.ReleaseInfo rel = AuraService.latestRelease;
             boolean canInst = daemonOk && rel != null && rel.hasInstallableAsset()
                     && !rel.shaSumsUrl.isEmpty() && !AuraService.selfUpdateBusy;
-            btnInstallUpdate.setText(AuraService.selfUpdateBusy ? "安装中…" : "下载并安装");
+            btnInstallUpdate.setText(getString(AuraService.selfUpdateBusy
+                    ? R.string.sys_update_btn_installing : R.string.sys_update_btn_install));
             XrWidgets.styleButton(btnInstallUpdate, XrWidgets.BTN_TONAL, canInst, 0);
         }
         if (btnPostUpdateReboot != null) {
@@ -2217,28 +2293,38 @@ public class MainActivity extends Activity {
         if (diagExpandable != null && diagExpandable.getStatusChip() != null) {
             diagExpandable.getStatusChip().setState(
                     granted == 4 ? XrWidgets.STATUS_OK : XrWidgets.STATUS_WARN,
-                    granted + "/4 已授予");
+                    getString(R.string.sys_diag_perm_ratio, granted));
         }
-        if (permDaemonChip != null) permDaemonChip.setState(daemonOk ? XrWidgets.STATUS_OK : XrWidgets.STATUS_WARN, daemonOk ? "已连接" : "未连接", false);
-        if (permOverlayChip != null) permOverlayChip.setState(overlayOk ? XrWidgets.STATUS_OK : XrWidgets.STATUS_WARN, overlayOk ? "已授予" : "未授予", false);
-        if (permA11yChip != null) permA11yChip.setState(headFollowOk ? XrWidgets.STATUS_OK : XrWidgets.STATUS_WARN, headFollowOk ? "已激活" : "未激活", false);
-        if (permWriteChip != null) permWriteChip.setState(writeOk ? XrWidgets.STATUS_OK : XrWidgets.STATUS_WARN, writeOk ? "已授予" : "未授予", false);
+        if (permDaemonChip != null) {
+            permDaemonChip.setState(daemonOk ? XrWidgets.STATUS_OK : XrWidgets.STATUS_WARN,
+                    getString(daemonOk ? R.string.common_connected : R.string.common_disconnected), false);
+        }
+        if (permOverlayChip != null) {
+            permOverlayChip.setState(overlayOk ? XrWidgets.STATUS_OK : XrWidgets.STATUS_WARN,
+                    getString(overlayOk ? R.string.common_granted : R.string.common_not_granted), false);
+        }
+        if (permA11yChip != null) {
+            permA11yChip.setState(headFollowOk ? XrWidgets.STATUS_OK : XrWidgets.STATUS_WARN,
+                    getString(headFollowOk ? R.string.sys_perm_active : R.string.sys_perm_inactive), false);
+        }
+        if (permWriteChip != null) {
+            permWriteChip.setState(writeOk ? XrWidgets.STATUS_OK : XrWidgets.STATUS_WARN,
+                    getString(writeOk ? R.string.common_granted : R.string.common_not_granted), false);
+        }
 
         if (hzDiagText != null) {
             OtaState.SubsystemStatus hzSub = ota.patchStatus.hz;
-            hzDiagText.setText("独立模块：aura-refresh-rate · 状态 " + hzSub.status
-                    + (hzSub.patchedSha.isEmpty() ? "" : ("\n开机校验：stock " + OtaState.shortSha(hzSub.stockSha)
-                    + " -> patched " + OtaState.shortSha(hzSub.patchedSha)))
-                    + (hzSub.reason.isEmpty() ? "" : ("\n详情：" + hzSub.reason))
-                    + "\n终端指令：xr-hz auto | 60 | 72 | 90");
+            String shaPart = hzSub.patchedSha.isEmpty() ? ""
+                    : getString(R.string.diag_boot_sha_fmt, OtaState.shortSha(hzSub.stockSha), OtaState.shortSha(hzSub.patchedSha));
+            String detPart = hzSub.reason.isEmpty() ? "" : getString(R.string.diag_detail_fmt, hzSub.reason);
+            hzDiagText.setText(getString(R.string.hz_diag_fmt, hzSub.status, shaPart, detPart));
         }
         if (curvedDiagText != null) {
             OtaState.SubsystemStatus cSub = ota.patchStatus.effectiveCurved();
-            curvedDiagText.setText("独立模块：aura-curved-panels · SpaceFlinger v4 · 状态 " + cSub.status
-                    + (cSub.patchedSha.isEmpty() ? "" : ("\n校验摘要：stock " + OtaState.shortSha(cSub.stockSha)
-                    + " -> patched " + OtaState.shortSha(cSub.patchedSha)))
-                    + (cSub.reason.isEmpty() ? "" : ("\n详情：" + cSub.reason))
-                    + "\n应用图标由 PackageManager.getApplicationIcon() 实时加载；离屏超采样上限 4096 × 4096。");
+            String shaPart = cSub.patchedSha.isEmpty() ? ""
+                    : getString(R.string.diag_verify_sha_fmt, OtaState.shortSha(cSub.stockSha), OtaState.shortSha(cSub.patchedSha));
+            String detPart = cSub.reason.isEmpty() ? "" : getString(R.string.diag_detail_fmt, cSub.reason);
+            curvedDiagText.setText(getString(R.string.curved_diag_fmt, cSub.status, shaPart, detPart));
         }
         if (sysDiagMonoTv != null) {
             StringBuilder d = new StringBuilder();
@@ -2256,66 +2342,70 @@ public class MainActivity extends Activity {
                     .append("  |  aura-dpin-ultrawide: ").append(ota.patchStatus.dpin.status);
             d.append("\naura-curved-panels: ").append(ota.patchStatus.effectiveCurved().status)
                     .append("  |  aura-spatial-mouse: ").append(ota.patchStatus.effectiveInput().status);
-            d.append("\n守护通信：aura_inputd (127.0.0.1:19837) · HID：/dev/hidg0 · 校验：SHA256SUMS.txt");
-            d.append("\n电池遥测：").append(AuraService.batteryTelemetry);
-            d.append("\nKernelSU 构建：cd kernel_build && ./build_ksu_boot.sh · 释放接管：./stop_daemon.sh");
+            d.append("\n").append(getString(R.string.diag_daemon_line));
+            d.append("\n").append(getString(R.string.diag_batt_line,
+                    AuraService.batteryTelemetry.isEmpty() ? getString(R.string.svc_batt_waiting) : AuraService.batteryTelemetry));
+            d.append("\n").append(getString(R.string.diag_ksu_line));
             sysDiagMonoTv.setText(d.toString());
         }
     }
 
     private void bindModuleHealthRow(XrWidgets.XrStatusChip chip, TextView subTv,
-                                     OtaState.SubsystemStatus sub, String defaultSub) {
+                                     OtaState.SubsystemStatus sub, String defaultSub, Locale loc) {
         if (chip == null || subTv == null) return;
         OtaState.Health h = sub.health();
         int kind = (h == OtaState.Health.GREEN) ? XrWidgets.STATUS_OK
                 : (h == OtaState.Health.RED ? XrWidgets.STATUS_ERR
                 : ("unknown".equalsIgnoreCase(sub.status) ? XrWidgets.STATUS_NEUTRAL : XrWidgets.STATUS_WARN));
-        chip.setState(kind, UiLabels.friendlyModuleChipLabel(sub.status));
+        chip.setState(kind, UiLabels.friendlyModuleChipLabel(sub.status, loc));
         if (h == OtaState.Health.RED) {
-            subTv.setText("已自动回退至原厂安全运行，可在诊断详情查看原因");
+            subTv.setText(getString(R.string.sys_mod_fallback_err));
         } else if (sub.isPartial()) {
-            subTv.setText("部分功能已安全回退原厂，其余功能正常生效");
+            subTv.setText(getString(R.string.sys_mod_fallback_partial));
         } else {
             subTv.setText(defaultSub);
         }
     }
 
     private void showOtaRebootDialog(boolean postSelfUpdate) {
-        String title = postSelfUpdate ? "确认立即重启生效更新？" : "确认重启进入新系统？";
-        String body = postSelfUpdate
-                ? "新版本功能模块已安装完成，重启后立即生效。"
-                : "已为新系统保留 Root 权限并保存原厂备份。首次开机将自动恢复全部增强功能，无需连接电脑。";
+        String title = getString(postSelfUpdate ? R.string.dlg_reboot_upd_title : R.string.dlg_reboot_ota_title);
+        String body = getString(postSelfUpdate ? R.string.dlg_reboot_upd_body : R.string.dlg_reboot_ota_body);
         String[][] kv = postSelfUpdate
                 ? new String[][]{
-                        {"更新状态", "已校验并安装"},
-                        {"生效方式", "重启后自动生效"}
+                        {getString(R.string.dlg_reboot_kv_upd_st), getString(R.string.dlg_reboot_kv_upd_st_val)},
+                        {getString(R.string.dlg_reboot_kv_upd_how), getString(R.string.dlg_reboot_kv_upd_how_val)}
                 }
                 : new String[][]{
-                        {"目标系统", "待安装系统更新"},
-                        {"内核兼容性", "校验通过"},
-                        {"原厂引导备份", "已保存"}
+                        {getString(R.string.dlg_reboot_kv_ota_target), getString(R.string.dlg_reboot_kv_ota_target_val)},
+                        {getString(R.string.dlg_reboot_kv_ota_kmi), getString(R.string.dlg_reboot_kv_ota_kmi_val)},
+                        {getString(R.string.dlg_reboot_kv_ota_bak), getString(R.string.dlg_reboot_kv_ota_bak_val)}
                 };
-        XrWidgets.showSpatialDialog(this, R.drawable.ic_xr_restart, title, body, kv, "立即重启", () -> {
-            Intent i = new Intent(this, AuraService.class);
-            i.setAction(AuraService.ACTION_OTA_REBOOT);
-            if (postSelfUpdate) i.putExtra(AuraService.EXTRA_ALLOW_POST_UPDATE_REBOOT, true);
-            startForegroundService(i);
-            Toast.makeText(this, "正在安全重启设备…", Toast.LENGTH_LONG).show();
-        });
+        XrWidgets.showSpatialDialog(this, R.drawable.ic_xr_restart, title, body, kv,
+                getString(R.string.dlg_reboot_confirm), () -> {
+                    Intent i = new Intent(this, AuraService.class);
+                    i.setAction(AuraService.ACTION_OTA_REBOOT);
+                    if (postSelfUpdate) i.putExtra(AuraService.EXTRA_ALLOW_POST_UPDATE_REBOOT, true);
+                    startForegroundService(i);
+                    Toast.makeText(this, getString(R.string.dlg_reboot_toast), Toast.LENGTH_LONG).show();
+                });
     }
 
     private void showSelfUpdateDialog() {
         OtaState.ReleaseInfo rel = AuraService.latestRelease;
         if (rel == null || !rel.hasInstallableAsset()) return;
+        Locale loc = LocaleHelper.getActiveLocale(this);
         String[][] kv = new String[][]{
-                {"功能模块套件", rel.hasSuiteZip() ? UiLabels.formatBytes(rel.suiteZipSize) : "无变更"},
-                {"控制应用", rel.hasApk() ? UiLabels.formatBytes(rel.apkSize) : "无变更"},
-                {"完整性校验", "SHA-256 自动校验"}
+                {getString(R.string.dlg_selfupd_kv_suite),
+                        rel.hasSuiteZip() ? UiLabels.formatBytes(rel.suiteZipSize, loc) : getString(R.string.common_no_change)},
+                {getString(R.string.dlg_selfupd_kv_app),
+                        rel.hasApk() ? UiLabels.formatBytes(rel.apkSize, loc) : getString(R.string.common_no_change)},
+                {getString(R.string.dlg_selfupd_kv_verify), getString(R.string.dlg_selfupd_kv_verify_val)}
         };
         XrWidgets.showSpatialDialog(this, R.drawable.ic_xr_update,
-                "安装 AuraHacks " + rel.tagName + "？",
-                "下载完成后将自动校验文件完整性并安装，安装完成后本应用会自动重启。",
-                kv, "立即安装", () -> sendServiceAction(AuraService.ACTION_DOWNLOAD_INSTALL_UPDATE));
+                getString(R.string.dlg_selfupd_title, rel.tagName),
+                getString(R.string.dlg_selfupd_body),
+                kv, getString(R.string.dlg_selfupd_confirm),
+                () -> sendServiceAction(AuraService.ACTION_DOWNLOAD_INSTALL_UPDATE));
     }
 
     // =========================================================================
@@ -2530,7 +2620,7 @@ public class MainActivity extends Activity {
                     Uri.parse("package:" + getPackageName())));
             return;
         }
-        Toast.makeText(this, "全部运行权限均已授予", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, getString(R.string.sys_perm_all_granted), Toast.LENGTH_SHORT).show();
         syncService();
         refreshAllStatus();
     }

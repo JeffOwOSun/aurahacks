@@ -161,15 +161,17 @@ public class ViewportBoundsOverlayView extends View {
         canvas.drawLine(vx, vy + r - 3f * dp, vx, vy + r + 4f * dp, reticlePaint);
 
         // 5. Compact top-left diagnostic pill
-        String edgeStr = "";
-        if ((clampMask & CLAMP_LEFT) != 0) edgeStr += "左";
-        if ((clampMask & CLAMP_RIGHT) != 0) edgeStr += "右";
-        if ((clampMask & CLAMP_TOP) != 0) edgeStr += "上";
-        if ((clampMask & CLAMP_BOTTOM) != 0) edgeStr += "下";
-        if (edgeStr.isEmpty()) edgeStr = "无";
+        Context ctx = getContext();
+        StringBuilder edgeSb = new StringBuilder();
+        if ((clampMask & CLAMP_LEFT) != 0) edgeSb.append(ctx.getString(R.string.bounds_edge_l));
+        if ((clampMask & CLAMP_RIGHT) != 0) edgeSb.append(ctx.getString(R.string.bounds_edge_r));
+        if ((clampMask & CLAMP_TOP) != 0) edgeSb.append(ctx.getString(R.string.bounds_edge_t));
+        if ((clampMask & CLAMP_BOTTOM) != 0) edgeSb.append(ctx.getString(R.string.bounds_edge_b));
+        String edgeStr = edgeSb.length() == 0 ? ctx.getString(R.string.bounds_edge_none) : edgeSb.toString();
 
-        String info = String.format("青角=眼视野(1920×1200) | 黄框=软件限位(%s %d×%d) | 绿圈=虚拟光标(%d,%d) | 碰边:%s",
-                clampEnabled ? "开" : "关", vpW, vpH, curX, curY, edgeStr);
+        String info = ctx.getString(R.string.bounds_info_fmt,
+                ctx.getString(clampEnabled ? R.string.common_enabled : R.string.common_disabled),
+                vpW, vpH, curX, curY, edgeStr);
         float tw = textPaint.measureText(info) + 22f * dp;
         float px = cx0 - tw * 0.5f;
         float py = m + 8f * dp;

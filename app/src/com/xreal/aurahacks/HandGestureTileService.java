@@ -25,7 +25,7 @@ public class HandGestureTileService extends TileService {
     public void onClick() {
         super.onClick();
         if (!AuraService.isDaemonConnected) {
-            Toast.makeText(this, "请先确保 aura_inputd 守护进程已启动", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, getString(R.string.tile_hand_daemon_needed), Toast.LENGTH_SHORT).show();
         }
         boolean currentlyDisabled = HandGestureHelper.isHandGesturesDisabled(this);
         boolean nextDisable = !currentlyDisabled;
@@ -33,7 +33,7 @@ public class HandGestureTileService extends TileService {
         if (ok) {
             refreshTile(nextDisable);
             Toast.makeText(this,
-                    nextDisable ? "手势已关闭 · 锁定空鼠/触控模式" : "手势识别已恢复",
+                    getString(nextDisable ? R.string.tile_hand_toast_off : R.string.tile_hand_toast_on),
                     Toast.LENGTH_SHORT).show();
             handler.postDelayed(() -> refreshTile(HandGestureHelper.isHandGesturesDisabled(this)), 500);
         }
@@ -43,8 +43,8 @@ public class HandGestureTileService extends TileService {
         Tile tile = getQsTile();
         if (tile == null) return;
         tile.setIcon(Icon.createWithResource(this, R.drawable.ic_tile_hand));
-        tile.setLabel(disabled ? "手势已关" : "手势已开");
-        tile.setSubtitle(disabled ? "空鼠锁定防误触" : "点击关闭手势");
+        tile.setLabel(getString(disabled ? R.string.tile_hand_off : R.string.tile_hand_on));
+        tile.setSubtitle(getString(disabled ? R.string.tile_hand_sub_off : R.string.tile_hand_sub_on));
         tile.setState(disabled ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
         tile.updateTile();
     }

@@ -27,7 +27,9 @@ public class AirMouseTileService extends TileService {
         Intent i = new Intent(this, AuraService.class);
         i.setAction(AuraService.ACTION_SYNC_CONFIG);
         startForegroundService(i);
-        Toast.makeText(this, next ? "空鼠与增强触控板已开启" : "已恢复原生触控板", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this,
+                getString(next ? R.string.tile_airmouse_toast_on : R.string.tile_airmouse_toast_off),
+                Toast.LENGTH_SHORT).show();
         refreshTile();
     }
 
@@ -36,8 +38,8 @@ public class AirMouseTileService extends TileService {
         if (tile == null) return;
         boolean on = Prefs.getBool(this, Prefs.KEY_AIR_MOUSE, true);
         tile.setIcon(Icon.createWithResource(this, R.drawable.ic_tile_airmouse));
-        tile.setLabel("空鼠增强");
-        tile.setSubtitle(on ? "三轴空鼠+自定义" : "原生模式");
+        tile.setLabel(getString(R.string.tile_airmouse_label));
+        tile.setSubtitle(getString(on ? R.string.tile_airmouse_sub_on : R.string.tile_airmouse_sub_off));
         tile.setState(on ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
         tile.updateTile();
     }

@@ -26,6 +26,7 @@ public final class Prefs {
     public static final String KEY_OVERLAY_ALWAYS = "touchpad_overlay_always";
     public static final String KEY_OVERLAY_CENTER = "touchpad_overlay_center";
     public static final String KEY_OVERLAY_ALPHA = "touchpad_overlay_alpha";
+    public static final String KEY_OVERLAY_X_PCT = "touchpad_overlay_x_pct";
     public static final String KEY_OVERLAY_Y_PCT = "touchpad_overlay_y_pct";
     public static final String KEY_PAD_SENS = "pad_sens";
     public static final String KEY_SCROLL_SENS = "scroll_sens";
@@ -43,6 +44,11 @@ public final class Prefs {
     public static final String KEY_CURVE_STRENGTH = "sf_curve_strength";
     public static final String KEY_CURVE_MIN_ASPECT = "sf_curve_min_aspect";
     public static final String KEY_PANEL_SUPERSAMPLE = "sf_panel_supersample";
+    public static final String KEY_CURVED_SHEET_X = "curved_sheet_x";
+    public static final String KEY_CURVED_SHEET_Y = "curved_sheet_y";
+
+    // Bilingual app language preference ("system" | "en" | "zh-CN")
+    public static final String KEY_APP_LANGUAGE = "app_language";
 
     public static final String KEY_WM_HID_ENABLED = "wm_hid_enabled";
     public static final String KEY_WM_HID_MODE = "wm_hid_mode"; // 0=absolute, 1=relative

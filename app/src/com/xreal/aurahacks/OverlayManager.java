@@ -1,7 +1,6 @@
 package com.xreal.aurahacks;
 
 import android.content.Context;
-import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.os.Handler;
 import android.os.Looper;
@@ -19,14 +18,9 @@ import java.util.List;
  * Manages click-through spatial floating HUD overlays on Android XR.
  *
  * Uses a SINGLE full-FOV (1920x1200) TYPE_ACCESSIBILITY_OVERLAY window hosting a
- * FrameLayout container so:
- *  1. SpaceFlinger's MIRROR_ACCESSIBILITY_OVERLAY (which mirrors one accessibility
- *     window at a time and auto-centers small sub-windows) ALWAYS renders Touchpad,
- *     Temple HUD, and optional Viewport Bounds simultaneously at exact FOV positions
- *     (Touchpad at the bottom of vision, Temple HUD at the top of vision).
- *  2. When ALL child layers are hidden, the container window is completely removed
- *     from WindowManager so MIRROR_ACCESSIBILITY_OVERLAY empties and cleanly re-anchors
- *     to the user's current 6DoF head position on the next touch!
+ * FrameLayout container so Touchpad indicator, HUD v1.5 circular rings / status banners,
+ * and optional Viewport Bounds render simultaneously at exact FOV positions and release
+ * cleanly when hidden so MIRROR_ACCESSIBILITY_OVERLAY re-anchors to current 6DoF head pose.
  */
 public class OverlayManager {
     private static final String TAG = "AuraHacks.Overlay";
@@ -44,9 +38,9 @@ public class OverlayManager {
 
     private boolean overlayEnabled = true;
     private boolean alwaysVisible = false;
-    private boolean centerPosition = true;
     private float overlayAlpha = 0.58f;
-    private int overlayYPct = 78;
+    private int overlayXPct = 50;
+    private int overlayYPct = 82;
     private int edgeDeadzonePct = 10;
     private boolean showBounds = false;
 
@@ -69,9 +63,10 @@ public class OverlayManager {
         this.appCtx = ctx.getApplicationContext();
         this.overlayEnabled = Prefs.getBool(this.appCtx, Prefs.KEY_SHOW_OVERLAY, true);
         this.alwaysVisible = Prefs.getBool(this.appCtx, Prefs.KEY_OVERLAY_ALWAYS, false);
-        this.centerPosition = Prefs.getBool(this.appCtx, Prefs.KEY_OVERLAY_CENTER, true);
+        int defaultX = Prefs.getBool(this.appCtx, Prefs.KEY_OVERLAY_CENTER, true) ? 50 : 82;
+        this.overlayXPct = Prefs.getInt(this.appCtx, Prefs.KEY_OVERLAY_X_PCT, defaultX);
+        this.overlayYPct = Prefs.getInt(this.appCtx, Prefs.KEY_OVERLAY_Y_PCT, 82);
         this.overlayAlpha = Prefs.getInt(this.appCtx, Prefs.KEY_OVERLAY_ALPHA, 58) / 100f;
-        this.overlayYPct = Prefs.getInt(this.appCtx, Prefs.KEY_OVERLAY_Y_PCT, 78);
         this.edgeDeadzonePct = Prefs.getInt(this.appCtx, Prefs.KEY_EDGE_DEADZONE, 10);
         this.showBounds = Prefs.getBool(this.appCtx, Prefs.KEY_SHOW_BOUNDS, false);
         this.tpVisible = this.overlayEnabled && this.alwaysVisible;
@@ -121,8 +116,7 @@ public class OverlayManager {
 
         touchpadView = new TouchpadOverlayView(appCtx);
         touchpadView.setTargetAlpha(clampAlpha(overlayAlpha));
-        touchpadView.setCenterPosition(centerPosition);
-        touchpadView.setBottomYPct(overlayYPct);
+        touchpadView.setPositionPct(overlayXPct, overlayYPct);
         touchpadView.setEdgeDeadzonePct(edgeDeadzonePct);
         touchpadView.setAirMouseState(Prefs.getBool(appCtx, Prefs.KEY_AIR_MOUSE, true));
         touchpadView.setOverlayConfig(overlayEnabled, true);
@@ -131,7 +125,7 @@ public class OverlayManager {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         templeHudView = new TempleHudView(appCtx);
-        templeHudView.setAlpha(0.92f);
+        templeHudView.setAlpha(0.95f);
         templeHudView.setVisibility(View.INVISIBLE);
         rootContainer.addView(templeHudView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -151,7 +145,6 @@ public class OverlayManager {
         boolean showBnd = showBounds;
         boolean anyVisible = showTp || showHud || showBnd;
 
-        // Use INVISIBLE instead of GONE so all 3 child views always retain 1920x1200 layout bounds!
         boundsView.setVisibility(showBnd ? View.VISIBLE : View.INVISIBLE);
         touchpadView.setVisibility(showTp ? View.VISIBLE : View.INVISIBLE);
         if (showTp) {
@@ -162,7 +155,7 @@ public class OverlayManager {
         templeHudView.setVisibility(showHud ? View.VISIBLE : View.INVISIBLE);
         if (showHud) {
             templeHudView.animate().cancel();
-            templeHudView.setAlpha(0.92f);
+            templeHudView.setAlpha(0.95f);
             templeHudView.invalidate();
         }
 
@@ -218,6 +211,14 @@ public class OverlayManager {
         });
     }
 
+    public void onLocaleChanged() {
+        main.post(() -> {
+            if (touchpadView != null) touchpadView.invalidate();
+            if (templeHudView != null) templeHudView.invalidate();
+            if (boundsView != null) boundsView.invalidate();
+        });
+    }
+
     public void detach() {
         main.post(() -> {
             main.removeCallbacks(hideTpRunnable);
@@ -228,21 +229,20 @@ public class OverlayManager {
         });
     }
 
-    public void updateOverlayConfig(boolean show, boolean always, boolean center, int alphaPct,
+    public void updateOverlayConfig(boolean show, boolean always, int xPct, int alphaPct,
                                     int yPct, int edgeDzPct, boolean boundsOn) {
         main.post(() -> {
             this.overlayEnabled = show;
             this.alwaysVisible = always;
-            this.centerPosition = center;
+            this.overlayXPct = Math.max(15, Math.min(85, xPct));
             this.overlayAlpha = clampAlpha(alphaPct / 100f);
-            this.overlayYPct = Math.max(55, Math.min(96, yPct));
+            this.overlayYPct = Math.max(15, Math.min(92, yPct));
             this.edgeDeadzonePct = Math.max(0, Math.min(24, edgeDzPct));
             this.showBounds = boundsOn;
 
             if (rootContainer == null) initViews();
-            touchpadView.setCenterPosition(center);
+            touchpadView.setPositionPct(this.overlayXPct, this.overlayYPct);
             touchpadView.setTargetAlpha(overlayAlpha);
-            touchpadView.setBottomYPct(this.overlayYPct);
             touchpadView.setEdgeDeadzonePct(this.edgeDeadzonePct);
             touchpadView.setOverlayConfig(show, always);
 
@@ -289,11 +289,11 @@ public class OverlayManager {
             tpVisible = true;
             syncWindowState();
             if (touchpadView != null) {
-                touchpadView.showGesture(0, "触控板浮窗已就绪 ✓");
+                touchpadView.showGesture(0, appCtx.getString(R.string.toast_pad_ready));
                 touchpadView.setAlpha(overlayAlpha);
             }
             if (!alwaysVisible) {
-                main.postDelayed(hideTpRunnable, 2800);
+                main.postDelayed(hideTpRunnable, 2800L);
             }
         });
     }
@@ -306,7 +306,7 @@ public class OverlayManager {
                 tpVisible = true;
                 syncWindowState();
             } else if (!alwaysVisible) {
-                main.postDelayed(hideTpRunnable, 1300);
+                main.postDelayed(hideTpRunnable, 1300L);
             }
             if (touchpadView != null) {
                 touchpadView.updateTouchFrame(state, dragging, lpPct, airOn, fingers);
@@ -315,18 +315,19 @@ public class OverlayManager {
         });
     }
 
-    public void showGesture(int gestId, String label) {
+    public void showGesture(int gestId, String rawLabel) {
+        final String localized = UiLabels.formatGestureLabel(gestId, rawLabel, LocaleHelper.getActiveLocale(appCtx));
         main.post(() -> {
             if (!overlayEnabled) return;
             main.removeCallbacks(hideTpRunnable);
             tpVisible = true;
             syncWindowState();
             if (touchpadView != null) {
-                touchpadView.showGesture(gestId, label);
+                touchpadView.showGesture(gestId, localized);
                 touchpadView.setAlpha(overlayAlpha);
             }
             if (!alwaysVisible) {
-                main.postDelayed(hideTpRunnable, 1400);
+                main.postDelayed(hideTpRunnable, 1400L);
             }
         });
     }
@@ -342,9 +343,9 @@ public class OverlayManager {
             syncWindowState();
             if (templeHudView != null) {
                 templeHudView.showHud(mode, brightPct, dimIdx, dimLvls, volPct);
-                templeHudView.setAlpha(0.92f);
+                templeHudView.setAlpha(0.95f);
             }
-            main.postDelayed(hideHudRunnable, 3400);
+            main.postDelayed(hideHudRunnable, 3400L);
         });
     }
 
@@ -353,34 +354,35 @@ public class OverlayManager {
     }
 
     public void showTempleBanner(String msg) {
+        showTempleBanner(msg, "", R.drawable.ic_hud_pointer, TempleHudView.ACCENT_SKY);
+    }
+
+    public void showTempleBanner(String title, String subtitle, int iconRes, int accentColor) {
         main.post(() -> {
             main.removeCallbacks(hideHudRunnable);
             hudVisible = true;
             syncWindowState();
             if (templeHudView != null) {
-                templeHudView.showBanner(msg);
-                templeHudView.setAlpha(0.92f);
+                templeHudView.showBanner(title, subtitle, iconRes, accentColor, 2200L);
+                templeHudView.setAlpha(0.95f);
             }
-            main.postDelayed(hideHudRunnable, 2100);
+            main.postDelayed(hideHudRunnable, 2500L);
         });
     }
 
     public void showHandMuteToast(boolean muted, boolean fromClap) {
-        final String title = muted
-                ? (fromClap ? "👏 手势追踪已关闭" : "✋ 手势追踪已关闭")
-                : (fromClap ? "👏 手势追踪已开启" : "✋ 手势追踪已开启");
-        final String subtitle = muted
-                ? "再次双击拍手可恢复 · 仅保留触摸板 / 空鼠"
-                : "手势射线与捏合交互已恢复";
-        final int accent = muted
-                ? Color.argb(225, 255, 183, 77)
-                : Color.argb(225, 79, 224, 196);
+        final String title = appCtx.getString(
+                muted ? R.string.toast_hand_muted_title : R.string.toast_hand_resumed_title);
+        final String subtitle = appCtx.getString(
+                muted ? R.string.toast_hand_muted_sub : R.string.toast_hand_resumed_sub);
+        final int iconRes = muted ? R.drawable.ic_hud_hand_off : R.drawable.ic_hud_hand_on;
+        final int accent = muted ? TempleHudView.ACCENT_CORAL : TempleHudView.ACCENT_GREEN;
         main.post(() -> {
             main.removeCallbacks(hideHudRunnable);
             hudVisible = true;
             syncWindowState();
             if (templeHudView != null) {
-                templeHudView.showBanner(title, subtitle, accent, 2400L);
+                templeHudView.showBanner(title, subtitle, iconRes, accent, 2400L);
                 templeHudView.setAlpha(0.95f);
             }
             main.postDelayed(hideHudRunnable, 2750L);
