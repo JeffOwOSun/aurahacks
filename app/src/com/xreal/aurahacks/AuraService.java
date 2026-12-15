@@ -87,6 +87,9 @@ public class AuraService extends Service implements SensorEventListener {
     public static final String EXTRA_ALLOW_POST_UPDATE_REBOOT = "allow_post_update_reboot";
     public static final String ACTION_CHECK_RELEASE = "com.xreal.aurahacks.CHECK_RELEASE";
     public static final String ACTION_DOWNLOAD_INSTALL_UPDATE = "com.xreal.aurahacks.DOWNLOAD_INSTALL_UPDATE";
+    public static final String ACTION_DPIN_STATUS = "com.xreal.aurahacks.DPIN_STATUS";
+    public static final String ACTION_DPIN_EDID_SWITCH = "com.xreal.aurahacks.DPIN_EDID_SWITCH";
+    public static final String EXTRA_EDID_MODE = "edid_mode";
     public static final String ACTION_STOP = "com.xreal.aurahacks.STOP";
 
     public static volatile boolean isRunning = false;
@@ -100,9 +103,20 @@ public class AuraService extends Service implements SensorEventListener {
     public static volatile boolean isSfFovHookActive = false;
     public static volatile int livePressure = 0;
     public static volatile int peakPressure = 0;
-    public static volatile String batteryTelemetry = "等待 Root 电池数据…";
-    public static volatile String wmHidTelemetry = "USB HID 待开启（通过 DP-In 同一根 USB-C 线直控 Mac/PC）";
+    public static volatile String batteryTelemetry = "等待电池数据…";
+    public static volatile boolean batteryLoaded = false;
+    public static volatile int batteryPct = 0;
+    public static volatile float batteryTempC = 0f;
+    public static volatile String wmHidTelemetry = "等待 USB-C 连接电脑";
     public static volatile String activeHzMode = "auto";
+    public static volatile boolean dpinConnected = false;
+    public static volatile int dpinWidth = 0;
+    public static volatile int dpinHeight = 0;
+    public static volatile int dpinFps = 0;
+    public static volatile boolean dpinEdidEnhanced = true;
+    public static volatile boolean dpinCanSwitch = false;
+    public static volatile boolean dpinSwitchBusy = false;
+    public static volatile String dpinSwitchMessage = "";
     public static volatile PanelState latestPanelState = new PanelState();
     public static volatile OtaState.OtaStatus latestOtaStatus = new OtaState.OtaStatus();
     public static volatile boolean otaPrepareBusy = false;
@@ -110,7 +124,7 @@ public class AuraService extends Service implements SensorEventListener {
     public static volatile OtaState.OtaPrepareResult lastOtaPrepareResult = null;
     public static volatile boolean releaseCheckBusy = false;
     public static volatile OtaState.ReleaseInfo latestRelease = null;
-    public static volatile String releaseCheckMessage = "点击下方按钮检查 GitHub 最新版本";
+    public static volatile String releaseCheckMessage = "点击「检查更新」查看最新版本，安装前自动校验完整性";
     public static volatile boolean selfUpdateBusy = false;
     public static volatile boolean selfUpdateSuccess = false;
     public static volatile String selfUpdateStatus = "";
@@ -404,6 +418,22 @@ public class AuraService extends Service implements SensorEventListener {
             startCheckGitHubRelease();
         } else if (ACTION_DOWNLOAD_INSTALL_UPDATE.equals(action)) {
             startDownloadAndInstallUpdate();
+        } else if (ACTION_DPIN_STATUS.equals(action)) {
+            enqueueCmd("DPIN_EDID_STATUS");
+        } else if (ACTION_DPIN_EDID_SWITCH.equals(action) && intent != null) {
+            String mode = intent.getStringExtra(EXTRA_EDID_MODE);
+            if ("enhanced".equals(mode) || "stock".equals(mode)) {
+                if (!isDaemonConnected) {
+                    dpinSwitchBusy = false;
+                    dpinSwitchMessage = "守护服务未连接，无法切换 EDID 规格";
+                    notifyUi();
+                } else if (!dpinSwitchBusy) {
+                    dpinSwitchBusy = true;
+                    dpinSwitchMessage = "正在切换 EDID 规格，请勿插入电脑 USB-C 线…";
+                    notifyUi();
+                    enqueueCmd("DPIN_EDID_SWITCH " + mode);
+                }
+            }
         }
         return START_STICKY;
     }
@@ -870,6 +900,7 @@ public class AuraService extends Service implements SensorEventListener {
                     enqueueCmd("PANEL_GET");
                     enqueueCmd("DIM_QUERY");
                     enqueueCmd("OTA_STATUS");
+                    enqueueCmd("DPIN_EDID_STATUS");
                     if (cfgHandDisabled) {
                         enqueueCmd("HAND 1");
                     }
@@ -967,14 +998,10 @@ public class AuraService extends Service implements SensorEventListener {
             overlayManager.updateAirMouseVisual(airOn);
             notifyUi();
         } else if (line.startsWith("LASER_UNAVAIL")) {
-            // Transient runtime notice only: never corrupt saved user prefs if SpaceFlinger is temporarily unmounted!
+            // Transient runtime fallback only: switch cleanly to software pointing without startup toast noise.
             cfgLaserMode = false;
-            mainHandler.post(() -> {
-                if (overlayManager != null) {
-                    overlayManager.showTempleBanner("ℹ 未检测到 SpaceFlinger v3.2+ 激光模块，请确认 KernelSU 模块已启用");
-                }
-                notifyUi();
-            });
+            Log.i(TAG, "SpaceFlinger laser hook inactive; using software pointing fallback");
+            notifyUi();
         } else if (line.startsWith("G ")) {
             // Format: G <gest_id> <label>
             int sp1 = line.indexOf(' ');
@@ -1027,6 +1054,11 @@ public class AuraService extends Service implements SensorEventListener {
                     float tempC = Integer.parseInt(p[5]) / 10f;
                     boolean byp = "1".equals(p[6]);
                     String endPct = p[7];
+                    try {
+                        batteryPct = Integer.parseInt(cap);
+                        batteryTempC = tempC;
+                        batteryLoaded = true;
+                    } catch (Throwable ignored) {}
                     batteryTelemetry = String.format(Locale.US,
                             "电量 %s%% (%s) · 电池 %dmA · USB供电 %dmA · %.1f°C · 旁路%s(上限%s%%)",
                             cap, st, bma, uma, tempC, byp ? "已开✓" : "关", endPct);
@@ -1090,6 +1122,28 @@ public class AuraService extends Service implements SensorEventListener {
         } else if (line.startsWith("HZ_STATE ")) {
             activeHzMode = line.substring(9).trim();
             notifyUi();
+        } else if (line.startsWith("DPIN_STAT ")) {
+            // DPIN_STAT <connected 0|1> <w> <h> <fps> <enhanced|stock> <can_switch 0|1>
+            String[] p = line.split(" ");
+            if (p.length >= 7) {
+                try {
+                    dpinConnected = "1".equals(p[1]);
+                    dpinWidth = Integer.parseInt(p[2]);
+                    dpinHeight = Integer.parseInt(p[3]);
+                    dpinFps = Integer.parseInt(p[4]);
+                    dpinEdidEnhanced = "enhanced".equals(p[5]);
+                    dpinCanSwitch = "1".equals(p[6]);
+                    notifyUi();
+                } catch (Throwable ignored) {}
+            }
+        } else if (line.startsWith("DPIN_SWITCH_RES ")) {
+            String rest = line.substring(16).trim();
+            int sp = rest.indexOf(' ');
+            String msg = (sp > 0) ? rest.substring(sp + 1).trim() : rest;
+            dpinSwitchBusy = false;
+            dpinSwitchMessage = msg;
+            notifyUi();
+            mainHandler.post(() -> Toast.makeText(AuraService.this, msg, Toast.LENGTH_SHORT).show());
         } else if (line.startsWith("OTA_JSON ")) {
             latestOtaStatus = OtaState.parseOtaStatusJson(line.substring(9).trim());
             notifyUi();

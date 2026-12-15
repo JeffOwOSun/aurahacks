@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.AuraXR" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/xr_surface</item>
+        <item name="android:colorBackground">@color/xr_surface</item>
+        <item name="android:statusBarColor">@color/xr_surface</item>
+        <item name="android:navigationBarColor">@color/xr_surface</item>
+        <item name="android:textColorPrimary">@color/xr_on_surface</item>
+        <item name="android:textColorSecondary">@color/xr_on_surface_variant</item>
+        <item name="android:colorAccent">@color/xr_primary</item>
+    </style>
+</resources>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="xr_surface">#FF111318</color>
+    <color name="xr_surface_container_low">#FF16181E</color>
+    <color name="xr_surface_container">#FF1B1D22</color>
+    <color name="xr_surface_container_high">#FF262930</color>
+    <color name="xr_surface_container_highest">#FF31353E</color>
+    <color name="xr_surface_rim">#1AFFFFFF</color>
+    <color name="xr_primary">#FFA8C7FA</color>
+    <color name="xr_on_primary">#FF062E6F</color>
+    <color name="xr_primary_container">#FF004A77</color>
+    <color name="xr_on_primary_container">#FFD3E3FD</color>
+    <color name="xr_on_surface">#FFE3E3E8</color>
+    <color name="xr_on_surface_variant">#FF9EA3AE</color>
+    <color name="xr_on_surface_muted">#FF757A86</color>
+    <color name="xr_outline">#FF4A505C</color>
+</resources>
