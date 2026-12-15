@@ -77,6 +77,10 @@ fi
 
 # 3. Cleanly disable legacy standalone modules to avoid duplicate bind-mounts
 for legacy in xreal_spaceflinger_mods xreal_dpin_ultrawide xreal_60_90_unlock; do
+    if [ -d "/data/adb/modules_update/$legacy" ]; then
+        rm -rf "/data/adb/modules_update/$legacy"
+        ui_print "- Cleared staged legacy module update: $legacy"
+    fi
     if [ -d "/data/adb/modules/$legacy" ] && [ ! -f "/data/adb/modules/$legacy/disable" ]; then
         touch "/data/adb/modules/$legacy/disable"
         ui_print "- Disabled legacy standalone module: $legacy"
