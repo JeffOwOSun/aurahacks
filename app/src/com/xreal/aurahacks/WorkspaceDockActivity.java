@@ -551,8 +551,18 @@ public class WorkspaceDockActivity extends Activity {
             txtCol.addView(subTv);
 
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            tlp.rightMargin = dp(12);
+            tlp.rightMargin = dp(10);
             row.addView(txtCol, tlp);
+
+            final int tid = task.taskId;
+
+            // Compact 1-tap Pull near tonal button (glides window to 0.45m for 2-finger poke)
+            TextView pullNearBtn = makeDockActionBtn(getString(R.string.dock_btn_pull_near), true);
+            pullNearBtn.setOnClickListener(v -> AuraService.sendBringWindowNear(this, tid, 45));
+            LinearLayout.LayoutParams pnl = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
+            pnl.rightMargin = dp(8);
+            row.addView(pullNearBtn, pnl);
 
             // Right-aligned tactile Arm's-Reach toggle pill (40dp height)
             LinearLayout togglePill = new LinearLayout(this);
@@ -581,7 +591,6 @@ public class WorkspaceDockActivity extends Activity {
             fLbl.setSingleLine(true);
             togglePill.addView(fLbl);
 
-            final int tid = task.taskId;
             togglePill.setOnClickListener(v -> {
                 int cur = AuraService.getFollowMode(tid);
                 AuraService.sendFollowMode(this, tid, cur > 0 ? 0 : 2);

@@ -688,7 +688,7 @@ static bool elf_parse_headers_and_tables(ElfCtx *e, char *err, size_t err_cap) {
 }
 
 /* =========================================================================
- * Dynamic 17-Hook Matcher
+ * Dynamic 20-Hook Matcher
  * ========================================================================= */
 
 typedef enum {
@@ -821,6 +821,12 @@ static const HookSpec kHookSpecs[SF_PIC_NUM_ENTRIES] = {
         "_ZN12spaceflinger13ReformHandler6UpdateERKN3imp9FrameTimeE",
         HM_BL_UNIQUE,
         "_ZN12spaceflinger13ReformHandler34MaybeUpdatePositionFromWallPinningERKN3imp9FrameTimeE"
+    },
+    {
+        SF_HOOK_FREEFORM_MIN_DIST,
+        "_ZN2ix6moohan5sysui19FreeformPositioning23ComputeUpdatedMoveStateERKN3imp10GenericRayIfEES7_RKNS2_9MoveStateE",
+        HM_BL_UNIQUE,
+        "_ZNK2ix6moohan5sysui19FreeformPositioning39ComputeRayDepthTranslationMetersInSceneERKN3imp10GenericRayIfEES7_RKN8filament4math7details6TMat44IfEESE_"
     }
 };
 
@@ -976,8 +982,8 @@ static bool find_hook_site(const ElfCtx *e, const HookSpec *spec,
 
 /* =========================================================================
  * Per-Plugin ABI Struct-Offset & Calling-Convention Sanity Verifiers
- *   - SF_PLUGIN_CURVED: 8 invariants
- *   - SF_PLUGIN_INPUT : 4 invariants
+ *   - SF_PLUGIN_CURVED: 11 invariants
+ *   - SF_PLUGIN_INPUT :  5 invariants
  * ========================================================================= */
 
 static bool fn_code_range(const ElfCtx *e, const char *sym,
@@ -1309,6 +1315,70 @@ static bool verify_abi_curved(const ElfCtx *e, int *out_passed,
         if (!has_node_28 || !rd_00 || !rd_08 || !has_rot_0c) {
             set_err(err, err_cap, "abi[ReformHandler_Pose]: SetPose failed (node28=%d rd00=%d rd08=%d rot0c=%d)",
                     has_node_28, rd_00, rd_08, has_rot_0c);
+            return false;
+        }
+        passed++;
+    }
+
+    /* C11. Near-Field Direct Poke ABI: FreeformPositioning (+0x40 saddle_curve.min_dist, +0x80 min_distance_, +0x84 max_distance_, x0=this at Hook 20 BL) & ReformOptions (+0x48/+0x4c) */
+    {
+        static const char *kCmsSym =
+            "_ZN2ix6moohan5sysui19FreeformPositioning23ComputeUpdatedMoveStateERKN3imp10GenericRayIfEES7_RKNS2_9MoveStateE";
+        static const char *kRayDepthSym =
+            "_ZNK2ix6moohan5sysui19FreeformPositioning39ComputeRayDepthTranslationMetersInSceneERKN3imp10GenericRayIfEES7_RKN8filament4math7details6TMat44IfEESE_";
+        if (!fn_code_range(e, kCmsSym, &code, &sz, err, err_cap, "FreeformPositioning_MinDist")) return false;
+        const StrMapSlot *fn_cms = strmap_get_absl_fallback(&e->dynsym_map, kCmsSym);
+        const StrMapSlot *plt_ray = strmap_get_absl_fallback(&e->plt_map, kRayDepthSym);
+        int ffp_reg = find_prologue_saved_reg_for_x(code, sz, 0u);
+        bool rd_40 = (ffp_reg >= 0) && has_load_at_reg_off(code, sz, (uint32_t)ffp_reg, 0x40);
+        bool rd_80 = (ffp_reg >= 0) && has_load_at_reg_off(code, sz, (uint32_t)ffp_reg, 0x80);
+        bool rd_84 = (ffp_reg >= 0) && has_load_at_reg_off(code, sz, (uint32_t)ffp_reg, 0x84);
+        bool call_x0_this = false;
+        if (fn_cms && plt_ray && ffp_reg >= 0) {
+            uint32_t mov_x0_ffp = 0xAA0003E0u | (((uint32_t)ffp_reg & 31u) << 16);
+            for (uint64_t off = 0; off + 4u <= sz; off += 4u) {
+                uint64_t bl_t = 0;
+                if (decode_bl_target(fn_cms->val + off, patcher_rd32le(code + off), &bl_t) &&
+                    bl_t == plt_ray->val) {
+                    uint64_t back_lim = (off >= 24u) ? 24u : off;
+                    for (uint64_t k = 4u; k <= back_lim; k += 4u) {
+                        if (patcher_rd32le(code + off - k) == mov_x0_ffp) {
+                            call_x0_this = true;
+                            break;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        if (ffp_reg < 0 || !rd_40 || !rd_80 || !rd_84 || !call_x0_this) {
+            set_err(err, err_cap,
+                    "abi[FreeformPositioning_MinDist]: ComputeUpdatedMoveState failed (reg=%d rd40=%d rd80=%d rd84=%d x0this=%d)",
+                    ffp_reg, rd_40, rd_80, rd_84, call_x0_this);
+            return false;
+        }
+
+        if (!fn_code_range(e, "_ZN2ix6moohan5sysui19FreeformPositioning22SetDistanceConstraintsEff",
+                           &code, &sz, err, err_cap, "FreeformPositioning_MinDist")) return false;
+        int sdc_reg = find_prologue_saved_reg_for_x(code, sz, 0u);
+        bool wr_80 = (sdc_reg >= 0) && has_store_at_reg_off(code, sz, (uint32_t)sdc_reg, 0x80);
+        bool wr_84 = (sdc_reg >= 0) && has_store_at_reg_off(code, sz, (uint32_t)sdc_reg, 0x84);
+        if (sdc_reg < 0 || !wr_80 || !wr_84) {
+            set_err(err, err_cap,
+                    "abi[FreeformPositioning_MinDist]: SetDistanceConstraints failed (reg=%d wr80=%d wr84=%d)",
+                    sdc_reg, wr_80, wr_84);
+            return false;
+        }
+
+        if (!fn_code_range(e, "_ZN12spaceflinger13ReformHandler10SetOptionsERKN7android3gui11NodeUpdates13ReformOptionsE",
+                           &code, &sz, err, err_cap, "FreeformPositioning_MinDist")) return false;
+        bool opt_48 = has_load_at_reg_off(code, sz, 20u, 0x48);
+        bool opt_4c = has_load_at_reg_off(code, sz, 20u, 0x4c);
+        bool ffp_50 = has_load_at_reg_off(code, sz, 19u, 0x50);
+        if (!opt_48 || !opt_4c || !ffp_50) {
+            set_err(err, err_cap,
+                    "abi[FreeformPositioning_MinDist]: ReformHandler::SetOptions failed (opt48=%d opt4c=%d ffp50=%d)",
+                    opt_48, opt_4c, ffp_50);
             return false;
         }
         passed++;

@@ -91,8 +91,8 @@ tramp_defs = re.findall(r'X\((SF_TRAMP_\w+),\s*(\w+),\s*"([^"]+)",\s*([01]),\s*(
 hook_defs  = re.findall(r'X\((SF_HOOK_\w+),\s*"([^"]+)",\s*(\w+),\s*(SF_PLUGIN_\w+)\)', mh)
 exp_total_tramps = len(tramp_defs)
 exp_total_hooks  = len(hook_defs)
-assert exp_total_tramps == 56, f"Expected 56 tramp defs, got {exp_total_tramps}"
-assert exp_total_hooks == 19, f"Expected 19 hook defs, got {exp_total_hooks}"
+assert exp_total_tramps == 57, f"Expected 57 tramp defs, got {exp_total_tramps}"
+assert exp_total_hooks == 20, f"Expected 20 hook defs, got {exp_total_hooks}"
 
 hdr_vals = struct.unpack_from(f"<8I{exp_total_hooks}I", hooks_raw, 0)
 magic, ver, bss_delta, cave_alloc, tramp_off, num_tramps, num_entries, blob_sz = hdr_vals[:8]
@@ -105,7 +105,7 @@ O5_EXPECTED_HOOK_VAS = [
     0x486DD10, 0x495CC20, 0x48EEFE8, 0x495B6D4, 0x48AF638,
     0x48DE6B8, 0x4AA91F0, 0x4900928, 0x48C13A8, 0x48C1930,
     0x48AF644, 0x49CE358, 0x4A306C8, 0x4A36BD4, 0x480FBD0,
-    0x4A36708, 0x4A35CAC, 0x4A48038, 0x48127D0,
+    0x4A36708, 0x4A35CAC, 0x4A48038, 0x48127D0, 0x4A2DF48,
 ]
 
 def decode_b26(pc, insn, expected_op):
@@ -165,9 +165,9 @@ for key, path in [("o5", o5_in), ("dec", dec_in)]:
     stocks[key] = (raw, hashlib.sha256(raw).hexdigest(), *resolve_symbols_independently(raw))
 
 MODE_EXPECT = {
-    "curved":       (1, 39, 10, 10, 15, "ok",       "disabled"),
+    "curved":       (1, 40, 11, 11, 16, "ok",       "disabled"),
     "input":        (2, 29,  9,  5,  9, "disabled", "ok"),
-    "curved,input": (3, 56, 19, 15, 24, "ok",       "ok"),
+    "curved,input": (3, 57, 20, 16, 25, "ok",       "ok"),
 }
 
 for bkey, blabel in [("o5", "Old O5"), ("dec", "Dec 14 OTA")]:
@@ -341,8 +341,8 @@ for key in ("o5", "dec"):
     with open(f"{w}/{key}_fb_curved.json") as f:
         d = json.load(f)
     assert d["status"] == "partial" and d["active"] == "curved"
-    assert d["callees_resolved"] == 39 and d["hooks_patched"] == 10 and d["abi_checks"] == 10
-    assert d["curved"]["status"] == "ok" and d["curved"]["hooks_patched"] == 10 and d["curved"]["abi_checks_passed"] is True
+    assert d["callees_resolved"] == 40 and d["hooks_patched"] == 11 and d["abi_checks"] == 11
+    assert d["curved"]["status"] == "ok" and d["curved"]["hooks_patched"] == 11 and d["curved"]["abi_checks_passed"] is True
     assert d["input"]["status"] == "failed" and "AxrifMouseSourceState" in d["input"]["reason"]
     assert os.path.exists(f"{w}/{key}_fb_curved.so")
 
@@ -350,7 +350,7 @@ for key in ("o5", "dec"):
         d = json.load(f)
     assert d["status"] == "failed" and d["curved"]["status"] == "failed" and d["input"]["status"] == "failed"
 
-    print(f"  [PASS] {key.upper():3s} single-plugin fallback: curved-drift->input (9 hooks/29 tramps), input-drift->curved (10 hooks/39 tramps), both->fail-closed")
+    print(f"  [PASS] {key.upper():3s} single-plugin fallback: curved-drift->input (9 hooks/29 tramps), input-drift->curved (11 hooks/40 tramps), both->fail-closed")
 PY
 
 # Verify suite/post-fs-data.sh's exact sed JSON parsers work on our JSON output
@@ -389,11 +389,11 @@ grep -q '"already_patched:' "$TMP_WORK/dbl34.json"
 echo "  [PASS] Double-patch refusal (v3.4)"
 
 "$PATCHER" sf --in "$TMP_WORK/dec_stripped.so" --hooks "$HOOKS_BIN" --out "$TMP_WORK/dec_stripped_out.so" --json-out "$TMP_WORK/dec_stripped.json" >/dev/null
-grep -q '"callees_resolved":56,"hooks_patched":19,"abi_checks":15,"abi_checks_passed":true' "$TMP_WORK/dec_stripped.json"
-echo "  [PASS] Section-stripped ELF PT_DYNAMIC fallback (56/56 callees, 19/19 hooks, 15/15 ABI)"
+grep -q '"callees_resolved":57,"hooks_patched":20,"abi_checks":16,"abi_checks_passed":true' "$TMP_WORK/dec_stripped.json"
+echo "  [PASS] Section-stripped ELF PT_DYNAMIC fallback (57/57 callees, 20/20 hooks, 16/16 ABI)"
 
 "$PATCHER" sf --in "$TMP_WORK/dec_absl_future.so" --hooks "$HOOKS_BIN" --out "$TMP_WORK/dec_absl_future_out.so" --json-out "$TMP_WORK/dec_absl_future.json" >/dev/null
-grep -q '"callees_resolved":56,"hooks_patched":19,"abi_checks":15,"abi_checks_passed":true' "$TMP_WORK/dec_absl_future.json"
+grep -q '"callees_resolved":57,"hooks_patched":20,"abi_checks":16,"abi_checks_passed":true' "$TMP_WORK/dec_absl_future.json"
 echo "  [PASS] Future Abseil lts_20260601 wildcard resolution"
 
 echo "=== [7/7] Unified 'aurahacks-patcher all --modules ...' + Fail-Closed Isolation ==="

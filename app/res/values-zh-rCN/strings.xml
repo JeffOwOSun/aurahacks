@@ -581,4 +581,14 @@
     <string name="curved_tiling_sub">一键将已打开窗口无缝排布在视野前方，Mac 投屏自动居中为主屏</string>
     <string name="curved_tiling_launch_dock">弹出随身控制台</string>
     <string name="curved_tiling_apply_now">立即排版</string>
+
+    <!-- Near-Field 2-Finger Direct Poke & Pull-Near (PR #26) -->
+    <string name="poke_sec_title">近场双指直触</string>
+    <string name="poke_en_title">解锁近场窗口与双指直接戳屏</string>
+    <string name="poke_en_sub">允许将任意窗口拉近至手边，直接用双手食指戳屏与打字</string>
+    <string name="poke_min_dist_title">最近拉近距离</string>
+    <string name="poke_hover_title">手指靠近感应距离</string>
+    <string name="poke_cm_fmt">%1$d cm</string>
+    <string name="poke_reload_note">拉近距离立即生效；手指感应距离将在下次界面重载或重启后生效。</string>
+    <string name="dock_btn_pull_near">拉近</string>
 </resources>
