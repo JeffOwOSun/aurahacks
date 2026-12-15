@@ -652,7 +652,7 @@ static void mouse_button(uint16_t btn, int down) {
 
 static void mouse_click(uint16_t btn) {
     mouse_button(btn, 1);
-    usleep(18000);
+    usleep(28000);
     mouse_button(btn, 0);
 }
 
@@ -2311,9 +2311,17 @@ static void handle_wm_udp_packet(const WmInputPacket *pkt, int64_t now) {
         rep[7] = (uint8_t)(int8_t)sh;
     }
 
+    uint8_t prev_btns = g_wm_last_btns;
     g_wm_last_btns = btns;
     g_wm_last_pkt_ms = now;
-    write_hidg_report(rep);
+    bool wrote = write_hidg_report(rep);
+    static int s_wm_btn_logs = 0;
+    if (btns != prev_btns && s_wm_btn_logs < 20) {
+        s_wm_btn_logs++;
+        fprintf(stderr, "[aura_inputd] WM_HID btn 0x%x->0x%x dev=%u ptr=%d raw_btn=0x%x flg=0x%x wrote=%d\n",
+                prev_btns, btns, pkt->device_type, pkt->pointer_type,
+                pkt->buttons, pkt->flags, wrote ? 1 : 0);
+    }
 }
 
 static void handle_clap_udp_packet(const ClapEventPacket *ev) {
@@ -3482,22 +3490,34 @@ static void send_laser_pose_udp(float yaw_rad, float pitch_rad, bool active, boo
                        (struct sockaddr *)&dst, sizeof(dst));
     (void)r;
     static bool s_have_prev_laser = false;
+    static bool s_was_active_wake = false;
     static float s_prev_laser_yaw = 0.0f, s_prev_laser_pitch = 0.0f;
+    static int64_t s_last_wake_ms = 0;
+    if (!active) {
+        s_was_active_wake = false;
+    }
     bool laser_moved = (!s_have_prev_laser) ||
-                       (fabsf(yaw_rad - s_prev_laser_yaw) > 0.0025f) ||
-                       (fabsf(pitch_rad - s_prev_laser_pitch) > 0.0025f);
+                       (fabsf(yaw_rad - s_prev_laser_yaw) > 0.012f) ||
+                       (fabsf(pitch_rad - s_prev_laser_pitch) > 0.012f);
     if (laser_moved) {
         s_have_prev_laser = true;
         s_prev_laser_yaw = yaw_rad;
         s_prev_laser_pitch = pitch_rad;
     }
-    if (wake_mouse && active && laser_moved && g_cfg.laser_mode) {
-        // Only wake MouseDevice when wrist actually moved — NEVER emit idle +1/-1 jitter
-        // that would lock Android XR out of RAYCAST_HANDS while the Puck sits still!
-        g_laser_wake_sign = -g_laser_wake_sign;
-        uinput_emit(g_umouse_fd, EV_REL, REL_X, g_laser_wake_sign);
-        uinput_sync(g_umouse_fd);
-        g_last_mouse_ev_ms = now_ms();
+    if (wake_mouse && active && g_cfg.laser_mode) {
+        int64_t t_now = now_ms();
+        bool rising = !s_was_active_wake;
+        // Emit 1 wake pulse on pickup (inactive->active) and at most once per 2000ms
+        // while wrist actively moves (>0.7 deg). AXRIF mouse timeout is 5-8s, so this
+        // keeps MOUSE mode alive without 60Hz +-1 uinput spam that fights hand tracking!
+        if (rising || (laser_moved && (t_now - s_last_wake_ms) >= 2000)) {
+            s_was_active_wake = true;
+            s_last_wake_ms = t_now;
+            g_laser_wake_sign = -g_laser_wake_sign;
+            uinput_emit(g_umouse_fd, EV_REL, REL_X, g_laser_wake_sign);
+            uinput_sync(g_umouse_fd);
+            g_last_mouse_ev_ms = t_now;
+        }
     }
 }
 
