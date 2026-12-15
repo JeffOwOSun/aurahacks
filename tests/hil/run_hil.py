@@ -692,6 +692,17 @@ chmod 0644 "{SF_V4_PIC_PATH}"
 rm -f "$PIC_TMP"
 rm -rf "{SF_MOD_UPD_DIR}" 2>/dev/null || true
 
+CUR_SHA="$(sha256sum "$DST" 2>/dev/null | awk '{{print $1}}' || true)"
+if [ "$CUR_SHA" = "$EXPECTED_SHA" ] && [ -n "$OLD_PID" ]; then
+  CUR_MAP="$(grep -c "$DST" "/proc/$OLD_PID/maps" 2>/dev/null || echo 0)"
+  CUR_DEL="$(grep -c "libspaceflinger_jni_vulkan.so.*(deleted)" "/proc/$OLD_PID/maps" 2>/dev/null || echo 0)"
+  if [ "$CUR_MAP" -gt 0 ] && [ "$CUR_DEL" -eq 0 ]; then
+    rm -f "{SF_V4_DIR}"/cache/*/sf/stamp 2>/dev/null || true
+    echo "SF_ALREADY_ACTIVE"
+    exit 0
+  fi
+fi
+
 "{SF_V4_PATCHER}" sf --in "$STOCK" --hooks "{SF_V4_PIC_PATH}" --out "${{LIVE_SO}}.new" --enable curved,input --json-out /data/local/tmp/_hil_sf_patch.json
 
 NEW_SHA="$(sha256sum "${{LIVE_SO}}.new" | awk '{{print $1}}')"
@@ -787,7 +798,8 @@ killall com.android.systemui 2>/dev/null || true
 echo "SF_HOTSWAP_TRIGGERED"
 """
         rc_dep, out_dep, err_dep = adb_su(serial, deploy_script, timeout=45)
-        if rc_dep != 0 or "SF_HOTSWAP_TRIGGERED" not in out_dep:
+        already_active = (rc_dep == 0 and "SF_ALREADY_ACTIVE" in out_dep)
+        if rc_dep != 0 or ("SF_HOTSWAP_TRIGGERED" not in out_dep and not already_active):
             detail = (out_dep + " " + err_dep).strip().splitlines()[-1][:160] if (out_dep or err_dep) else f"rc={rc_dep}"
             checks.append({"name": "sf_live_deploy", "status": "FAIL", "detail": f"hot-swap failed: {detail}"})
             return False, True, checks, verified
@@ -796,12 +808,14 @@ echo "SF_HOTSWAP_TRIGGERED"
         old_pid = m_old.group(1) if m_old else ""
 
         # 6. Wait for fresh com.android.systemui PID to start and map the newly bind-mounted .so
-        new_pid = ""
-        mapped_ok = False
-        deleted_count = -1
+        # (On Android XR Dec 2026+ OTA, killing SystemUI may soft-restart system_server/adbd for ~18s,
+        #  so auto-reconnect Wi-Fi ADB whenever offline during the recovery window.)
+        new_pid = old_pid if already_active else ""
+        mapped_ok = already_active
+        deleted_count = 0 if already_active else -1
         live_sha = ""
         live_ver = ""
-        for _ in range(25):
+        for _ in range(0 if already_active else 45):
             time.sleep(1.0)
             chk_script = f"""
 PID="$(pidof com.android.systemui 2>/dev/null | awk '{{print $1}}' || true)"
@@ -815,6 +829,9 @@ fi
 """
             rc_w, out_w, _ = adb_su(serial, chk_script, timeout=10)
             if rc_w != 0:
+                if ":" in serial:
+                    run_cmd(["adb", "disconnect", serial], timeout=5)
+                    run_cmd(["adb", "connect", serial], timeout=5)
                 continue
             kv_w = dict(l.split("=", 1) for l in out_w.splitlines() if "=" in l)
             cand_pid = kv_w.get("NEW_PID", "").strip()
@@ -1488,11 +1505,22 @@ echo "LM=$LM LB=$LB FC=$FC UDP_19839=$UDP_19839 GLASSES_ON=$GLASSES_ON SF_VC=$SF
             )
             ok = rc_am == 0 and "Status: ok" in out_am
             detail = next((l.strip() for l in out_am.splitlines() if "TotalTime" in l or "Status:" in l), (out_am or err_am).strip()[:120])
-            results.append({
-                "name": "probe:ui",
-                "status": "PASS" if ok else "FAIL",
-                "detail": f"MainActivity launch ok ({detail})" if ok else f"MainActivity launch failed: {detail}",
-            })
+            if ok:
+                results.append({"name": "probe:ui", "status": "PASS", "detail": f"MainActivity launch ok ({detail})"})
+            else:
+                _, lk_out, _ = adb_su(serial, "dumpsys trust 2>/dev/null | grep -m1 'deviceLocked='; pm path com.xreal.aurahacks 2>/dev/null || true", timeout=8)
+                if "deviceLocked=1" in lk_out and "package:" in lk_out:
+                    results.append({
+                        "name": "probe:ui",
+                        "status": "WARN",
+                        "detail": "Direct Boot locked (deviceLocked=1 after SpaceFlinger soft-restart); APK installed",
+                    })
+                else:
+                    results.append({
+                        "name": "probe:ui",
+                        "status": "FAIL",
+                        "detail": f"MainActivity launch failed: {detail}",
+                    })
         elif probe == "dpin":
             rc, out, err = run_cmd([sys.executable, "-m", "unittest", "discover", "-s", "dpin_ultrawide", "-v"], timeout=30)
             results.append({
