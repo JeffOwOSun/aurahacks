@@ -32,11 +32,11 @@
 
 #define SF_PIC_MAGIC           0x34504653u /* "SFP4" in little-endian bytes */
 #define SF_PIC_VERSION         4u
-#define SF_PIC_BSS_DELTA       0x2000u     /* 8 KB: cave_va - bss_va (both 4KB-aligned) */
-#define SF_PIC_CAVE_ALLOC_SIZE 0x8000u     /* 32 KB RX PT_LOAD allocation */
+#define SF_PIC_BSS_DELTA       0x4000u     /* 16 KB: cave_va - bss_va (both 4KB-aligned) */
+#define SF_PIC_CAVE_ALLOC_SIZE 0xC000u     /* 48 KB RX PT_LOAD allocation */
 #define SF_PIC_HEADER_SIZE     0x80u       /* 128 bytes */
 #define SF_PIC_TRAMP_OFFSET    0x80u       /* byte offset of .text.plt_tramp from cave_va */
-#define SF_PIC_NUM_TRAMPS      57u         /* 54 .plt stubs + 3 local .dynsym helpers */
+#define SF_PIC_NUM_TRAMPS      58u         /* 55 .plt stubs + 3 local .dynsym helpers */
 #define SF_PIC_NUM_ENTRIES     20u         /* All 20 hook sites */
 #define SF_PIC_LINK_V_CAVE     0x100000u   /* Dummy 4KB-aligned link base VA */
 #define SF_PIC_LINK_V_BSS      (SF_PIC_LINK_V_CAVE - SF_PIC_BSS_DELTA)
@@ -133,7 +133,8 @@ _Static_assert(sizeof(SfPicHeader) == SF_PIC_HEADER_SIZE, "SfPicHeader must be 1
     X(SF_TRAMP_POOL_POST_SETUP, plt_pool_post_setup, "_ZN3imp17BaseComponentPool9PostSetupERNS_9ComponentEb", 0, SF_PLUGIN_CURVED) \
     X(SF_TRAMP_FN_REFORM_PROPOSE_LOCAL_TRS, fn_reform_propose_local_trs, "_ZN12spaceflinger13ReformHandler28ProposeCpmNodeLocalTransformERKN8filament4math7details6TMat44IfEE", 1, SF_PLUGIN_CURVED) \
     X(SF_TRAMP_REFORM_SET_POSE, plt_reform_set_pose, "_ZN12spaceflinger13ReformHandler7SetPoseERKN3imp9TransformIfffEE", 0, SF_PLUGIN_CURVED) \
-    X(SF_TRAMP_COMPUTE_RAY_DEPTH, plt_compute_ray_depth, "_ZNK2ix6moohan5sysui19FreeformPositioning39ComputeRayDepthTranslationMetersInSceneERKN3imp10GenericRayIfEES7_RKN8filament4math7details6TMat44IfEESE_", 0, SF_PLUGIN_CURVED)
+    X(SF_TRAMP_COMPUTE_RAY_DEPTH, plt_compute_ray_depth, "_ZNK2ix6moohan5sysui19FreeformPositioning39ComputeRayDepthTranslationMetersInSceneERKN3imp10GenericRayIfEES7_RKN8filament4math7details6TMat44IfEESE_", 0, SF_PLUGIN_CURVED) \
+    X(SF_TRAMP_NODE_SET_ENABLED, plt_node_set_enabled, "_ZN3imp4Node10SetEnabledEb", 0, SF_PLUGIN_INPUT)
 
 /*
  * Canonical ordered X-macro table of all 20 SpaceFlinger hook sites.
@@ -177,7 +178,7 @@ enum SfHookId {
     SF_HOOK_COUNT
 };
 
-_Static_assert(SF_TRAMP_COUNT == SF_PIC_NUM_TRAMPS, "SF_TRAMP_COUNT must equal 57");
+_Static_assert(SF_TRAMP_COUNT == SF_PIC_NUM_TRAMPS, "SF_TRAMP_COUNT must equal 58");
 _Static_assert(SF_HOOK_COUNT == SF_PIC_NUM_ENTRIES, "SF_HOOK_COUNT must equal 20");
 
 /*

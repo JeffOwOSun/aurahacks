@@ -1334,9 +1334,20 @@ static void apply_follow_to_slot(ReformFollowSlot *slot, uint8_t desired_mode) {
         detach_follow_mode_component(slot->rh);
     }
     slot->applied_follow = desired_mode;
-    plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
-                  "follow_mode: task=%d mode=%u->%u",
-                  slot->task_id, (unsigned)prev, (unsigned)desired_mode);
+    static uint64_t s_last_follow_log_ms;
+    static int32_t  s_last_follow_log_tid;
+    static uint8_t  s_last_follow_log_mode;
+    uint64_t log_now = now_monotonic_ms();
+    if (slot->task_id != s_last_follow_log_tid ||
+        desired_mode != s_last_follow_log_mode ||
+        (log_now - s_last_follow_log_ms) >= 3000ULL) {
+        s_last_follow_log_ms = log_now;
+        s_last_follow_log_tid = slot->task_id;
+        s_last_follow_log_mode = desired_mode;
+        plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                      "follow_mode: task=%d mode=%u->%u",
+                      slot->task_id, (unsigned)prev, (unsigned)desired_mode);
+    }
 }
 #endif /* !SF_LEGACY_FIXED_VA */
 
