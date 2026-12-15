@@ -536,7 +536,7 @@ public final class XrWidgets {
             labelView.setSingleLine(true);
             addView(labelView);
 
-            setState(STATUS_NEUTRAL, "检测中", true);
+            setState(STATUS_NEUTRAL, ctx.getString(R.string.common_checking), true);
         }
 
         public void setState(int statusKind, String text) {
@@ -725,7 +725,7 @@ public final class XrWidgets {
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setGravity(Gravity.END);
 
-        TextView btnCancel = makeButton(ctx, "取消", 0, BTN_SECONDARY, false);
+        TextView btnCancel = makeButton(ctx, ctx.getString(R.string.common_cancel), 0, BTN_SECONDARY, false);
         btnCancel.setOnClickListener(v -> dlg.dismiss());
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);

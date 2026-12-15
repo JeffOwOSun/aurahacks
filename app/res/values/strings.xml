@@ -1,0 +1,524 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- App / Services / Quick Settings Tiles -->
+    <string name="app_name">AuraHacks</string>
+    <string name="device_footer">XREAL Aura</string>
+    <string name="a11y_service_label">AuraHacks Spatial Overlay</string>
+    <string name="a11y_service_desc">Displays floating HUD rings and touchpad indicator in head-tracked spatial view without reading screen content.</string>
+
+    <string name="tile_hand_label">Hand Gestures</string>
+    <string name="tile_hand_off">Hands Off</string>
+    <string name="tile_hand_on">Hands On</string>
+    <string name="tile_hand_sub_off">Pointer locked</string>
+    <string name="tile_hand_sub_on">Tap to mute hands</string>
+    <string name="tile_hand_toast_off">Hand tracking muted · Pointer mode locked</string>
+    <string name="tile_hand_toast_on">Hand tracking resumed</string>
+    <string name="tile_hand_daemon_needed">Start the AuraHacks background service first</string>
+
+    <string name="tile_airmouse_label">Spatial Pointer</string>
+    <string name="tile_airmouse_sub_on">3DoF laser + pad</string>
+    <string name="tile_airmouse_sub_off">Stock trackpad</string>
+    <string name="tile_airmouse_toast_on">Spatial pointer and custom touchpad enabled</string>
+    <string name="tile_airmouse_toast_off">Restored stock touchpad</string>
+
+    <string name="tile_curved_label">Curved Panels</string>
+    <string name="tile_curved_flat">Flat</string>
+    <string name="tile_curved_overrides">%1$s · %2$s · %3$d custom</string>
+    <string name="tile_curved_simple">%1$s · %2$s</string>
+
+    <!-- Foreground Notification -->
+    <string name="notif_channel_name">AuraHacks Background Service</string>
+    <string name="notif_title">AuraHacks Active</string>
+    <string name="notif_text">Spatial pointer · Touchpad overlay · Temple HUD</string>
+
+    <!-- Common Controls & Status -->
+    <string name="common_cancel">Cancel</string>
+    <string name="common_refresh">Refresh</string>
+    <string name="common_preview">Preview</string>
+    <string name="common_close">Close</string>
+    <string name="common_open_overlay">Open overlay</string>
+    <string name="common_overlay_short">Overlay</string>
+    <string name="common_checking">Checking</string>
+    <string name="common_running_ok">Active</string>
+    <string name="common_connected">Connected</string>
+    <string name="common_waiting_connection">Connecting</string>
+    <string name="common_disconnected">Offline</string>
+    <string name="common_granted">Granted</string>
+    <string name="common_not_granted">Not granted</string>
+    <string name="common_enabled">On</string>
+    <string name="common_disabled">Off</string>
+    <string name="common_flat">Flat</string>
+    <string name="common_auto">Auto</string>
+    <string name="common_custom">Custom</string>
+    <string name="common_reset_auto">Reset to Auto</string>
+    <string name="common_force_flat">Always flat</string>
+    <string name="common_live_active">Live</string>
+    <string name="common_no_change">No change</string>
+
+    <!-- Navigation Rail (6 Pages) -->
+    <string name="nav_quick">Quick toggles</string>
+    <string name="nav_refresh">Refresh rate</string>
+    <string name="nav_wired">Wired display</string>
+    <string name="nav_curved">Curved panels</string>
+    <string name="nav_pointer">Pointer &amp; touch</string>
+    <string name="nav_system">System</string>
+
+    <!-- Page 1: Quick Toggles -->
+    <string name="quick_title">Quick toggles</string>
+    <string name="quick_subtitle">One-tap switches and shortcuts for everyday features</string>
+    <string name="quick_ota_banner_title">System update ready to install</string>
+    <string name="quick_ota_banner_desc">Preserve Root before rebooting so your enhancements carry over seamlessly.</string>
+    <string name="quick_ota_banner_btn">Preserve Root</string>
+    <string name="quick_sec_toggles">Everyday toggles</string>
+    <string name="quick_sec_actions">Quick actions</string>
+
+    <string name="quick_hz_title">90 Hz high refresh rate</string>
+    <string name="quick_hz_sub_90">Currently 90 Hz · Smoother motion</string>
+    <string name="quick_hz_sub_other">Currently %1$s · Tap to lock 90 Hz</string>
+
+    <string name="quick_curve_title">Curved spatial panels</string>
+    <string name="quick_curve_sub_on">Currently %1$s</string>
+    <string name="quick_curve_sub_off">Currently Flat (0%%)</string>
+    <string name="quick_curve_toast_on">Curved panels enabled (%1$d%%)</string>
+    <string name="quick_curve_toast_off">Curved panels set to Flat</string>
+
+    <string name="quick_air_title">3DoF laser pointer</string>
+    <string name="quick_air_sub">Point naturally with your wrist; swipe anywhere on the pad to scroll</string>
+
+    <string name="quick_autosleep_title">Auto-sleep on rest</string>
+    <string name="quick_autosleep_sub">Pauses laser and restores hand tracking when set down; wakes on pickup</string>
+
+    <string name="quick_hand_title">Mute hand tracking</string>
+    <string name="quick_hand_sub">Prevents accidental hand pinches and keeps pointer control locked</string>
+
+    <string name="quick_wm_title">Control computer mouse</string>
+    <string name="quick_wm_sub">Drive Mac or Windows cursor over the same USB-C cable</string>
+
+    <string name="quick_bypass_title">Hardware bypass charging</string>
+    <string name="quick_bypass_sub_on">Stops battery charging at %1$d%% to reduce heat</string>
+    <string name="quick_bypass_sub_off">Off · Charging battery normally</string>
+
+    <string name="quick_audio_title">Multi-window audio</string>
+    <string name="quick_audio_sub">Play multiple videos and wired display audio simultaneously</string>
+
+    <string name="quick_act_curved_overlay">Open curved overlay</string>
+    <string name="quick_act_relock_screen">Relock wired screen</string>
+    <string name="quick_act_relock_toast">Auto-detecting and locking wired display area…</string>
+    <string name="quick_act_preview_hud">Preview temple HUD</string>
+
+    <!-- Page 2: Refresh Rate -->
+    <string name="hz_title">Refresh rate</string>
+    <string name="hz_subtitle">Choose glasses display refresh rate to reduce flicker</string>
+    <string name="hz_sec_target">Target refresh rate</string>
+    <string name="hz_row_title">Display refresh rate</string>
+    <string name="hz_desc_auto">Switches automatically between 60, 72, and 90 Hz per app</string>
+    <string name="hz_desc_locked">Locked globally to %1$s for steady motion</string>
+    <string name="hz_seg_auto">Auto</string>
+    <string name="hz_seg_60">60 Hz</string>
+    <string name="hz_seg_72">72 Hz</string>
+    <string name="hz_seg_90">90 Hz</string>
+    <string name="hz_toast_switched">Refresh rate set to %1$s</string>
+    <string name="hz_sec_prefs">Preferences &amp; details</string>
+    <string name="hz_boot_lock_title">Keep refresh rate after reboot</string>
+    <string name="hz_boot_lock_sub">Automatically restores your chosen rate on boot</string>
+    <string name="hz_diag_title">Diagnostics</string>
+    <string name="hz_diag_sub">Module verification status and CLI commands</string>
+    <string name="hz_diag_default">Module: aura-refresh-rate\nCLI: xr-hz auto | 60 | 72 | 90</string>
+    <string name="hz_diag_fmt">Module: aura-refresh-rate · Status %1$s%2$s%3$s\nCLI: xr-hz auto | 60 | 72 | 90</string>
+
+    <!-- Page 3: Wired Display -->
+    <string name="wired_title">Wired display</string>
+    <string name="wired_subtitle">Manage USB-C display EDID profile and computer mouse control</string>
+    <string name="wired_chip_connected">Connected</string>
+    <string name="wired_chip_disconnected">Not connected</string>
+    <string name="wired_sig_ok">Signal active</string>
+    <string name="wired_sig_waiting">Waiting for input</string>
+    <string name="wired_sec_edid">EDID profile &amp; capabilities</string>
+    <string name="wired_edid_stock">Standard EDID</string>
+    <string name="wired_edid_enhanced">Enhanced EDID (Recommended)</string>
+    <string name="wired_edid_busy_toast">Switching EDID profile, please wait…</string>
+    <string name="wired_edid_dlg_title_enh">Switch to Enhanced EDID?</string>
+    <string name="wired_edid_dlg_title_stock">Restore Standard EDID?</string>
+    <string name="wired_edid_dlg_body">Switching EDID writes to the display bridge chip. Unplug the computer USB-C cable first while keeping glasses connected. Takes about 3 seconds and preserves HDCP.</string>
+    <string name="wired_edid_dlg_kv_target">Target profile</string>
+    <string name="wired_edid_dlg_kv_target_enh">Enhanced EDID (4K / Ultrawide / 90Hz)</string>
+    <string name="wired_edid_dlg_kv_target_stock">Standard EDID (1080p 60Hz only)</string>
+    <string name="wired_edid_dlg_kv_modes">Available modes</string>
+    <string name="wired_edid_dlg_kv_modes_enh">6 high-refresh, ultrawide &amp; 4K modes</string>
+    <string name="wired_edid_dlg_kv_modes_stock">1 stock 1080p mode</string>
+    <string name="wired_edid_dlg_kv_hdcp">HDCP protection</string>
+    <string name="wired_edid_dlg_kv_hdcp_val">Fully preserved</string>
+    <string name="wired_edid_dlg_confirm">Switch now</string>
+    <string name="wired_edid_helper">Change active output resolution in macOS or Windows Display Settings.</string>
+
+    <!-- EDID Table -->
+    <string name="edid_col_spec">Resolution / Feature</string>
+    <string name="edid_col_stock">Standard EDID</string>
+    <string name="edid_col_enhanced">Enhanced EDID</string>
+    <string name="edid_active_pill">Active</string>
+    <string name="edid_tag_rec">16:10 · Rec.</string>
+    <string name="edid_tag_uw">21:9 Ultrawide</string>
+    <string name="edid_tag_dual">32:9 Dual</string>
+    <string name="edid_row_hdcp">HDCP content protection</string>
+    <string name="edid_hdcp_supported">Supported</string>
+    <string name="edid_hdcp_preserved">Preserved</string>
+
+    <!-- Wired Display Mouse Control -->
+    <string name="wired_sec_mouse">Direct computer mouse</string>
+    <string name="wired_mouse_title">Control computer from glasses</string>
+    <string name="wired_mouse_sub">Aim and click your computer directly; moving off-window returns XR control · No host software needed</string>
+    <string name="wired_mode_title">Pointer mapping</string>
+    <string name="wired_mode_sub">Absolute maps exact aim-to-click; Relative works like a precision trackpad</string>
+    <string name="wired_mode_abs_rec">Absolute (Recommended)</string>
+    <string name="wired_mode_rel">Relative mouse</string>
+    <string name="wired_mode_abs_short">Absolute</string>
+    <string name="wired_cal_title">Auto-lock display area</string>
+    <string name="wired_cal_sub">Detects the mirrored monitor automatically on multi-screen setups (~1 s)</string>
+    <string name="wired_cal_btn">Relock screen</string>
+    <string name="wired_cal_toast">Auto-detecting and locking wired display area (~1 s)…</string>
+    <string name="wired_sec_tech">Cable &amp; technical details</string>
+    <string name="wired_tech_title">Cable specs &amp; technical details</string>
+    <string name="wired_tech_sub">DP Alt Mode cable specs, HDCP safety, and CLI commands</string>
+    <string name="wired_tech_body">Module: aura-dpin-ultrawide · Preset C v2.0.1 · LT7911UXC (4-Lane HBR2)\nFactory HDCP keys remain intact; USB mouse uses aura-spatial-mouse (/dev/hidg0).\n1. Cable: Use a full-featured DP Alt Mode cable (USB 3.2 Gen2 / USB4 / TB4, 5A).\n2. Switch EDID via CLI (unplug PC cable first): dpin-edid flash-uw / dpin-edid restore-stock\n3. macOS quick presets: ./tools/aura-display 16:10 | 21:9-90 | 4k-hidpi | 32:9</string>
+
+    <!-- Page 4: Curved Panels & Sharpness -->
+    <string name="curved_title">Curved panels</string>
+    <string name="curved_subtitle">Ergonomic curved windows and crisp text rendering</string>
+    <string name="curved_sec_global">Global curvature</string>
+    <string name="curved_vis_desc">Top-down view: panels wrap naturally around your gaze with smooth 6DoF motion</string>
+    <string name="curved_sheet_vis_desc">Top-down view: panels wrap naturally around your gaze</string>
+    <string name="curved_diagram_screen">Screen</string>
+    <string name="curved_diagram_view">You</string>
+    <string name="curved_strength_title">Wrap strength</string>
+    <string name="curved_preset_0">Flat 0%</string>
+    <string name="curved_preset_50">Gentle 50%</string>
+    <string name="curved_preset_100">Equidistant 100%</string>
+    <string name="curved_preset_135">Deep 135%</string>
+    <string name="curved_aspect_title">Eligible windows</string>
+    <string name="curved_aspect_sub">Automatically curves windows matching the selected aspect ratio</string>
+    <string name="curved_aspect_uw">Ultrawide only</string>
+    <string name="curved_aspect_16_10">16:10 &amp; wider</string>
+    <string name="curved_aspect_all">All windows</string>
+
+    <string name="curved_sec_sharpness">Window text sharpness</string>
+    <string name="curved_sharpness_title">Window text sharpness</string>
+    <string name="curved_sharpness_sub">Reduces blur when reading fine desktop text or code; higher levels add slight power use</string>
+    <string name="sharpness_preview_tag">Zoomed detail preview</string>
+    <string name="sharpness_preview_sample">Aa Crisp Text</string>
+    <string name="sharpness_lbl_visual">Visual clarity</string>
+    <string name="sharpness_lbl_power">Power &amp; frame rate</string>
+    <string name="sharpness_10">1.0× Eco</string>
+    <string name="sharpness_15">1.5× Balanced</string>
+    <string name="sharpness_20">2.0× Rec.</string>
+    <string name="sharpness_30">3.0× Max</string>
+    <string name="sharpness_toast">Window sharpness set to %1$.1f×</string>
+
+    <string name="curved_overlay_row_title">Floating control panel</string>
+    <string name="curved_overlay_row_sub">Adjust curvature and sharpness live over any spatial app</string>
+    <string name="curved_sec_windows">Per-window overrides</string>
+    <string name="curved_refresh_windows">Refresh</string>
+    <string name="curved_windows_empty">No active spatial windows found. Tap Refresh to update.</string>
+    <string name="curved_sheet_windows_count">Per-window overrides · %1$d</string>
+    <string name="curved_sheet_windows_empty">No active spatial windows found. Tap refresh above.</string>
+    <string name="curved_sheet_offline_hdr">Saved offline rules</string>
+    <string name="curved_offline_rule_fmt">Saved rule · %1$s</string>
+    <string name="curved_sheet_title">Curved panels &amp; sharpness</string>
+    <string name="curved_sheet_drag_hint">Drag to move · Double-tap to reset</string>
+    <string name="curved_diag_title">Diagnostics</string>
+    <string name="curved_diag_sub">Module version, render verification, and isolation info</string>
+    <string name="curved_diag_default">Module: aura-curved-panels · SpaceFlinger v4\nApp icons loaded via PackageManager; offscreen supersample cap 4096 × 4096.</string>
+    <string name="curved_diag_fmt">Module: aura-curved-panels · SpaceFlinger v4 · Status %1$s%2$s%3$s\nApp icons loaded via PackageManager; offscreen supersample cap 4096 × 4096.</string>
+
+    <!-- Page 5: Pointer & Touch -->
+    <string name="ptr_title">Pointer &amp; touch</string>
+    <string name="ptr_subtitle">Laser pointing, touchpad gestures, haptics, and temple controls</string>
+    <string name="ptr_sec_laser">Laser pointer</string>
+    <string name="ptr_beam_title">Proximal fading beam</string>
+    <string name="ptr_beam_sub">Fades cleanly before reaching windows so text stays unobstructed</string>
+    <string name="ptr_fov_title">Optical FOV auto-calibration</string>
+    <string name="ptr_fov_sub">Absorbs overshoot at view edges automatically without recentering</string>
+    <string name="ptr_sens_title">Pointer sensitivity</string>
+    <string name="ptr_adv_laser_title">Advanced pointing</string>
+    <string name="ptr_adv_laser_sub">FOV bounds, pocket lock, touch clutch, and axis inversion</string>
+    <string name="ptr_fov_scale_title">FOV boundary scale</string>
+    <string name="ptr_walk_sleep_title">Vertical &amp; pocket auto-lock</string>
+    <string name="ptr_walk_sleep_sub">Locks touchpad automatically when Puck hangs vertically</string>
+    <string name="ptr_clutch_title">Touch-to-move clutch</string>
+    <string name="ptr_clutch_sub">Moves pointer only while a finger rests on the touchpad</string>
+    <string name="ptr_inv_x_title">Invert horizontal axis</string>
+    <string name="ptr_inv_y_title">Invert vertical axis</string>
+
+    <string name="ptr_sec_touch">Touchpad &amp; haptics</string>
+    <string name="ptr_haptics_title">Linear motor haptics</string>
+    <string name="ptr_haptics_sub">Crisp hardware clicks, scroll detents, and force-press thuds</string>
+    <string name="ptr_haptics_strength">Haptic strength</string>
+    <string name="ptr_haptics_test">Test</string>
+    <string name="ptr_force_title">Force-press right click</string>
+    <string name="ptr_force_sub">Freezes aim under firm press and triggers right click cleanly</string>
+    <string name="ptr_roll_zoom_title">Force-press wrist zoom</string>
+    <string name="ptr_roll_zoom_sub">Hold firm press and twist wrist to zoom web pages or desktop</string>
+    <string name="ptr_press_live">Live %1$d</string>
+    <string name="ptr_press_peak">Peak %1$d</string>
+    <string name="ptr_press_thresh">Threshold %1$d</string>
+    <string name="ptr_press_reset">Reset</string>
+    <string name="ptr_force_thresh_title">Force-press threshold</string>
+    <string name="ptr_handed_title">Handedness</string>
+    <string name="ptr_handed_sub">Optimizes palm deadzone and laser beam origin for one-hand use</string>
+    <string name="ptr_handed_right">Right hand</string>
+    <string name="ptr_handed_left">Left hand</string>
+
+    <string name="ptr_pad_adv_title">Touchpad advanced &amp; overlay</string>
+    <string name="ptr_pad_adv_sub">Palm deadzone, inertia, and touchpad indicator placement</string>
+    <string name="ptr_custom_pad_title">Custom touchpad gestures</string>
+    <string name="ptr_custom_pad_sub">Turn off to restore stock Puck touchpad immediately</string>
+    <string name="ptr_v2_scroll_title">Full-pad direct swipe</string>
+    <string name="ptr_v2_scroll_sub">Swipes Android apps natively; switches to smooth wheel on wired desktop</string>
+    <string name="ptr_inertia_title">Scroll inertia</string>
+    <string name="ptr_inertia_sub">Smooth coasting that stops immediately on touch</string>
+    <string name="ptr_inv_scroll_title">Invert scroll direction</string>
+    <string name="ptr_deadzone_title">Edge palm deadzone</string>
+    <string name="ptr_scroll_speed_title">Scroll speed</string>
+    <string name="ptr_pad_speed_title">Trackpad cursor speed</string>
+    <string name="ptr_overlay_title">Touchpad indicator overlay</string>
+    <string name="ptr_overlay_sub">Shows translucent touch points and pressure at the edge of view</string>
+    <string name="ptr_overlay_always_title">Keep overlay always visible</string>
+    <string name="ptr_overlay_always_sub">Never auto-fade when idle</string>
+    <string name="ptr_overlay_alpha_title">Overlay opacity</string>
+    <string name="ptr_overlay_x_title">Overlay horizontal position</string>
+    <string name="ptr_overlay_y_title">Overlay vertical position</string>
+
+    <string name="ptr_sec_gestures">Gestures &amp; temple buttons</string>
+    <string name="ptr_hand_lock_sub">Disables hand tracking without falling back to head cursor</string>
+    <string name="ptr_clap_title">Double-clap hand mute</string>
+    <string name="ptr_clap_sub">Clap flat palms twice vertically to mute or resume hand tracking</string>
+    <string name="ptr_temple_title">3-mode temple HUD</string>
+    <string name="ptr_temple_sub">Small button cycles Brightness, Dimming, and Volume; +/- adjusts</string>
+    <string name="ptr_dim_levels_title">Electrochromic dimming steps</string>
+    <string name="ptr_dim_preview">Preview HUD</string>
+    <string name="ptr_dim_2">2 steps</string>
+    <string name="ptr_dim_3">3 steps</string>
+    <string name="ptr_dim_4">4 steps</string>
+    <string name="ptr_dim_5">5 steps</string>
+
+    <string name="ptr_sec_cross">Cross-device control</string>
+    <string name="ptr_wired_link_on">On · %1$s · Manage in Wired display</string>
+    <string name="ptr_wired_link_off">Off · Enable in Wired display</string>
+    <string name="hand_toggle_failed">Toggle failed — check service status</string>
+
+    <!-- Page 6: System & OTA Guardian -->
+    <string name="sys_title">System</string>
+    <string name="sys_subtitle">System update Root protection, bypass power, language, and health</string>
+    <string name="sys_chip_partial_err">Attention needed</string>
+    <string name="sys_chip_pending_ota">Update pending</string>
+    <string name="sys_chip_degraded">Degraded</string>
+    <string name="sys_chip_noroot">No-Root mode</string>
+    <string name="sys_chip_basic">Basic mode</string>
+
+    <string name="sys_sec_ota">System update Root guard</string>
+    <string name="sys_slot_cur_title">Current system</string>
+    <string name="sys_slot_cur_loading">Checking system status…</string>
+    <string name="sys_slot_cur_root_chip">Root active</string>
+    <string name="sys_slot_cur_root_desc">Running smoothly with all enhancements active</string>
+    <string name="sys_slot_cur_noroot_chip">No Root</string>
+    <string name="sys_slot_cur_noroot_desc">Running in No-Root mode with core features active</string>
+
+    <string name="sys_slot_next_title">Staged update</string>
+    <string name="sys_slot_next_not_ready_chip">Not ready</string>
+    <string name="sys_slot_next_not_ready_desc">Install the guardian module to monitor system updates</string>
+    <string name="sys_slot_next_uptodate_chip">Up to date</string>
+    <string name="sys_slot_next_uptodate_desc">No pending system update detected</string>
+    <string name="sys_slot_next_prepared_chip">Root preserved</string>
+    <string name="sys_slot_next_prepared_desc">Stock backup verified; safe to reboot into new system</string>
+    <string name="sys_slot_next_incompat_chip">Kernel mismatch</string>
+    <string name="sys_slot_next_incompat_desc">New kernel architecture changed; locked to prevent bootloop</string>
+    <string name="sys_slot_next_noroot_chip">Unavailable</string>
+    <string name="sys_slot_next_noroot_desc">Root not detected on active system; cannot migrate</string>
+    <string name="sys_slot_next_pending_chip">Action needed</string>
+    <string name="sys_slot_next_pending_desc">Background system update detected; kernel fully compatible</string>
+
+    <string name="sys_ota_btn_prepare">Preserve Root &amp; prepare</string>
+    <string name="sys_ota_btn_preparing">Backing up stock boot &amp; preserving Root…</string>
+    <string name="sys_ota_btn_ready">Root ready for update</string>
+    <string name="sys_ota_btn_reboot">Reboot to new system</string>
+
+    <string name="sys_sec_appearance">Appearance &amp; language</string>
+    <string name="sys_lang_title">App language</string>
+    <string name="sys_lang_sub">Updates settings, floating overlays, and Quick Settings tiles immediately</string>
+    <string name="sys_lang_system">Follow system</string>
+    <string name="sys_lang_en">English</string>
+    <string name="sys_lang_zh">简体中文</string>
+
+    <string name="sys_sec_power">Power &amp; audio</string>
+    <string name="sys_bypass_limit_title">Charge limit</string>
+    <string name="sys_multi_audio_title">Multi-window audio mixing</string>
+    <string name="sys_multi_audio_sub">Play multiple videos and wired display audio together</string>
+
+    <string name="sys_sec_modules">Feature module health</string>
+    <string name="sys_modules_refresh_toast">Refreshing feature module status…</string>
+    <string name="sys_partial_notice">Display module is safely running in single-feature fallback mode; see Diagnostics below</string>
+    <string name="sys_mod_hz_title">Refresh rate unlock</string>
+    <string name="sys_mod_hz_sub">60 / 72 / 90 Hz global output</string>
+    <string name="sys_mod_dpin_title">Wired ultrawide &amp; 4K</string>
+    <string name="sys_mod_dpin_sub">Enhanced EDID profile</string>
+    <string name="sys_mod_curved_title">Curved panels &amp; sharpness</string>
+    <string name="sys_mod_curved_sub">Global curvature and sharp text rendering</string>
+    <string name="sys_mod_input_title">Spatial pointer &amp; touch</string>
+    <string name="sys_mod_input_sub">Laser pointing, haptics, and computer mouse</string>
+    <string name="sys_mod_core_title">Core service &amp; Root</string>
+    <string name="sys_mod_core_sub">Background daemon and USB HID control</string>
+    <string name="sys_mod_fallback_err">Safely rolled back to stock; see Diagnostics for details</string>
+    <string name="sys_mod_fallback_partial">Some features safely fell back to stock; others remain active</string>
+    <string name="sys_mod_core_wait_daemon">Waiting for background service to start</string>
+    <string name="sys_mod_core_checking">Checking core service and Root status</string>
+    <string name="sys_mod_core_noroot_chip">No Root</string>
+    <string name="sys_mod_core_noroot_sub">No Root detected; core features running normally</string>
+    <string name="sys_mod_core_ready_chip">Ready</string>
+    <string name="sys_mod_core_ready_sub">Background service and USB HID ready</string>
+    <string name="sys_mod_core_wait_hid_chip">Root ready</string>
+    <string name="sys_mod_core_wait_hid_sub">Background service connected; waiting for USB HID</string>
+
+    <string name="sys_sec_update">Software update</string>
+    <string name="sys_update_default_sub">Tap Check for updates; files are SHA-256 verified before install</string>
+    <string name="sys_update_newer_sub">Update %1$s available · Verified automatically before install</string>
+    <string name="sys_update_latest_sub">Up to date (%1$s)</string>
+    <string name="sys_update_btn_check">Check for updates</string>
+    <string name="sys_update_btn_checking">Checking…</string>
+    <string name="sys_update_btn_install">Download &amp; install</string>
+    <string name="sys_update_btn_installing">Installing…</string>
+    <string name="sys_update_btn_reboot">Reboot to apply</string>
+
+    <string name="sys_sec_diag">Diagnostics &amp; permissions</string>
+    <string name="sys_diag_title">Diagnostics &amp; permissions</string>
+    <string name="sys_diag_sub">Permissions, A/B slot fingerprints, patch hashes, and CLI info</string>
+    <string name="sys_diag_perm_ratio">%1$d/4 granted</string>
+    <string name="sys_perm_daemon">Background service</string>
+    <string name="sys_perm_overlay">Overlay permission</string>
+    <string name="sys_perm_a11y">Head-follow overlay</string>
+    <string name="sys_perm_write">System settings</string>
+    <string name="sys_perm_active">Active</string>
+    <string name="sys_perm_inactive">Inactive</string>
+    <string name="sys_perm_btn_grant">Check &amp; grant permissions</string>
+    <string name="sys_perm_btn_dev">Developer options</string>
+    <string name="sys_perm_dev_toast">Enable Developer options in About device first</string>
+    <string name="sys_perm_all_granted">All required permissions granted</string>
+    <string name="sys_diag_waiting">Waiting for diagnostic data…</string>
+
+    <!-- Dialogs -->
+    <string name="dlg_reboot_upd_title">Reboot to apply update?</string>
+    <string name="dlg_reboot_upd_body">Updated modules are installed and will take effect after reboot.</string>
+    <string name="dlg_reboot_ota_title">Reboot into new system?</string>
+    <string name="dlg_reboot_ota_body">Root has been preserved with a stock backup. All enhancements will self-heal automatically on first boot.</string>
+    <string name="dlg_reboot_kv_upd_st">Update status</string>
+    <string name="dlg_reboot_kv_upd_st_val">Verified and installed</string>
+    <string name="dlg_reboot_kv_upd_how">Activation</string>
+    <string name="dlg_reboot_kv_upd_how_val">Applies on reboot</string>
+    <string name="dlg_reboot_kv_ota_target">Target system</string>
+    <string name="dlg_reboot_kv_ota_target_val">Staged system update</string>
+    <string name="dlg_reboot_kv_ota_kmi">Kernel compatibility</string>
+    <string name="dlg_reboot_kv_ota_kmi_val">Verified</string>
+    <string name="dlg_reboot_kv_ota_bak">Stock boot backup</string>
+    <string name="dlg_reboot_kv_ota_bak_val">Saved</string>
+    <string name="dlg_reboot_confirm">Reboot now</string>
+    <string name="dlg_reboot_toast">Rebooting safely…</string>
+
+    <string name="dlg_selfupd_title">Install AuraHacks %1$s?</string>
+    <string name="dlg_selfupd_body">Packages will be SHA-256 verified before installation. The app will restart once finished.</string>
+    <string name="dlg_selfupd_kv_suite">Module suite</string>
+    <string name="dlg_selfupd_kv_app">Control app</string>
+    <string name="dlg_selfupd_kv_verify">Integrity check</string>
+    <string name="dlg_selfupd_kv_verify_val">Automatic SHA-256</string>
+    <string name="dlg_selfupd_confirm">Install now</string>
+
+    <!-- HUD Banner Toasts & AuraService Status -->
+    <string name="toast_hand_muted_title">Hand tracking muted</string>
+    <string name="toast_hand_muted_sub">Double-clap to resume · Pointer &amp; touchpad active</string>
+    <string name="toast_hand_resumed_title">Hand tracking resumed</string>
+    <string name="toast_hand_resumed_sub">Hand rays and pinch gestures active</string>
+    <string name="toast_walk_sleep_title">Vertical sleep lock</string>
+    <string name="toast_walk_sleep_sub">Lift Puck to wake pointer &amp; touchpad</string>
+    <string name="toast_walk_wake_title">Pointer awake</string>
+    <string name="toast_recenter_title">View recentered</string>
+    <string name="toast_hz_changed">Refresh rate: %1$s</string>
+    <string name="toast_hz_auto_full">Auto (60/72/90 Hz)</string>
+    <string name="toast_pad_ready">Touchpad overlay ready</string>
+
+    <!-- Touchpad Overlay View -->
+    <string name="pad_sleep_title">Vertical sleep lock</string>
+    <string name="pad_sleep_sub">Lift Puck to wake</string>
+    <string name="pad_state_roll_zoom">Wrist-roll zoom</string>
+    <string name="pad_state_force_held">Force-press · Release right click / twist zoom</string>
+    <string name="pad_state_scroll">Touch swipe</string>
+    <string name="pad_state_dragging">Dragging</string>
+    <string name="pad_state_trackpad">Touchpad</string>
+    <string name="pad_hint_v2_air">Swipe to scroll · Tap click · Press right-click</string>
+    <string name="pad_hint_v2_pad">Slide to move · 2-finger scroll · Press right-click</string>
+    <string name="pad_hint_legacy">Slide move · Tap click · Hold right-click</string>
+    <string name="pad_toggle_air_on">Pointer On</string>
+    <string name="pad_toggle_air_off">Pointer Off</string>
+    <string name="pad_hscroll">H-Scroll</string>
+    <string name="pad_vscroll">Scroll</string>
+
+    <!-- Viewport Bounds Overlay (debug) -->
+    <string name="bounds_edge_l">L</string>
+    <string name="bounds_edge_r">R</string>
+    <string name="bounds_edge_t">T</string>
+    <string name="bounds_edge_b">B</string>
+    <string name="bounds_edge_none">None</string>
+    <string name="bounds_info_fmt">Eye(1920×1200) | Clamp(%1$s %2$d×%3$d) | Cursor(%4$d,%5$d) | Edge:%6$s</string>
+
+    <!-- Service Telemetry & Update Progress -->
+    <string name="svc_gyro_uninit">Not initialized</string>
+    <string name="svc_gyro_missing">Gyroscope not found</string>
+    <string name="svc_batt_waiting">Waiting for battery telemetry…</string>
+    <string name="svc_batt_fmt">Battery %1$s%% (%2$s) · %3$dmA · USB %4$dmA · %5$.1f°C · Bypass %6$s (%7$s%%)</string>
+    <string name="svc_ota_no_daemon">✗ Background service disconnected; cannot preserve Root</string>
+    <string name="svc_ota_preparing">Extracting KernelSU boot and patching inactive slot…</string>
+    <string name="svc_ota_prep_ok">✓ Root preserved for slot %1$s%2$s</string>
+    <string name="svc_ota_prep_backup"> (backup: %1$s)</string>
+    <string name="svc_ota_prep_fail">✗ Failed to preserve Root: %1$s</string>
+    <string name="svc_dpin_no_daemon">Background service disconnected; cannot switch EDID</string>
+    <string name="svc_dpin_switching">Switching EDID profile — keep computer USB-C unplugged…</string>
+
+    <string name="svc_rel_checking">Connecting to GitHub to check latest release…</string>
+    <string name="svc_rel_parse_err">✗ Could not parse GitHub Release response</string>
+    <string name="svc_rel_found">New release %1$s available (installed v%2$s)</string>
+    <string name="svc_rel_latest">Already on latest release %1$s (v%2$s)</string>
+    <string name="svc_rel_fail">✗ Update check failed: %1$s</string>
+    <string name="svc_upd_need_check">✗ Check for updates first to locate release assets</string>
+    <string name="svc_upd_no_daemon">✗ Background service disconnected; cannot install update</string>
+    <string name="svc_upd_fetch_sums">Fetching SHA256SUMS.txt manifest…</string>
+    <string name="svc_upd_no_sums">Release is missing SHA256SUMS.txt; install blocked for safety</string>
+    <string name="svc_upd_empty_sums">SHA256SUMS.txt is empty or invalid</string>
+    <string name="svc_upd_missing_hash">SHA256SUMS.txt is missing hash for %1$s</string>
+    <string name="svc_upd_hash_mismatch">SHA-256 verification failed for %1$s</string>
+    <string name="svc_upd_unsafe_path">Update staging path failed safety check</string>
+    <string name="svc_upd_installing_daemon">SHA-256 verified · Installing via Root daemon…</string>
+    <string name="svc_upd_fail">✗ Update failed: %1$s</string>
+    <string name="svc_upd_https_only">HTTPS download URL required</string>
+    <string name="svc_upd_redirect_missing">Redirect missing Location header</string>
+    <string name="svc_upd_redirect_many">Too many HTTPS redirects</string>
+    <string name="svc_upd_resp_large">Response exceeds size limit</string>
+    <string name="svc_upd_file_large">File exceeds 64 MB safety limit</string>
+    <string name="svc_upd_dl_pct">Downloading %1$s (%2$d%%)…</string>
+    <string name="svc_upd_dl_kb">Downloading %1$s (%2$d KB)…</string>
+    <string name="svc_wm_cal_locked">Wired display locked to current monitor</string>
+    <string name="svc_wm_waiting_usb">Waiting for USB-C computer connection</string>
+    <string name="svc_wm_disabled">Off · Enable to control your computer cursor directly inside WiredMirror</string>
+    <string name="svc_wm_no_hidg">Waiting for USB-C computer connection (/dev/hidg0 not mounted)</string>
+    <string name="svc_wm_open_window">USB HID mounted · Mode: %1$s · Open the wired display window</string>
+    <string name="svc_wm_active">Active · %1$s · %2$s</string>
+    <string name="svc_wm_cal_rel">No calibration needed in relative mode</string>
+    <string name="svc_wm_cal_auto">Auto-detecting wired display area…</string>
+    <string name="svc_wm_cal_autolocked">Auto-locked [%1$s..%2$s]</string>
+    <string name="svc_wm_cal_manual">Manually locked [%1$s..%2$s]</string>
+    <string name="svc_wm_cal_allow">Allow USB accessory on host or aim at mirrored window</string>
+    <string name="svc_wm_cal_pending">Ready to auto-lock when aiming at mirrored window</string>
+
+    <string name="sys_bypass_sub">Stops charging the battery at the limit to reduce heat during extended use</string>
+    <string name="diag_boot_sha_fmt">\nBoot verify: stock %1$s -> patched %2$s</string>
+    <string name="diag_verify_sha_fmt">\nChecksum: stock %1$s -> patched %2$s</string>
+    <string name="diag_detail_fmt">\nDetails: %1$s</string>
+    <string name="diag_daemon_line">Daemon: aura_inputd (127.0.0.1:19837) · HID: /dev/hidg0 · Verify: SHA256SUMS.txt</string>
+    <string name="diag_batt_line">Battery telemetry: %1$s</string>
+    <string name="diag_ksu_line">KernelSU build: cd kernel_build &amp;&amp; ./build_ksu_boot.sh · Stop: ./stop_daemon.sh</string>
+</resources>

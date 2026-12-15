@@ -10,6 +10,7 @@ import android.os.Looper;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
@@ -24,10 +25,12 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Android XR Material 3 Spatial Dark floating overlay control sheet for:
- *  1. Global Adaptive Curvature (with accurate top-down concave preview & 0-150% slider)
- *  2. Per-Window Independent Overrides with real 40dp native App Icons (zero Task #)
- *  3. Window Text Sharpness (1.0x / 1.5x / 2.0x / 3.0x)
+ * Android XR Material 3 Spatial Dark floating overlay control sheet (v1.5) for:
+ *  1. Global Adaptive Curvature (top-down concave preview & 0-150% slider)
+ *  2. Window Text Sharpness (1.0x / 1.5x / 2.0x / 3.0x)
+ *  3. Per-Window Independent Overrides with real 40dp native App Icons (zero Task #)
+ *  4. Tactile top drag handle pill so the floating window can be moved anywhere out of center view
+ *     (double-tap handle to reset to default offset placement).
  */
 public final class CurvedPanelSheet {
 
@@ -38,8 +41,20 @@ public final class CurvedPanelSheet {
         void onCloseRequested();
     }
 
+    public interface DragHandler {
+        void onDragDelta(int dx, int dy);
+        void onDragEnd();
+        void onResetPosition();
+    }
+
+    private static final int OVERLAY_SURFACE = 0xEC141519;
+    private static final int OVERLAY_RIM = 0x1FFFFFFF;
+    private static final int HANDLE_IDLE = 0x3DFFFFFF;
+    private static final int HANDLE_ACTIVE = 0x80A8C7FA;
+
     private final Context ctx;
     private final Actions actions;
+    private DragHandler dragHandler;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Map<String, String> pmLabelCache = new HashMap<>();
 
@@ -74,13 +89,30 @@ public final class CurvedPanelSheet {
         this.curSupersample = Prefs.getFloat(ctx, Prefs.KEY_PANEL_SUPERSAMPLE, 2.0f);
     }
 
+    public void setDragHandler(DragHandler handler) {
+        this.dragHandler = handler;
+    }
+
     public View buildView() {
         rootCard = new LinearLayout(ctx);
         rootCard.setOrientation(LinearLayout.VERTICAL);
-        rootCard.setPadding(dp(20), dp(18), dp(20), dp(18));
-        rootCard.setBackground(XrTheme.roundedBg(ctx, 0xF016181E, XrTheme.SURFACE_RIM, XrTheme.R_DIALOG, 1f));
+        rootCard.setPadding(dp(20), dp(10), dp(20), dp(18));
+        rootCard.setBackground(XrTheme.roundedBg(ctx, OVERLAY_SURFACE, OVERLAY_RIM, XrTheme.R_DIALOG, 1f));
 
-        // --- Header (Zero jargon, zero emoji) ---
+        // --- Tactile Top Drag Handle Pill (40dp x 4dp) ---
+        LinearLayout handleBar = new LinearLayout(ctx);
+        handleBar.setOrientation(LinearLayout.VERTICAL);
+        handleBar.setGravity(Gravity.CENTER_HORIZONTAL);
+        handleBar.setPadding(0, dp(4), 0, dp(8));
+        handleBar.setContentDescription(ctx.getString(R.string.curved_sheet_drag_hint));
+
+        final View handlePill = new View(ctx);
+        handlePill.setBackground(XrTheme.roundedBg(ctx, HANDLE_IDLE, 0, XrTheme.R_PILL, 0f));
+        handleBar.addView(handlePill, new LinearLayout.LayoutParams(dp(40), dp(4)));
+        rootCard.addView(handleBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // --- Header (Zero jargon, zero emoji; title region also draggable) ---
         LinearLayout header = new LinearLayout(ctx);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -88,7 +120,7 @@ public final class CurvedPanelSheet {
         LinearLayout titleCol = new LinearLayout(ctx);
         titleCol.setOrientation(LinearLayout.VERTICAL);
         TextView title = new TextView(ctx);
-        title.setText("空间曲面与锐度");
+        title.setText(ctx.getString(R.string.curved_sheet_title));
         title.setTextColor(XrTheme.ON_SURFACE);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -97,22 +129,25 @@ public final class CurvedPanelSheet {
         header.addView(titleCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         statusChip = new XrWidgets.XrStatusChip(ctx);
-        statusChip.setState(XrWidgets.STATUS_OK, "实时生效");
+        statusChip.setState(XrWidgets.STATUS_OK, ctx.getString(R.string.common_live_active));
         LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         chipLp.rightMargin = dp(8);
         header.addView(statusChip, chipLp);
 
-        View btnRefresh = makeCircleIconBtn(R.drawable.ic_xr_refresh, "刷新窗口");
+        View btnRefresh = makeCircleIconBtn(R.drawable.ic_xr_refresh, ctx.getString(R.string.curved_refresh_windows));
         btnRefresh.setOnClickListener(v -> actions.onRefreshRequested());
-        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(dp(44), dp(44));
         rLp.rightMargin = dp(8);
         header.addView(btnRefresh, rLp);
 
-        View btnClose = makeCircleIconBtn(R.drawable.ic_xr_close, "关闭浮层");
+        View btnClose = makeCircleIconBtn(R.drawable.ic_xr_close, ctx.getString(R.string.common_close));
         btnClose.setOnClickListener(v -> actions.onCloseRequested());
-        header.addView(btnClose, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        header.addView(btnClose, new LinearLayout.LayoutParams(dp(44), dp(44)));
         rootCard.addView(header);
+
+        attachDragBehavior(handleBar, handlePill);
+        attachDragBehavior(titleCol, handlePill);
 
         // --- Scrollable body ---
         ScrollView scroll = new ScrollView(ctx);
@@ -129,7 +164,6 @@ public final class CurvedPanelSheet {
         LinearLayout secCurve = XrWidgets.makePrefCard(ctx);
         LinearLayout curveBlock = XrWidgets.makePrefBlock(ctx);
 
-        // Top-down concave diagram + label
         LinearLayout visRow = new LinearLayout(ctx);
         visRow.setOrientation(LinearLayout.HORIZONTAL);
         visRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -145,7 +179,7 @@ public final class CurvedPanelSheet {
         visInfo.addView(txtStrengthVal);
 
         TextView visSub = new TextView(ctx);
-        visSub.setText("俯视示意：窗口围绕视角自然弯曲");
+        visSub.setText(ctx.getString(R.string.curved_sheet_vis_desc));
         visSub.setTextColor(XrTheme.ON_SURFACE_VARIANT);
         visSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         visSub.setPadding(0, dp(2), 0, 0);
@@ -184,7 +218,12 @@ public final class CurvedPanelSheet {
 
         LinearLayout chipRow = new LinearLayout(ctx);
         chipRow.setOrientation(LinearLayout.HORIZONTAL);
-        String[] presetLabels = {"纯平面 0%", "柔和 50%", "等距 100%", "沉浸 135%"};
+        String[] presetLabels = {
+                ctx.getString(R.string.curved_preset_0),
+                ctx.getString(R.string.curved_preset_50),
+                ctx.getString(R.string.curved_preset_100),
+                ctx.getString(R.string.curved_preset_135)
+        };
         for (int i = 0; i < 4; i++) {
             final int val = presetStrengthVals[i];
             TextView chip = XrWidgets.makeChoiceChip(ctx, presetLabels[i]);
@@ -209,7 +248,12 @@ public final class CurvedPanelSheet {
         curveBlock.addView(chipRow, chlp);
 
         aspectBar = new XrWidgets.XrSegmentedBar(
-                ctx, new String[]{"仅超宽屏", "含 16:10", "全部窗口"},
+                ctx,
+                new String[]{
+                        ctx.getString(R.string.curved_aspect_uw),
+                        ctx.getString(R.string.curved_aspect_16_10),
+                        ctx.getString(R.string.curved_aspect_all)
+                },
                 PanelState.aspectBucket(curMinAspect), false);
         aspectBar.setOnSegmentSelectedListener((idx, label) -> {
             curMinAspect = aspectVals[idx];
@@ -229,7 +273,7 @@ public final class CurvedPanelSheet {
         ssHdr.setOrientation(LinearLayout.HORIZONTAL);
         ssHdr.setGravity(Gravity.CENTER_VERTICAL);
         TextView lblSs = new TextView(ctx);
-        lblSs.setText("窗口文字锐度");
+        lblSs.setText(ctx.getString(R.string.curved_sharpness_title));
         lblSs.setTextColor(XrTheme.ON_SURFACE);
         lblSs.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
         lblSs.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -246,7 +290,13 @@ public final class CurvedPanelSheet {
         ssBlock.addView(ssHdr, shlp);
 
         ssBar = new XrWidgets.XrSegmentedBar(
-                ctx, new String[]{"1.0× 省电", "1.5× 均衡", "2.0× 推荐", "3.0× 极致"},
+                ctx,
+                new String[]{
+                        ctx.getString(R.string.sharpness_10),
+                        ctx.getString(R.string.sharpness_15),
+                        ctx.getString(R.string.sharpness_20),
+                        ctx.getString(R.string.sharpness_30)
+                },
                 UiLabels.sharpnessBucket(curSupersample), false);
         ssBar.setOnSegmentSelectedListener((idx, label) -> {
             curSupersample = UiLabels.sharpnessFromBucket(idx);
@@ -268,7 +318,7 @@ public final class CurvedPanelSheet {
         taskHdrBox.setOrientation(LinearLayout.HORIZONTAL);
         taskHdrBox.setPadding(dp(20), dp(14), dp(20), dp(8));
         txtTasksHeader = new TextView(ctx);
-        txtTasksHeader.setText("单窗口独立设置");
+        txtTasksHeader.setText(ctx.getString(R.string.curved_sec_windows));
         txtTasksHeader.setTextColor(XrTheme.PRIMARY);
         txtTasksHeader.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         txtTasksHeader.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -289,6 +339,70 @@ public final class CurvedPanelSheet {
         return rootCard;
     }
 
+    private void attachDragBehavior(View target, View handlePill) {
+        final float[] lastRaw = new float[2];
+        final float[] downRaw = new float[2];
+        final boolean[] moved = new boolean[1];
+        final long[] lastTapMs = new long[1];
+        final float slop = XrTheme.dpf(ctx, 8f);
+
+        target.setOnHoverListener((v, ev) -> {
+            int act = ev.getActionMasked();
+            if (act == MotionEvent.ACTION_HOVER_ENTER) {
+                handlePill.setBackground(XrTheme.roundedBg(ctx, HANDLE_ACTIVE, 0, XrTheme.R_PILL, 0f));
+            } else if (act == MotionEvent.ACTION_HOVER_EXIT) {
+                handlePill.setBackground(XrTheme.roundedBg(ctx, HANDLE_IDLE, 0, XrTheme.R_PILL, 0f));
+            }
+            return false;
+        });
+
+        target.setOnTouchListener((v, ev) -> {
+            if (dragHandler == null) return false;
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    lastRaw[0] = downRaw[0] = ev.getRawX();
+                    lastRaw[1] = downRaw[1] = ev.getRawY();
+                    moved[0] = false;
+                    handlePill.setBackground(XrTheme.roundedBg(ctx, HANDLE_ACTIVE, 0, XrTheme.R_PILL, 0f));
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    float rx = ev.getRawX();
+                    float ry = ev.getRawY();
+                    if (!moved[0] && Math.hypot(rx - downRaw[0], ry - downRaw[1]) >= slop) {
+                        moved[0] = true;
+                    }
+                    if (moved[0]) {
+                        int dx = Math.round(rx - lastRaw[0]);
+                        int dy = Math.round(ry - lastRaw[1]);
+                        if (dx != 0 || dy != 0) {
+                            lastRaw[0] = rx;
+                            lastRaw[1] = ry;
+                            dragHandler.onDragDelta(dx, dy);
+                        }
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    handlePill.setBackground(XrTheme.roundedBg(ctx, HANDLE_IDLE, 0, XrTheme.R_PILL, 0f));
+                    if (moved[0]) {
+                        dragHandler.onDragEnd();
+                    } else if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
+                        long now = System.currentTimeMillis();
+                        if (now - lastTapMs[0] <= 340L) {
+                            lastTapMs[0] = 0L;
+                            dragHandler.onResetPosition();
+                        } else {
+                            lastTapMs[0] = now;
+                        }
+                    }
+                    return true;
+                default:
+                    return false;
+            }
+        });
+    }
+
     public void bindState(PanelState st) {
         if (rootCard == null || st == null) return;
         main.post(() -> {
@@ -301,9 +415,9 @@ public final class CurvedPanelSheet {
                 ssBar.setSelectedIndex(UiLabels.sharpnessBucket(curSupersample));
             }
             if (AuraService.isDaemonConnected) {
-                statusChip.setState(XrWidgets.STATUS_OK, "实时生效");
+                statusChip.setState(XrWidgets.STATUS_OK, ctx.getString(R.string.common_live_active));
             } else {
-                statusChip.setState(XrWidgets.STATUS_NEUTRAL, "等待连接");
+                statusChip.setState(XrWidgets.STATUS_NEUTRAL, ctx.getString(R.string.common_waiting_connection));
             }
             updateGlobalVisuals();
             rebuildTasksList(st);
@@ -311,8 +425,9 @@ public final class CurvedPanelSheet {
     }
 
     private void updateGlobalVisuals() {
+        Locale loc = LocaleHelper.getActiveLocale(ctx);
         if (txtStrengthVal != null) {
-            txtStrengthVal.setText(UiLabels.friendlyStrengthLabel(curStrength));
+            txtStrengthVal.setText(UiLabels.friendlyStrengthLabel(curStrength, loc));
         }
         if (diagramView != null) {
             diagramView.setStrengthPct(curStrength);
@@ -331,13 +446,13 @@ public final class CurvedPanelSheet {
         tasksContainer.removeAllViews();
 
         txtTasksHeader.setText(st.tasks.isEmpty()
-                ? "单窗口独立设置"
-                : ("单窗口独立设置 · " + st.tasks.size() + " 个窗口"));
+                ? ctx.getString(R.string.curved_sec_windows)
+                : ctx.getString(R.string.curved_sheet_windows_count, st.tasks.size()));
 
         Set<String> shownKeys = new HashSet<>();
         if (st.tasks.isEmpty()) {
             TextView empty = new TextView(ctx);
-            empty.setText("暂无运行中的空间窗口，点击右上角刷新重试");
+            empty.setText(ctx.getString(R.string.curved_sheet_windows_empty));
             empty.setTextColor(XrTheme.ON_SURFACE_VARIANT);
             empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
             empty.setPadding(dp(20), dp(8), dp(20), dp(16));
@@ -359,7 +474,7 @@ public final class CurvedPanelSheet {
             if (!headerAdded) {
                 XrWidgets.addInsetDivider(ctx, tasksContainer);
                 TextView sub = new TextView(ctx);
-                sub.setText("已保存的离线窗口规则");
+                sub.setText(ctx.getString(R.string.curved_sheet_offline_hdr));
                 sub.setTextColor(XrTheme.ON_SURFACE_MUTED);
                 sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
                 sub.setPadding(dp(20), dp(12), dp(20), dp(4));
@@ -371,6 +486,7 @@ public final class CurvedPanelSheet {
     }
 
     private View buildTaskRow(PanelState.TaskEntry task) {
+        Locale loc = LocaleHelper.getActiveLocale(ctx);
         LinearLayout wrap = new LinearLayout(ctx);
         wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setPadding(dp(20), dp(12), dp(20), dp(12));
@@ -379,7 +495,6 @@ public final class CurvedPanelSheet {
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
 
-        // Real 40dp x 40dp full-color native App Icon
         ImageView iconView = new ImageView(ctx);
         iconView.setImageDrawable(XrTheme.loadAppIcon(ctx, task.pkg));
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(40), dp(40));
@@ -389,7 +504,7 @@ public final class CurvedPanelSheet {
         LinearLayout textCol = new LinearLayout(ctx);
         textCol.setOrientation(LinearLayout.VERTICAL);
         TextView nameTv = new TextView(ctx);
-        nameTv.setText(UiLabels.friendlyAppName(task.pkg, resolvePmLabel(task.pkg)));
+        nameTv.setText(UiLabels.friendlyAppName(task.pkg, resolvePmLabel(task.pkg), loc));
         nameTv.setTextColor(XrTheme.ON_SURFACE);
         nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
         nameTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -398,7 +513,7 @@ public final class CurvedPanelSheet {
         textCol.addView(nameTv);
 
         TextView subTv = new TextView(ctx);
-        subTv.setText(UiLabels.windowResolutionSubtitle(task.width, task.height, task.visible));
+        subTv.setText(UiLabels.windowResolutionSubtitle(task.width, task.height, task.visible, loc));
         subTv.setTextColor(XrTheme.ON_SURFACE_VARIANT);
         subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         subTv.setSingleLine(true);
@@ -408,10 +523,16 @@ public final class CurvedPanelSheet {
 
         final String ruleKey = (task.pkg != null && !task.pkg.isEmpty()) ? task.pkg : ("task:" + task.taskId);
         int curMode = (task.overrideVal < 0) ? 0 : (task.overrideVal == 0 ? 1 : 2);
-        String customLabel = (task.overrideVal > 0) ? (task.overrideVal + "%") : "自定义";
+        String customLabel = (task.overrideVal > 0) ? (task.overrideVal + "%") : ctx.getString(R.string.common_custom);
 
         XrWidgets.XrSegmentedBar seg = new XrWidgets.XrSegmentedBar(
-                ctx, new String[]{"自动", "平面", customLabel}, curMode, true);
+                ctx,
+                new String[]{
+                        ctx.getString(R.string.common_auto),
+                        ctx.getString(R.string.tile_curved_flat),
+                        customLabel
+                },
+                curMode, true);
         seg.setOnSegmentSelectedListener((idx, label) -> {
             if (idx == 0) {
                 actions.onOverrideChanged(ruleKey, -1);
@@ -473,6 +594,7 @@ public final class CurvedPanelSheet {
     }
 
     private View buildSavedOfflineRow(String key, int val) {
+        Locale loc = LocaleHelper.getActiveLocale(ctx);
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -485,13 +607,14 @@ public final class CurvedPanelSheet {
         row.addView(iconView, ilp);
 
         TextView label = new TextView(ctx);
-        String name = UiLabels.friendlyAppName(key, resolvePmLabel(key));
-        label.setText(name + " · " + (val == 0 ? "强制平面" : (val + "%")));
+        String name = UiLabels.friendlyAppName(key, resolvePmLabel(key), loc);
+        String modeStr = (val == 0) ? ctx.getString(R.string.common_force_flat) : (val + "%");
+        label.setText(name + " · " + modeStr);
         label.setTextColor(XrTheme.ON_SURFACE_VARIANT);
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView clear = XrWidgets.makeButton(ctx, "恢复自动", 0, XrWidgets.BTN_SECONDARY, true);
+        TextView clear = XrWidgets.makeButton(ctx, ctx.getString(R.string.common_reset_auto), 0, XrWidgets.BTN_SECONDARY, true);
         clear.setOnClickListener(v -> actions.onOverrideChanged(key, -1));
         row.addView(clear);
         return row;
@@ -501,7 +624,7 @@ public final class CurvedPanelSheet {
         ImageView iv = new ImageView(ctx);
         iv.setContentDescription(contentDesc);
         iv.setScaleType(ImageView.ScaleType.CENTER);
-        Drawable d = XrTheme.tintedIcon(ctx, iconRes, XrTheme.ON_SURFACE, 18);
+        Drawable d = XrTheme.tintedIcon(ctx, iconRes, XrTheme.ON_SURFACE, 20);
         iv.setImageDrawable(d);
         iv.setBackground(XrTheme.interactiveBg(ctx, XrTheme.SURFACE_HIGH, XrTheme.SURFACE_HIGHEST,
                 0, XrTheme.GAZE_HALO, XrTheme.R_PILL, 0f));

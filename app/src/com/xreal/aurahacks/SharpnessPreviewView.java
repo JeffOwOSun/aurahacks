@@ -37,13 +37,13 @@ public final class SharpnessPreviewView extends LinearLayout {
         specimenBox.setPadding(XrTheme.dp(ctx, 14), XrTheme.dp(ctx, 12), XrTheme.dp(ctx, 14), XrTheme.dp(ctx, 12));
 
         TextView tagTv = new TextView(ctx);
-        tagTv.setText("放大细节预览");
+        tagTv.setText(ctx.getString(R.string.sharpness_preview_tag));
         tagTv.setTextColor(XrTheme.ON_SURFACE_MUTED);
         tagTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         specimenBox.addView(tagTv);
 
         sampleBigTv = new TextView(ctx);
-        sampleBigTv.setText("Aa 清晰字迹");
+        sampleBigTv.setText(ctx.getString(R.string.sharpness_preview_sample));
         sampleBigTv.setTextColor(XrTheme.ON_SURFACE);
         sampleBigTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
         sampleBigTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -70,7 +70,7 @@ public final class SharpnessPreviewView extends LinearLayout {
         impacts.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView lbl1 = new TextView(ctx);
-        lbl1.setText("画面变化");
+        lbl1.setText(ctx.getString(R.string.sharpness_lbl_visual));
         lbl1.setTextColor(XrTheme.ON_SURFACE_MUTED);
         lbl1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         lbl1.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -83,7 +83,7 @@ public final class SharpnessPreviewView extends LinearLayout {
         impacts.addView(visualImpactTv);
 
         TextView lbl2 = new TextView(ctx);
-        lbl2.setText("功耗与帧率");
+        lbl2.setText(ctx.getString(R.string.sharpness_lbl_power));
         lbl2.setTextColor(XrTheme.ON_SURFACE_MUTED);
         lbl2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         lbl2.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -101,8 +101,9 @@ public final class SharpnessPreviewView extends LinearLayout {
 
     public void setSupersample(float ss) {
         int bucket = UiLabels.sharpnessBucket(ss);
-        visualImpactTv.setText(UiLabels.sharpnessVisualImpact(ss));
-        powerImpactTv.setText(UiLabels.sharpnessPowerImpact(ss));
+        java.util.Locale loc = LocaleHelper.getActiveLocale(getContext());
+        visualImpactTv.setText(UiLabels.sharpnessVisualImpact(ss, loc));
+        powerImpactTv.setText(UiLabels.sharpnessPowerImpact(ss, loc));
 
         if (bucket == 0) {
             float r = Math.max(1f, XrTheme.dpf(getContext(), 1.15f));
