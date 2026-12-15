@@ -809,6 +809,18 @@ static const HookSpec kHookSpecs[SF_PIC_NUM_ENTRIES] = {
         "_ZN2ix6moohan5sysui16ReformController20UpdateCursorPositionERKNSt3__18optionalIN3imp13GenericRayHitIfEEEE",
         HM_BL_UNIQUE,
         "_ZNK3imp4Node19LocalFromWorldPointERKN8filament4math7details5TVec3IfEE"
+    },
+    {
+        SF_HOOK_VKB_LAYOUT,
+        "_ZN2ix6moohan5sysui15VkbLayoutHelper23ApplyHeadRelativeLayoutERKN7android3gui11NodeUpdates22TransformUpdateRequestERKN8filament4math7details5TVec3IfEEN3imp10NodeHandleE",
+        HM_BL_UNIQUE,
+        "_ZN2ix6moohan5sysui15VkbLayoutHelper22ApplyUserOffsetIfValidERN3imp9TransformIfffEERKS5_RKNS3_15ComponentHandleINS1_18NodeDistanceScalerEEE"
+    },
+    {
+        SF_HOOK_REFORM_UPDATE,
+        "_ZN12spaceflinger13ReformHandler6UpdateERKN3imp9FrameTimeE",
+        HM_BL_UNIQUE,
+        "_ZN12spaceflinger13ReformHandler34MaybeUpdatePositionFromWallPinningERKN3imp9FrameTimeE"
     }
 };
 
@@ -1222,6 +1234,46 @@ static bool verify_abi_curved(const ElfCtx *e, int *out_passed,
         passed++;
     }
 
+    /* C9. HOOK_REFORM_UPDATE + FollowMode ABI: SetOptions x20=opts, ReformOptions+0x50 -> ReformHandler+0x200, Update x19=this & FollowMode handle +0x88/+0x90 */
+    if (!fn_code_range(e, "_ZN12spaceflinger13ReformHandler10SetOptionsERKN7android3gui11NodeUpdates13ReformOptionsE",
+                       &code, &sz, err, err_cap, "ReformHandler_FollowMode")) return false;
+    {
+        bool has_x20_opts = scan_prologue_mov_x_from_x(code, sz, 20u, 1u);
+        bool wr_200 = has_store_at_reg_off(code, sz, 19u, 0x200);
+        bool rd_200 = has_load_at_reg_off(code, sz, 19u, 0x200);
+        bool rd_opt_50 = false;
+        for (uint64_t off = 0; off + 4u <= sz; off += 4u) {
+            uint32_t insn = patcher_rd32le(code + off);
+            /* Normal ldr w/x [x<rn>, #0x50] OR pre-indexed ldr w [x<rn>, #0x50]! */
+            uint32_t rn = (insn >> 5) & 31u;
+            if (rn == 31u || rn == 19u) continue;
+            if ((insn & 0xFFC00000u) == 0xB9400000u && (((insn >> 10) & 0xFFFu) * 4u) == 0x50u) {
+                rd_opt_50 = true;
+                break;
+            }
+            if ((insn & 0xFFE00C00u) == 0xB8400C00u && sign_ext9((insn >> 12) & 0x1FFu) == 0x50) {
+                rd_opt_50 = true;
+                break;
+            }
+        }
+        if (!has_x20_opts || !wr_200 || !rd_200 || !rd_opt_50) {
+            set_err(err, err_cap, "abi[ReformHandler_FollowMode]: failed (x20=%d wr200=%d rd200=%d opt50=%d)",
+                    has_x20_opts, wr_200, rd_200, rd_opt_50);
+            return false;
+        }
+        if (!fn_code_range(e, "_ZN12spaceflinger13ReformHandler6UpdateERKN3imp9FrameTimeE",
+                           &code, &sz, err, err_cap, "ReformHandler_FollowMode")) return false;
+        bool upd_x19 = scan_prologue_mov_x_from_x(code, sz, 19u, 0u);
+        bool upd_88  = has_load_at_reg_off(code, sz, 19u, 0x88);
+        bool upd_90  = has_load_at_reg_off(code, sz, 19u, 0x90);
+        if (!upd_x19 || !upd_88 || !upd_90) {
+            set_err(err, err_cap, "abi[ReformHandler_FollowMode]: ReformHandler::Update failed (x19=%d off88=%d off90=%d)",
+                    upd_x19, upd_88, upd_90);
+            return false;
+        }
+        passed++;
+    }
+
     if (out_passed) *out_passed = passed;
     return true;
 }
@@ -1307,6 +1359,35 @@ static bool verify_abi_input(const ElfCtx *e, int *out_passed,
         }
         if (!found) {
             set_err(err, err_cap, "abi[WM_HOVER_sp10]: stp x0, x1, [sp, #0x10] missing");
+            return false;
+        }
+        passed++;
+    }
+
+    /* I5. HOOK_VKB_LAYOUT ABI: imp::Transform<float> (+0x00 translation, +0x08 z, +0x0c rotation) in ApplyUserOffsetIfValid */
+    if (!fn_code_range(e, "_ZN2ix6moohan5sysui15VkbLayoutHelper22ApplyUserOffsetIfValidERN3imp9TransformIfffEERKS5_RKNS3_15ComponentHandleINS1_18NodeDistanceScalerEEE",
+                       &code, &sz, err, err_cap, "VkbLayoutHelper_Transform")) return false;
+    {
+        int trs_reg = find_prologue_saved_reg_for_x(code, sz, 1u);
+        bool rd_00 = has_load_at_reg_off(code, sz, 1u, 0x00) ||
+                     (trs_reg >= 0 && has_load_at_reg_off(code, sz, (uint32_t)trs_reg, 0x00));
+        bool rd_08 = has_load_at_reg_off(code, sz, 1u, 0x08) ||
+                     (trs_reg >= 0 && has_load_at_reg_off(code, sz, (uint32_t)trs_reg, 0x08));
+        bool has_rot_0c = false;
+        for (uint64_t off = 0; off + 4u <= sz; off += 4u) {
+            uint32_t insn = patcher_rd32le(code + off);
+            /* add x<rd>, x1/x<trs>, #0xc */
+            if ((insn & 0xFFC00000u) == 0x91000000u && ((insn >> 10) & 0xFFFu) == 0x0cu) {
+                uint32_t rn = (insn >> 5) & 31u;
+                if (rn == 1u || (trs_reg >= 0 && rn == (uint32_t)trs_reg)) {
+                    has_rot_0c = true;
+                    break;
+                }
+            }
+        }
+        if (!rd_00 || !rd_08 || !has_rot_0c) {
+            set_err(err, err_cap, "abi[VkbLayoutHelper_Transform]: failed (rd00=%d rd08=%d rot0c=%d)",
+                    rd_00, rd_08, has_rot_0c);
             return false;
         }
         passed++;
@@ -1588,6 +1669,7 @@ int cmd_sf(int argc, char **argv) {
     }
     if (hdr.bss_delta < 0x1000u || (hdr.bss_delta & 0xFFFu) != 0 ||
         hdr.cave_alloc_size < hooks_len || (hdr.cave_alloc_size & 0xFFFu) != 0 ||
+        hdr.cave_alloc_size > 0x100000u ||
         hdr.blob_size != hooks_len ||
         hdr.num_tramps != SF_PIC_NUM_TRAMPS ||
         hdr.num_entries != SF_PIC_NUM_ENTRIES ||

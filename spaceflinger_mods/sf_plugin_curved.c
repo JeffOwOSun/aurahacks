@@ -1,17 +1,18 @@
 /*
  * AuraHacks SpaceFlinger Plugin: aura-curved-panels (sf_plugin_curved.c)
  *
- * Feature 3 — Adaptive Curved Panels, 2x-4K Precomposition Supersampling &
- * Native Curved Resize Handles (Hooks 1..4 & 13..17):
+ * Feature 3 — Adaptive Curved Panels, 2x-4K Precomposition Supersampling,
+ * Native Curved Resize Handles & Body-Anchored Follow Mode (Hooks 1..4, 13..17, 19):
  *   Hook 1  (PrecompositedPanelController::Update): 1.0x..3.0x supersampling (clamped 4096x4096)
  *   Hook 2  (PanelRenderer::UpdateMesh(int)):       100-seg adaptive cylindrical mesh
  *   Hook 3  (PanelCollider::HasIntersection):       exact curved raycast collider (1/R_world)
  *   Hook 4  (PanelRenderer::Update):                live hot-reload & movement/resize adaptation
  *   Hook 13 (HighlightVisual::Update):              curved resize-frame radius sync
  *   Hook 14 (ReformController::Update):             active-window highlight curvature sync
- *   Hook 15 (ReformHandler::SetOptions):            preserve curved radius across layout/focus
+ *   Hook 15 (ReformHandler::SetOptions):            preserve curved radius & capture ReformOptions
  *   Hook 16 (ReformController::GetCurrentRenderState): cylindrical arc-length corner hit-test unwrap
  *   Hook 17 (ReformController::UpdateCursorPosition):  cylindrical arc-length hover glow unwrap
+ *   Hook 19 (ReformHandler::Update):                live per-task Body-Anchored Follow / MiniMode
  *
  * Strictly zero dependencies on sf_plugin_input.c; only uses sf_core.h and
  * SF_PLUGIN_CURVED / SF_PLUGIN_ALL trampolines.
@@ -107,6 +108,42 @@ static uint32_t g_panel_evict_cursor;
 /* Hook 13..17 curved resize handle diagnostic bitmask (one-shot per source/reason) */
 static uint32_t g_hl_diag_mask;
 
+#ifndef SF_LEGACY_FIXED_VA
+#define MAX_FOLLOW_RULES   8
+#define MAX_REFORM_SLOTS   16
+#define REFORM_OPTS_BYTES  0x98
+#define FOLLOW_POLL_MS     250ULL
+
+typedef struct {
+    int32_t task_id;
+    uint8_t mode; /* 0=off, 1=Follow (AdjustMode), 2=Body-Anchored MiniMode */
+    uint8_t pad[3];
+} FollowRule;
+
+typedef struct {
+    void *rh;
+    uint64_t last_seen_ms;
+    uint32_t entity_id;
+    int32_t task_id;
+    uint8_t saved_opts[REFORM_OPTS_BYTES];
+    uint8_t valid;
+    uint8_t has_opts;
+    uint8_t applied_follow;
+    uint8_t pad;
+} ReformFollowSlot;
+
+/* Per-task Body-Anchored Follow Mode .bss state (Hooks 15 & 19) */
+static FollowRule g_follow_rules[MAX_FOLLOW_RULES];
+static int32_t g_follow_rule_count;
+static uint64_t g_follow_poll_ms;
+static uint8_t g_follow_polled;
+static uint8_t g_in_follow_apply;
+static uint8_t g_follow_globals_ready;
+static uint8_t g_follow_logged;
+static uint64_t g_follow_globals_buf[16]; /* 128 B (>= 0x70 B FollowMode::Globals) */
+static ReformFollowSlot g_reform_slots[MAX_REFORM_SLOTS];
+#endif /* !SF_LEGACY_FIXED_VA */
+
 /* External trampolines exclusive to SF_PLUGIN_CURVED */
 extern void plt_create_split_panel_mesh(void *factory, const SplitPanelMeshConfig *cfg);
 extern void plt_create_panel(void *factory, const CreateQuadSettings *settings,
@@ -130,6 +167,15 @@ extern void *plt_get_cqc_pool(void *comp_mgr);
 extern void *plt_pool_add(void *pool, NodeHandle nh);
 extern void plt_pool_remove(void *pool, uint32_t entity);
 extern CompHandle32 plt_setup_box_collider(void *comp_mgr, const CompHandle32 *handle, const Box6f *box);
+#ifndef SF_LEGACY_FIXED_VA
+extern void plt_reform_wall_pinning(void *rh, const void *ft);
+extern void plt_reform_set_options(void *rh, const void *opts);
+extern void plt_registry_get_follow_globals(void); /* indirect x8 return: StatusOr<ref<FollowMode::Globals>> */
+extern void fn_follow_create_globals(void);        /* indirect x8 return: 0x70-byte FollowMode::Globals */
+extern void *plt_get_follow_mode_pool(void *comp_mgr);
+extern void plt_follow_mode_setup(void *fm_comp, const void *globals);
+extern void plt_pool_post_setup(void *pool, void *comp, int is_active);
+#endif
 
 static void parse_overrides_str(const char *s) {
     if (!s || !s[0]) return;
@@ -944,10 +990,281 @@ static void aurahacks_rc_update_impl(void *hv, int state, void *rc) {
     plt_highlight_set_highlight_state(hv, state);
 }
 
+#ifndef SF_LEGACY_FIXED_VA
+/* ============================================================================
+ * Per-Task Body-Anchored Follow / MiniMode Engine (Hooks 15 & 19)
+ * ============================================================================ */
+
+static void parse_follow_tasks_str(const char *s) {
+    g_follow_rule_count = 0;
+    if (!s || !s[0]) return;
+    int i = 0;
+    while (s[i] != '\0') {
+        while (s[i] == ',' || s[i] == ';' || s[i] == ' ') ++i;
+        if (s[i] == '\0') break;
+
+        int32_t tid = 0;
+        int has_tid = 0;
+        while (s[i] >= '0' && s[i] <= '9') {
+            tid = tid * 10 + (int32_t)(s[i] - '0');
+            has_tid = 1;
+            ++i;
+        }
+        if (!has_tid || (s[i] != ':' && s[i] != '=')) {
+            while (s[i] != '\0' && s[i] != ',' && s[i] != ';') ++i;
+            continue;
+        }
+        ++i;
+
+        uint32_t mode = 0;
+        int has_mode = 0;
+        while (s[i] >= '0' && s[i] <= '9') {
+            mode = mode * 10u + (uint32_t)(s[i] - '0');
+            has_mode = 1;
+            ++i;
+        }
+        if (has_mode && tid > 0 && mode <= 2u) {
+            int updated = 0;
+            for (int k = 0; k < g_follow_rule_count; ++k) {
+                if (g_follow_rules[k].task_id == tid) {
+                    g_follow_rules[k].mode = (uint8_t)mode;
+                    updated = 1;
+                    break;
+                }
+            }
+            if (!updated && mode > 0u && g_follow_rule_count < MAX_FOLLOW_RULES) {
+                g_follow_rules[g_follow_rule_count].task_id = tid;
+                g_follow_rules[g_follow_rule_count].mode = (uint8_t)mode;
+                g_follow_rule_count++;
+            }
+        }
+        while (s[i] != '\0' && s[i] != ',' && s[i] != ';') ++i;
+    }
+}
+
+static void refresh_follow_rules(uint64_t now_ms) {
+    if (g_follow_polled && now_ms > 0 && (now_ms - g_follow_poll_ms) < FOLLOW_POLL_MS) {
+        return;
+    }
+    g_follow_poll_ms = now_ms ? now_ms : 1ULL;
+    g_follow_polled = 1u;
+
+    char buf[96];
+    int n = plt_property_get("debug.aurahacks.follow_tasks", buf);
+    if (n <= 0 || buf[0] == '\0') {
+        g_follow_rule_count = 0;
+        return;
+    }
+    parse_follow_tasks_str(buf);
+}
+
+static uint8_t lookup_desired_follow(int32_t task_id) {
+    if (task_id <= 0) return 0u;
+    for (int i = 0; i < g_follow_rule_count; ++i) {
+        if (g_follow_rules[i].task_id == task_id) {
+            return g_follow_rules[i].mode;
+        }
+    }
+    return 0u;
+}
+
+static ReformFollowSlot *find_or_alloc_reform_slot(void *rh, uint32_t entity_id, uint64_t now_ms) {
+    if (!rh) return 0;
+    for (int i = 0; i < MAX_REFORM_SLOTS; ++i) {
+        if (g_reform_slots[i].valid && g_reform_slots[i].rh == rh) {
+            if (g_reform_slots[i].entity_id != entity_id) {
+                g_reform_slots[i].entity_id = entity_id;
+                g_reform_slots[i].task_id = TASK_ID_UNKNOWN;
+                g_reform_slots[i].has_opts = 0u;
+                g_reform_slots[i].applied_follow = 0u;
+            }
+            g_reform_slots[i].last_seen_ms = now_ms;
+            return &g_reform_slots[i];
+        }
+    }
+    int victim = -1;
+    uint64_t oldest_ms = ~0ULL;
+    for (int i = 0; i < MAX_REFORM_SLOTS; ++i) {
+        if (!g_reform_slots[i].valid) {
+            victim = i;
+            break;
+        }
+        if (g_reform_slots[i].last_seen_ms < oldest_ms) {
+            oldest_ms = g_reform_slots[i].last_seen_ms;
+            victim = i;
+        }
+    }
+    if (victim < 0) victim = 0;
+    ReformFollowSlot *slot = &g_reform_slots[victim];
+    slot->rh = rh;
+    slot->entity_id = entity_id;
+    slot->task_id = TASK_ID_UNKNOWN;
+    slot->last_seen_ms = now_ms;
+    slot->valid = 1u;
+    slot->has_opts = 0u;
+    slot->applied_follow = 0u;
+    return slot;
+}
+
+/*
+ * Crash-proof FollowMode component attachment:
+ *   1. If ReformHandler already holds a FollowMode ComponentHandle ([rh+0x90] != NULL), reuse it.
+ *   2. Otherwise resolve FollowMode::Globals from imp::Registry (if registered by boot flag), or
+ *      lazily synthesize a persistent 112-byte Globals struct via FollowMode::CreateGlobals(View&).
+ *   3. Attach FollowMode via ComponentPool::Add + Setup + PostSetup and populate [rh+0x80..0x9b]
+ *      identically to ReformHandler::SetOptions, bypassing both the stock CachedBoolFlag gate and
+ *      the fatal absl::StatusOr::Crash() when Globals is unregistered.
+ */
+static int ensure_follow_mode_attached(void *rh) {
+    if (!rh) return 0;
+    if (*(void *const *)((const uint8_t *)rh + 0x90) != 0) {
+        return 1;
+    }
+
+    NodeHandle rh_nh = *(const NodeHandle *)rh;
+    if (!rh_nh.node_impl || !plt_node_is_valid(&rh_nh)) {
+        return 0;
+    }
+    void *base_view = *(void *const *)rh_nh.node_impl;
+    if (!base_view) return 0;
+    g_cached_base_view = base_view;
+    void *const *bv_vt = *(void *const *const *)base_view;
+    if (!bv_vt) return 0;
+
+    const void *globals_ptr = 0;
+    typedef void *(*GetRegFn)(void *);
+    GetRegFn get_reg = (GetRegFn)bv_vt[0xf0 / 8];
+    if (get_reg) {
+        void *reg = get_reg(base_view);
+        if (reg) {
+            StatusOrPtr sr;
+            sr.status = 0;
+            sr.ptr = 0;
+            __asm__ volatile(
+                "mov x8, %0\n"
+                "mov x0, %1\n"
+                "bl plt_registry_get_follow_globals\n"
+                :
+                : "r"(&sr), "r"(reg)
+                : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+                  "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x30",
+                  "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "memory"
+            );
+            if (sr.status == 1ULL && sr.ptr != 0) {
+                globals_ptr = sr.ptr;
+            } else if ((sr.status & 1ULL) == 0ULL && sr.status != 0ULL) {
+                plt_status_unref((void *)sr.status);
+            }
+        }
+    }
+
+    if (!globals_ptr) {
+        if (!g_follow_globals_ready) {
+            for (int i = 0; i < 16; ++i) g_follow_globals_buf[i] = 0ULL;
+            __asm__ volatile(
+                "mov x8, %0\n"
+                "mov x0, %1\n"
+                "bl fn_follow_create_globals\n"
+                :
+                : "r"(g_follow_globals_buf), "r"(base_view)
+                : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+                  "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x30",
+                  "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "memory"
+            );
+            g_follow_globals_ready = 1u;
+            plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                          "follow_mode: created FollowMode::Globals via CreateGlobals");
+        }
+        globals_ptr = (const void *)g_follow_globals_buf;
+    }
+
+    typedef void *(*GetCompMgrFn)(void *);
+    GetCompMgrFn get_cm = (GetCompMgrFn)bv_vt[0x58 / 8];
+    if (!get_cm) return 0;
+    void *comp_mgr = get_cm(base_view);
+    if (!comp_mgr) return 0;
+
+    void *fm_pool = plt_get_follow_mode_pool(comp_mgr);
+    if (!fm_pool) return 0;
+
+    plt_pool_remove(fm_pool, (uint32_t)rh_nh.entity);
+    void *fm_comp = plt_pool_add(fm_pool, rh_nh);
+    if (!fm_comp) return 0;
+
+    plt_follow_mode_setup(fm_comp, globals_ptr);
+    plt_pool_post_setup(fm_pool, fm_comp, 1);
+
+    uint8_t *rh_b = (uint8_t *)rh;
+    *(uint32_t *)(rh_b + 0x80) = *(const uint32_t *)fm_comp;
+    *(uint32_t *)(rh_b + 0x84) = 0u;
+    *(void **)(rh_b + 0x88) = *(void *const *)((const uint8_t *)fm_comp + 0x18);
+    *(void **)(rh_b + 0x90) = fm_comp;
+    *(uint32_t *)(rh_b + 0x98) = *(const uint32_t *)((const uint8_t *)fm_comp + 0x10);
+    return 1;
+}
+
+static void detach_follow_mode_component(void *rh) {
+    if (!rh) return;
+    NodeHandle rh_nh = *(const NodeHandle *)rh;
+    if (!rh_nh.node_impl || !plt_node_is_valid(&rh_nh)) return;
+    void *base_view = *(void *const *)rh_nh.node_impl;
+    if (!base_view) return;
+    void *const *bv_vt = *(void *const *const *)base_view;
+    if (!bv_vt) return;
+    typedef void *(*GetCompMgrFn)(void *);
+    GetCompMgrFn get_cm = (GetCompMgrFn)bv_vt[0x58 / 8];
+    if (!get_cm) return;
+    void *comp_mgr = get_cm(base_view);
+    if (!comp_mgr) return;
+    void *fm_pool = plt_get_follow_mode_pool(comp_mgr);
+    if (!fm_pool) return;
+    plt_pool_remove(fm_pool, (uint32_t)rh_nh.entity);
+}
+
+static void apply_follow_to_slot(ReformFollowSlot *slot, uint8_t desired_mode) {
+    if (!slot || !slot->rh || !slot->has_opts || g_in_follow_apply) {
+        return;
+    }
+    if (desired_mode > 0u && !ensure_follow_mode_attached(slot->rh)) {
+        return;
+    }
+
+    uint64_t opts_u64[(REFORM_OPTS_BYTES + 7) / 8];
+    uint8_t *opts_copy = (uint8_t *)opts_u64;
+    for (int i = 0; i < REFORM_OPTS_BYTES; ++i) {
+        opts_copy[i] = slot->saved_opts[i];
+    }
+    *(uint32_t *)(opts_copy + 0x50) = (uint32_t)desired_mode;
+    if (desired_mode > 0u) {
+        /* Preserve comfortable viewing distance for AdjustMode when stock ReformOptions had 0.0m */
+        float cur_dist = *(const float *)(opts_copy + 0x54);
+        if (!(cur_dist >= 0.45f && cur_dist <= 5.0f)) {
+            NodeHandle rh_nh = *(const NodeHandle *)slot->rh;
+            *(float *)(opts_copy + 0x54) = compute_view_distance(&rh_nh);
+        }
+    }
+
+    uint8_t prev = slot->applied_follow;
+    g_in_follow_apply = 1u;
+    plt_reform_set_options(slot->rh, opts_copy);
+    g_in_follow_apply = 0u;
+
+    if (desired_mode == 0u) {
+        detach_follow_mode_component(slot->rh);
+    }
+    slot->applied_follow = desired_mode;
+    plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                  "follow_mode: task=%d mode=%u->%u",
+                  slot->task_id, (unsigned)prev, (unsigned)desired_mode);
+}
+#endif /* !SF_LEGACY_FIXED_VA */
+
 /* HOOK 15: ReformHandler::SetOptions
  * Replaces `bl HighlightVisual::SetCurvatureRadiusMeters(float)@plt`
- * (`x0=HighlightVisual* hv`, `s0=options.curvature_radius_meters`, `x19=ReformHandler* this`). */
-static void aurahacks_set_options_curve_impl(void *hv, float requested_r, void *rh)
+ * (`x0=HighlightVisual* hv`, `s0=options.curvature_radius_meters`,
+ *  `x19=ReformHandler* this`, `x20=const ReformOptions* opts`). */
+static void aurahacks_set_options_curve_impl(void *hv, float requested_r, void *rh,
+                                             const uint8_t *opts)
     __attribute__((used, noinline));
 
 __attribute__((section(".text.entry_set_options"), naked, used))
@@ -955,11 +1272,38 @@ void aurahacks_set_options_curve_hook(void) {
     __asm__ volatile(
         "bti c\n"
         "mov x1, x19\n"
+        "mov x2, x20\n"
         "b aurahacks_set_options_curve_impl\n"
     );
 }
 
-static void aurahacks_set_options_curve_impl(void *hv, float requested_r, void *rh) {
+static void aurahacks_set_options_curve_impl(void *hv, float requested_r, void *rh,
+                                             const uint8_t *opts) {
+#ifndef SF_LEGACY_FIXED_VA
+    if (rh && opts) {
+        NodeHandle rh_nh = *(const NodeHandle *)rh;
+        cache_base_view_from_node(&rh_nh);
+        uint64_t now_ms = now_monotonic_ms();
+        uint32_t eid = (uint32_t)rh_nh.entity;
+        ReformFollowSlot *slot = find_or_alloc_reform_slot(rh, eid, now_ms);
+        if (slot) {
+            if (slot->task_id <= 0 && rh_nh.node_impl) {
+                slot->task_id = resolve_task_id(&rh_nh);
+            }
+            uint8_t cur_mode = (uint8_t)((*(const uint32_t *)(opts + 0x50)) & 3u);
+            if (!g_in_follow_apply) {
+                for (int i = 0; i < REFORM_OPTS_BYTES; ++i) {
+                    slot->saved_opts[i] = opts[i];
+                }
+                slot->has_opts = 1u;
+            }
+            slot->applied_follow = cur_mode;
+        }
+    }
+#else
+    (void)opts;
+#endif
+
     if (!hv) {
         return;
     }
@@ -1045,3 +1389,50 @@ static vec3f aurahacks_rc_unwrap_local_point_impl(const NodeHandle *rc_nh, const
     }
     return local_pt;
 }
+
+#ifndef SF_LEGACY_FIXED_VA
+/* HOOK 19: ReformHandler::Update(const imp::FrameTime&)
+ * Replaces unique `bl ReformHandler::MaybeUpdatePositionFromWallPinning@plt`
+ * at the very top of ReformHandler::Update (before FollowMode::MaybeComputeNewState runs).
+ * Polls `debug.aurahacks.follow_tasks` every 250ms and applies Follow / MiniMode live! */
+__attribute__((section(".text.entry_reform_update"), used))
+void aurahacks_reform_update_hook(void *rh, const void *frame_time) {
+    plt_reform_wall_pinning(rh, frame_time);
+    if (!rh || g_in_follow_apply) {
+        return;
+    }
+
+    NodeHandle rh_nh = *(const NodeHandle *)rh;
+    if (!rh_nh.node_impl || !plt_node_is_valid(&rh_nh)) {
+        return;
+    }
+    cache_base_view_from_node(&rh_nh);
+
+    uint64_t now_ms = now_monotonic_ms();
+    refresh_follow_rules(now_ms);
+
+    if (!g_follow_logged) {
+        g_follow_logged = 1u;
+        plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                      "follow_mode v4.0 hook active (rules=%d)", g_follow_rule_count);
+    }
+
+    uint32_t eid = (uint32_t)rh_nh.entity;
+    ReformFollowSlot *slot = find_or_alloc_reform_slot(rh, eid, now_ms);
+    if (!slot || !slot->has_opts) {
+        return;
+    }
+    if (slot->task_id <= 0) {
+        slot->task_id = resolve_task_id(&rh_nh);
+    }
+    if (slot->task_id <= 0) {
+        return;
+    }
+
+    uint8_t desired = lookup_desired_follow(slot->task_id);
+    int needs_attach = (desired > 0u && *(void *const *)((const uint8_t *)rh + 0x90) == 0);
+    if (desired != slot->applied_follow || needs_attach) {
+        apply_follow_to_slot(slot, desired);
+    }
+}
+#endif /* !SF_LEGACY_FIXED_VA */

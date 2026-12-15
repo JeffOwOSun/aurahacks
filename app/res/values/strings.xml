@@ -521,4 +521,29 @@
     <string name="diag_daemon_line">Daemon: aura_inputd (127.0.0.1:19837) · HID: /dev/hidg0 · Verify: SHA256SUMS.txt</string>
     <string name="diag_batt_line">Battery telemetry: %1$s</string>
     <string name="diag_ksu_line">KernelSU build: cd kernel_build &amp;&amp; ./build_ksu_boot.sh · Stop: ./stop_daemon.sh</string>
+
+    <!-- Virtual Keyboard & Swype (PR #24) -->
+    <string name="vkb_sec_title">Virtual keyboard &amp; Swype</string>
+    <string name="vkb_boost_title">Boost keyboard size &amp; height</string>
+    <string name="vkb_boost_sub">Enlarges, elevates, and brings the keyboard closer without shrinking up close</string>
+    <string name="vkb_scale_title">Keyboard size</string>
+    <string name="vkb_y_title">Vertical lift</string>
+    <string name="vkb_z_title">Pull closer</string>
+    <string name="vkb_z_closer_fmt">%1$d cm (closer)</string>
+    <string name="vkb_z_farther_fmt">+%1$d cm (farther)</string>
+    <string name="vkb_z_zero">0 cm</string>
+    <string name="vkb_cm_pos_fmt">+%1$d cm</string>
+    <string name="vkb_cm_neg_fmt">%1$d cm</string>
+    <string name="vkb_swype_title">Swype glide typing</string>
+    <string name="vkb_swype_sub">Glide continuously across Gboard keys with Air Mouse drag or pinch</string>
+
+    <!-- Body-Anchored Follow Mode (PR #24) -->
+    <string name="follow_row_label">Follow mode</string>
+    <string name="follow_mode_fixed">Fixed</string>
+    <string name="follow_mode_follow">Follow</string>
+    <string name="follow_mode_mini">Arm\'s reach</string>
+    <string name="quick_vkb_title">Keyboard boost &amp; Swype</string>
+    <string name="quick_vkb_sub_on">Size %1$d%% · Lift %2$s · Swype %3$s</string>
+    <string name="quick_vkb_sub_off">Off · Stock keyboard size and placement</string>
+    <string name="quick_header_followed_fmt">%1$s · %2$d following</string>
 </resources>

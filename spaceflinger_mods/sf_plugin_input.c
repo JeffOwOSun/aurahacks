@@ -2,16 +2,17 @@
  * AuraHacks SpaceFlinger Plugin: aura-spatial-mouse (sf_plugin_input.c)
  *
  * Feature 4 — Unified 3DoF Spatial Laser Pointer, Proximal Fading 3D Beam,
- * 90Hz Touchscreen Finger-Swipe, 26-Joint 6DoF Clap Mute & WiredMirror USB HID
- * Pointer Forwarding (Hooks 5..12):
+ * 90Hz Touchscreen Finger-Swipe, 26-Joint 6DoF Clap Mute, WiredMirror USB HID
+ * Pointer Forwarding & Virtual Keyboard Size/Height + Gboard Swype (Hooks 5..12, 18):
  *   Hook 5  (AxrifInputManager::updateSourceStates hands):  26-joint 6DoF double/triple-clap mute
  *   Hook 6  (InputTransitionManager::Update):               MOUSE lock / hand unmute transition
  *   Hook 7  (Hand::Update):                                 hide 3D hand glow when muted
  *   Hook 8  (GestureNavigationInput::updateState):          suppress palm gnav while muted
- *   Hook 9  (InputDispatcher::dispatchOngoingGesture):      WiredMirror USB HID forwarding
- *   Hook 10 (InputDispatcher::dispatchWithoutOngoingGesture): 90Hz touch-swipe & WiredMirror HID
+ *   Hook 9  (InputDispatcher::dispatchOngoingGesture):      Gboard Swype finger glide & WiredMirror HID
+ *   Hook 10 (InputDispatcher::dispatchWithoutOngoingGesture): 90Hz touch-swipe, VKB Swype & WiredMirror HID
  *   Hook 11 (AxrifInputManager::updateSourceStates mouse):  3DoF waist laser, optical FOV leash & auto-sleep
  *   Hook 12 (MousePlatform::Update):                        proximal fading 3D Vulkan laser beam
+ *   Hook 18 (VkbLayoutHelper::ApplyHeadRelativeLayout):     larger/higher/closer Virtual Keyboard transform
  *
  * Strictly zero dependencies on sf_plugin_curved.c; caches g_cached_base_view directly
  * from MousePlatform (Hook 12), HandRenderer (Hook 7), and InputDispatcher NodeHandle
@@ -86,7 +87,11 @@ extern void plt_drawspace_ctor(void *ds, uint64_t entity, uint32_t duration_fram
 extern void plt_drawspace_line(void *ds, const vec3f *p0, const vec3f *p1, const uint8_t rgba[4]);
 extern void plt_drawspace_dtor(void *ds);
 extern void plt_registry_get_hand_tracking(void); /* indirect x8 return: StatusOr<ref<IOpenXrHandTrackingActions>> */
-extern void plt_status_unref(void *status_rep);
+#ifndef SF_LEGACY_FIXED_VA
+extern void plt_vkb_apply_user_offset(void *vkb_helper, ImpTransformF *vkb_trs,
+                                      const ImpTransformF *head_trs, const void *scaler);
+extern void plt_registry_get_node_registry(void); /* indirect x8 return: StatusOr<ref<NodeRegistry>> */
+#endif
 
 /* Hook 11 (Absolute 3DoF Laser + Real Optical FOV Soft Leash + Auto-Off) + Hook 12 (Proximal Fading Beam) .bss state */
 static uint8_t g_fov_cfg_loaded;
@@ -132,6 +137,20 @@ static uint64_t g_last_panel_hover_ms;
 static uint64_t g_last_caption_hover_ms;
 static uint8_t g_last_handle_sent;
 static uint64_t g_last_handle_tx_ms;
+
+#ifndef SF_LEGACY_FIXED_VA
+/* Virtual Keyboard Size/Height/Depth Boost (Hook 18) & Gboard Swype Glide Typing (Hooks 9 & 10) .bss state */
+static uint8_t g_vkb_cfg_loaded;
+static uint8_t g_vkb_en;
+static uint8_t g_vkb_swype;
+static uint8_t g_vkb_logged;
+static uint8_t g_vkb_swype_gesture_active;
+static uint8_t g_vkb_swype_logged;
+static float g_vkb_scale;
+static float g_vkb_y_off;
+static float g_vkb_z_off;
+static uint64_t g_vkb_cfg_poll_ms;
+#endif
 
 /* Forward declarations for shared quaternion/camera math used by both Hook 5 (6DoF Clap) & Hook 11 (3DoF Laser) */
 static vec3f vec3_norm(vec3f v);
@@ -201,11 +220,6 @@ static uint8_t clap_read_need_claps(void) {
     }
     return 2u;
 }
-
-typedef struct {
-    uint64_t status;
-    void *ptr;
-} StatusOrPtr;
 
 static int get_openxr_hand_joints(const XrHandJointLocation **out_l, const XrHandJointLocation **out_r) {
     void *base_view = g_cached_base_view;
@@ -682,34 +696,150 @@ static void aurahacks_forward_wm_input(const NodeHandle *nh, uint32_t device_typ
     wm_send_udp(&pkt);
 }
 
+#ifndef SF_LEGACY_FIXED_VA
+static void refresh_vkb_props(uint64_t now_ms) {
+    if (g_vkb_cfg_loaded && now_ms > 0 && (now_ms - g_vkb_cfg_poll_ms) < 250ULL) {
+        return;
+    }
+    g_vkb_cfg_poll_ms = now_ms ? now_ms : 1ULL;
+
+    uint32_t en = read_prop_uint("debug.aurahacks.vkb_en", 1u);
+    uint32_t sw = read_prop_uint("debug.aurahacks.vkb_swype", 1u);
+    float sc = read_prop_float("debug.aurahacks.vkb_scale", 1.35f);
+    float y_off = read_prop_float("debug.aurahacks.vkb_y_off", 0.10f);
+    float z_off = read_prop_float("debug.aurahacks.vkb_z_off", -0.08f);
+
+    if (!(sc >= 0.80f && sc <= 1.80f)) {
+        sc = (sc > 1.80f) ? 1.80f : ((sc < 0.80f) ? 0.80f : 1.35f);
+    }
+    if (!(y_off >= -0.25f && y_off <= 0.35f)) {
+        y_off = (y_off > 0.35f) ? 0.35f : ((y_off < -0.25f) ? -0.25f : 0.10f);
+    }
+    if (!(z_off >= -0.35f && z_off <= 0.35f)) {
+        z_off = (z_off > 0.35f) ? 0.35f : ((z_off < -0.35f) ? -0.35f : -0.08f);
+    }
+
+    g_vkb_en = (en != 0u) ? 1u : 0u;
+    g_vkb_swype = (sw != 0u) ? 1u : 0u;
+    g_vkb_scale = sc;
+    g_vkb_y_off = y_off;
+    g_vkb_z_off = z_off;
+    g_vkb_cfg_loaded = 1u;
+}
+
+/*
+ * Authoritative Virtual Keyboard node check via imp::Registry::Get<NodeRegistry>()
+ * (NodeRegistry+0x00 holds the specialNodeType==1 VKB root NodeHandle, verified in
+ *  NearFieldInput::findVirtualKeyboardHit & NodeStateManager::MirrorDirtyCpmState).
+ */
+static int is_vkb_node(const NodeHandle *start_nh) {
+    if (!start_nh || !start_nh->node_impl) {
+        return 0;
+    }
+    void *base_view = g_cached_base_view;
+    if (!base_view) {
+        base_view = *(void *const *)start_nh->node_impl;
+        if (!base_view) return 0;
+        g_cached_base_view = base_view;
+    }
+    void *const *bv_vt = *(void *const *const *)base_view;
+    if (!bv_vt) return 0;
+    typedef void *(*GetRegFn)(void *);
+    GetRegFn get_reg = (GetRegFn)bv_vt[0xf0 / 8];
+    if (!get_reg) return 0;
+    void *reg = get_reg(base_view);
+    if (!reg) return 0;
+
+    StatusOrPtr sr;
+    sr.status = 0;
+    sr.ptr = 0;
+    __asm__ volatile(
+        "mov x8, %0\n"
+        "mov x0, %1\n"
+        "bl plt_registry_get_node_registry\n"
+        :
+        : "r"(&sr), "r"(reg)
+        : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+          "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x30",
+          "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "memory"
+    );
+    if (sr.status != 1ULL) {
+        if ((sr.status & 1ULL) == 0ULL && sr.status != 0ULL) {
+            plt_status_unref((void *)sr.status);
+        }
+        return 0;
+    }
+    if (!sr.ptr) return 0;
+
+    NodeHandle vkb_nh = *(const NodeHandle *)sr.ptr;
+    if (!vkb_nh.node_impl || !plt_node_is_valid(&vkb_nh)) {
+        return 0;
+    }
+
+    NodeHandle cur = *start_nh;
+    for (int hop = 0; hop < 8; ++hop) {
+        if ((uint32_t)cur.entity == (uint32_t)vkb_nh.entity && cur.node_impl == vkb_nh.node_impl) {
+            return 1;
+        }
+        NodeHandle parent = plt_node_get_parent(&cur);
+        if (!parent.node_impl || !plt_node_is_valid(&parent)) {
+            break;
+        }
+        cur = parent;
+    }
+    return 0;
+}
+#endif /* !SF_LEGACY_FIXED_VA */
+
 /*
  * HOOK 9: InputDispatcher::dispatchOngoingGesture (replaces `blr x8` -> addPointer)
  * Caller stack: [sp+0x08] = NodeHandle of hit panel; x0=proxy, w1=device_type, x2=PointerArgs*, x8=fn.
+ * Drives Gboard Swype finger-glide streaming on VKB + WiredMirror HID forwarding.
  */
+static void aurahacks_wm_ongoing_impl(void *proxy, uint32_t dev_type, const uint8_t *args,
+                                      void *add_ptr_fn, const NodeHandle *nh)
+    __attribute__((used, noinline));
+
 __attribute__((section(".text.entry_wm_ongoing"), naked, used))
 void aurahacks_wm_input_ongoing(void) {
     __asm__ volatile(
         "bti c\n"
-        "add x9, sp, #0x08\n"
-        "stp x29, x30, [sp, #-0x40]!\n"
-        "stp x0, x1, [sp, #0x10]\n"
-        "stp x2, x8, [sp, #0x20]\n"
-        "str x9, [sp, #0x30]\n"
-        "blr x8\n"
-        "ldr x0, [sp, #0x30]\n"
-        "ldr w1, [sp, #0x18]\n"
-        "ldr x2, [sp, #0x20]\n"
-        "mov w3, #1\n"
-        "bl aurahacks_forward_wm_input\n"
-        "ldp x29, x30, [sp], #0x40\n"
-        "ret\n"
+        "add x4, sp, #0x08\n"
+        "mov x3, x8\n"
+        "b aurahacks_wm_ongoing_impl\n"
     );
+}
+
+static void aurahacks_wm_ongoing_impl(void *proxy, uint32_t dev_type, const uint8_t *args,
+                                      void *add_ptr_fn, const NodeHandle *nh) {
+    typedef void (*AddPtrFn)(void *, uint32_t, const void *);
+    AddPtrFn add_ptr = (AddPtrFn)add_ptr_fn;
+
+    cache_base_view_from_node(nh);
+
+#ifndef SF_LEGACY_FIXED_VA
+    if (dev_type == 4u && args && nh) {
+        refresh_vkb_props(now_monotonic_ms());
+        if ((g_vkb_swype || g_vkb_swype_gesture_active) && is_vkb_node(nh)) {
+            uint8_t vkb_args[0x68];
+            for (int i = 0; i < 0x68; ++i) vkb_args[i] = args[i];
+            *(uint32_t *)(vkb_args + 0x08) = 0u; /* pure finger touch (buttons = 0) */
+            g_vkb_swype_gesture_active = (args[0x04] != 0u) ? 1u : 0u;
+            add_ptr(proxy, 1u /* HAND -> SOURCE_TOUCHSCREEN + TOOL_TYPE_FINGER */, vkb_args);
+            aurahacks_forward_wm_input(nh, dev_type, args, 1u);
+            return;
+        }
+    }
+#endif
+
+    add_ptr(proxy, dev_type, args);
+    aurahacks_forward_wm_input(nh, dev_type, args, 1u);
 }
 
 /*
  * HOOK 10: InputDispatcher::dispatchWithoutOngoingGesture (replaces `blr x8` -> addPointer)
  * Caller stack: [sp+0x10] = NodeHandle of hit panel; x0=proxy, w1=device_type, x2=PointerArgs*, x8=fn.
- * Drives Direct Touchscreen Finger-Swipe + WiredMirror HID forwarding.
+ * Drives Direct Touchscreen Finger-Swipe, VKB Swype Glide Typing & WiredMirror HID forwarding.
  */
 static void aurahacks_wm_hover_impl(void *proxy, uint32_t dev_type, const uint8_t *args,
                                     void *add_ptr_fn, const NodeHandle *nh)
@@ -743,7 +873,13 @@ static void aurahacks_wm_hover_impl(void *proxy, uint32_t dev_type, const uint8_
         }
         sync_wm_task_prop(now_ms);
         int is_wm = (g_wm_task_id > 0 && tid == g_wm_task_id);
-        int swipe_now = !is_wm && tid != TASK_ID_CAPTION && g_laser_en &&
+#ifndef SF_LEGACY_FIXED_VA
+        refresh_vkb_props(now_ms);
+        int is_vkb = is_vkb_node(nh);
+#else
+        int is_vkb = 0;
+#endif
+        int swipe_now = !is_wm && !is_vkb && tid != TASK_ID_CAPTION && g_laser_en &&
                         ((g_laser_pkt_flags & 33u) == 33u) &&
                         (now_ms != 0 && (now_ms - g_laser_last_rx_ms) < 250ULL);
 
@@ -779,6 +915,22 @@ static void aurahacks_wm_hover_impl(void *proxy, uint32_t dev_type, const uint8_
             add_ptr(proxy, 1u, g_swipe_args);
             return;
         }
+#ifndef SF_LEGACY_FIXED_VA
+        if (is_vkb && g_vkb_swype) {
+            uint8_t vkb_args[0x68];
+            for (int i = 0; i < 0x68; ++i) vkb_args[i] = args[i];
+            *(uint32_t *)(vkb_args + 0x08) = 0u; /* pure finger touch (buttons = 0) */
+            g_vkb_swype_gesture_active = (args[0x04] != 0u) ? 1u : 0u;
+            if (!g_vkb_swype_logged && args[0x04] != 0u) {
+                g_vkb_swype_logged = 1u;
+                plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                              "vkb_swype v4.0 active: mouse->touch finger glide enabled");
+            }
+            add_ptr(proxy, 1u /* HAND -> SOURCE_TOUCHSCREEN + TOOL_TYPE_FINGER */, vkb_args);
+            aurahacks_forward_wm_input(nh, dev_type, args, 0u);
+            return;
+        }
+#endif
     }
 
     add_ptr(proxy, dev_type, args);
@@ -1393,3 +1545,59 @@ void aurahacks_mouse_render_laser(void *mouse_platform, const uint8_t *raycast_s
 
     plt_drawspace_dtor(ds_buf);
 }
+
+#ifndef SF_LEGACY_FIXED_VA
+/* ============================================================================
+ * HOOK 18: VkbLayoutHelper::ApplyHeadRelativeLayout
+ * Replaces unique `bl VkbLayoutHelper::ApplyUserOffsetIfValid@plt`.
+ * Scales up, lifts, and pulls closer the Virtual Keyboard in real-time via
+ * `debug.aurahacks.{vkb_en, vkb_scale, vkb_y_off, vkb_z_off}`.
+ * ============================================================================ */
+__attribute__((section(".text.entry_vkb_layout"), used))
+void aurahacks_vkb_apply_layout(void *vkb_helper, ImpTransformF *vkb_trs,
+                                const ImpTransformF *head_trs, const void *scaler) {
+    plt_vkb_apply_user_offset(vkb_helper, vkb_trs, head_trs, scaler);
+    if (!vkb_trs) {
+        return;
+    }
+
+    refresh_vkb_props(now_monotonic_ms());
+    if (!g_vkb_en) {
+        return;
+    }
+
+    /* Pull closer / push farther along head->VKB ray (clamped to [0.28m, 3.00m]) */
+    if (head_trs && g_vkb_z_off != 0.0f) {
+        float dx = vkb_trs->translation.x - head_trs->translation.x;
+        float dy = vkb_trs->translation.y - head_trs->translation.y;
+        float dz = vkb_trs->translation.z - head_trs->translation.z;
+        float d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 > 1e-4f) {
+            float dist = sqrtf_inline(d2);
+            float new_dist = dist + g_vkb_z_off;
+            if (new_dist < 0.28f) new_dist = 0.28f;
+            if (new_dist > 3.00f) new_dist = 3.00f;
+            float ratio = new_dist / dist;
+            vkb_trs->translation.x = head_trs->translation.x + dx * ratio;
+            vkb_trs->translation.y = head_trs->translation.y + dy * ratio;
+            vkb_trs->translation.z = head_trs->translation.z + dz * ratio;
+        }
+    }
+
+    /* Exact world-vertical lift (meters) */
+    vkb_trs->translation.y += g_vkb_y_off;
+
+    /* Scale VKB panel (fed directly into SystemPanelAnimator::ForceSetDistanceScaleMultiplier) */
+    vkb_trs->scale.x *= g_vkb_scale;
+    vkb_trs->scale.y *= g_vkb_scale;
+    vkb_trs->scale.z *= g_vkb_scale;
+
+    if (!g_vkb_logged) {
+        g_vkb_logged = 1u;
+        plt_log_print(ANDROID_LOG_INFO, "AuraHacksSF",
+                      "vkb_layout v4.0 active: scale=%.2fx y_off=%+.2fm z_off=%+.2fm swype=%u",
+                      (double)g_vkb_scale, (double)g_vkb_y_off, (double)g_vkb_z_off,
+                      (unsigned)g_vkb_swype);
+    }
+}
+#endif /* !SF_LEGACY_FIXED_VA */

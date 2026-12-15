@@ -77,6 +77,11 @@ public class CurvedPanelTileService extends TileService {
             }
 
             @Override
+            public void onFollowModeChanged(int taskId, int mode) {
+                AuraService.sendFollowMode(CurvedPanelTileService.this, taskId, mode);
+            }
+
+            @Override
             public void onRefreshRequested() {
                 AuraService.requestPanelState(CurvedPanelTileService.this);
             }

@@ -9,7 +9,15 @@ HOOKS_BIN="${HOOKS_BIN:-$OUT_DIR/sf_hooks_pic.bin}"
 
 O5_SO="${O5_SO:-/tmp/wm_re/libspaceflinger_jni_vulkan.so}"
 DEC_DIR="${DEC_DIR:-/tmp/ota_dec_inspect/extracted}"
-DEC_SO="${DEC_SO:-$DEC_DIR/system_ext__lib64__libspaceflinger_jni_vulkan.so}"
+if [ -z "${DEC_SO:-}" ]; then
+  if [ -f "$DEC_DIR/system_ext__lib64__libspaceflinger_jni_vulkan.so" ]; then
+    DEC_SO="$DEC_DIR/system_ext__lib64__libspaceflinger_jni_vulkan.so"
+  elif [ -f "$HOME/.cache/aurahacks-ci-train/stock_libspaceflinger_jni_vulkan.so" ]; then
+    DEC_SO="$HOME/.cache/aurahacks-ci-train/stock_libspaceflinger_jni_vulkan.so"
+  else
+    DEC_SO="$DEC_DIR/system_ext__lib64__libspaceflinger_jni_vulkan.so"
+  fi
+fi
 
 # Locate llvm-readelf for independent ELF PHDR verification
 LLVM_READELF=""
@@ -32,13 +40,17 @@ done
 echo "=== [1/7] Building unified aurahacks-patcher (host + ARM64) ==="
 make -C "$SCRIPT_DIR" OUT_DIR="$OUT_DIR" all
 
-if [ ! -f "$HOOKS_BIN" ]; then
+TMP_WORK="$(mktemp -d "${TMPDIR:-/tmp}/sf_patcher_test.XXXXXX")"
+trap 'rm -rf "$TMP_WORK"' EXIT
+
+if [ -z "${HOOKS_BIN_EXPLICIT:-}" ] && [ "${HOOKS_BIN}" = "$OUT_DIR/sf_hooks_pic.bin" ]; then
+  HOOKS_BIN="$TMP_WORK/sf_hooks_pic.bin"
+  echo "=== Building fresh PIC hooks blob from current tree: $HOOKS_BIN ==="
+  python3 "$REPO_ROOT/spaceflinger_mods/build_spaceflinger_mods.py" --build-pic "$HOOKS_BIN"
+elif [ ! -f "$HOOKS_BIN" ]; then
   echo "=== Building PIC hooks blob: $HOOKS_BIN ==="
   python3 "$REPO_ROOT/spaceflinger_mods/build_spaceflinger_mods.py" --build-pic "$HOOKS_BIN"
 fi
-
-TMP_WORK="$(mktemp -d "${TMPDIR:-/tmp}/sf_patcher_test.XXXXXX")"
-trap 'rm -rf "$TMP_WORK"' EXIT
 
 echo "=== [2/7] Verifying CLI version & help ==="
 "$PATCHER" --version | grep -q "aurahacks-patcher 4.0.0"
@@ -71,26 +83,29 @@ repo_root, hooks_path, o5_in, dec_in, work = sys.argv[1:6]
 with open(hooks_path, "rb") as f:
     hooks_raw = f.read()
 
-hdr_vals = struct.unpack_from("<8I17I", hooks_raw, 0)
-magic, ver, bss_delta, cave_alloc, tramp_off, num_tramps, num_entries, blob_sz = hdr_vals[:8]
-entry_offs = hdr_vals[8:25]
-assert magic == 0x34504653 and ver == 4
-assert num_tramps == 45 and num_entries == 17 and blob_sz == len(hooks_raw)
-
 with open(os.path.join(repo_root, "spaceflinger_mods/sf_pic_manifest.h"), "r", encoding="utf-8") as f:
     mh = f.read()
 
 MASK_VAL = {"SF_PLUGIN_CURVED": 1, "SF_PLUGIN_INPUT": 2, "SF_PLUGIN_ALL": 3}
 tramp_defs = re.findall(r'X\((SF_TRAMP_\w+),\s*(\w+),\s*"([^"]+)",\s*([01]),\s*(SF_PLUGIN_\w+)\)', mh)
 hook_defs  = re.findall(r'X\((SF_HOOK_\w+),\s*"([^"]+)",\s*(\w+),\s*(SF_PLUGIN_\w+)\)', mh)
-assert len(tramp_defs) == 45, f"Expected 45 tramp defs, got {len(tramp_defs)}"
-assert len(hook_defs) == 17, f"Expected 17 hook defs, got {len(hook_defs)}"
+exp_total_tramps = len(tramp_defs)
+exp_total_hooks  = len(hook_defs)
+assert exp_total_tramps == 54, f"Expected 54 tramp defs, got {exp_total_tramps}"
+assert exp_total_hooks == 19, f"Expected 19 hook defs, got {exp_total_hooks}"
+
+hdr_vals = struct.unpack_from(f"<8I{exp_total_hooks}I", hooks_raw, 0)
+magic, ver, bss_delta, cave_alloc, tramp_off, num_tramps, num_entries, blob_sz = hdr_vals[:8]
+entry_offs = hdr_vals[8:8 + exp_total_hooks]
+assert magic == 0x34504653 and ver == 4
+assert cave_alloc == 0x8000, f"Expected 32KB cave_alloc_size (0x8000), got {cave_alloc:#x}"
+assert num_tramps == exp_total_tramps and num_entries == exp_total_hooks and blob_sz == len(hooks_raw)
 
 O5_EXPECTED_HOOK_VAS = [
     0x486DD10, 0x495CC20, 0x48EEFE8, 0x495B6D4, 0x48AF638,
     0x48DE6B8, 0x4AA91F0, 0x4900928, 0x48C13A8, 0x48C1930,
     0x48AF644, 0x49CE358, 0x4A306C8, 0x4A36BD4, 0x480FBD0,
-    0x4A36708, 0x4A35CAC,
+    0x4A36708, 0x4A35CAC, 0x4A48038, 0x48127D0,
 ]
 
 def decode_b26(pc, insn, expected_op):
@@ -150,9 +165,9 @@ for key, path in [("o5", o5_in), ("dec", dec_in)]:
     stocks[key] = (raw, hashlib.sha256(raw).hexdigest(), *resolve_symbols_independently(raw))
 
 MODE_EXPECT = {
-    "curved":       (1, 26,  9,  8, 14, "ok",       "disabled"),
-    "input":        (2, 27,  8,  4,  8, "disabled", "ok"),
-    "curved,input": (3, 45, 17, 12, 22, "ok",       "ok"),
+    "curved":       (1, 34, 10,  9, 15, "ok",       "disabled"),
+    "input":        (2, 29,  9,  5,  9, "disabled", "ok"),
+    "curved,input": (3, 54, 19, 14, 24, "ok",       "ok"),
 }
 
 for bkey, blabel in [("o5", "Old O5"), ("dec", "Dec 14 OTA")]:
@@ -186,6 +201,7 @@ for bkey, blabel in [("o5", "Old O5"), ("dec", "Dec 14 OTA")]:
         bss_va = int(st["bss_va"], 16)
         cave_va = int(st["cave_va"], 16)
         assert rx_cave[1] == 5 and rx_cave[2] % 0x1000 == 0 and rx_cave[3] == cave_va and cave_va % 0x1000 == 0
+        assert rx_cave[5] == cave_alloc and rx_cave[6] == cave_alloc
         assert cave_va - bss_va == bss_delta and rw_seg[3] + rw_seg[6] == cave_va
         cave_off = rx_cave[2]
 
@@ -317,16 +333,16 @@ for key in ("o5", "dec"):
     with open(f"{w}/{key}_fb_input.json") as f:
         d = json.load(f)
     assert d["status"] == "partial" and d["active"] == "input"
-    assert d["callees_resolved"] == 27 and d["hooks_patched"] == 8 and d["abi_checks"] == 4
+    assert d["callees_resolved"] == 29 and d["hooks_patched"] == 9 and d["abi_checks"] == 5
     assert d["curved"]["status"] == "failed" and "HighlightVisual+0x4ec" in d["curved"]["reason"]
-    assert d["input"]["status"] == "ok" and d["input"]["hooks_patched"] == 8 and d["input"]["abi_checks_passed"] is True
+    assert d["input"]["status"] == "ok" and d["input"]["hooks_patched"] == 9 and d["input"]["abi_checks_passed"] is True
     assert os.path.exists(f"{w}/{key}_fb_input.so")
 
     with open(f"{w}/{key}_fb_curved.json") as f:
         d = json.load(f)
     assert d["status"] == "partial" and d["active"] == "curved"
-    assert d["callees_resolved"] == 26 and d["hooks_patched"] == 9 and d["abi_checks"] == 8
-    assert d["curved"]["status"] == "ok" and d["curved"]["hooks_patched"] == 9 and d["curved"]["abi_checks_passed"] is True
+    assert d["callees_resolved"] == 34 and d["hooks_patched"] == 10 and d["abi_checks"] == 9
+    assert d["curved"]["status"] == "ok" and d["curved"]["hooks_patched"] == 10 and d["curved"]["abi_checks_passed"] is True
     assert d["input"]["status"] == "failed" and "AxrifMouseSourceState" in d["input"]["reason"]
     assert os.path.exists(f"{w}/{key}_fb_curved.so")
 
@@ -334,7 +350,7 @@ for key in ("o5", "dec"):
         d = json.load(f)
     assert d["status"] == "failed" and d["curved"]["status"] == "failed" and d["input"]["status"] == "failed"
 
-    print(f"  [PASS] {key.upper():3s} single-plugin fallback: curved-drift->input (8 hooks/27 tramps), input-drift->curved (9 hooks/26 tramps), both->fail-closed")
+    print(f"  [PASS] {key.upper():3s} single-plugin fallback: curved-drift->input (9 hooks/29 tramps), input-drift->curved (10 hooks/34 tramps), both->fail-closed")
 PY
 
 # Verify suite/post-fs-data.sh's exact sed JSON parsers work on our JSON output
@@ -373,11 +389,11 @@ grep -q '"already_patched:' "$TMP_WORK/dbl34.json"
 echo "  [PASS] Double-patch refusal (v3.4)"
 
 "$PATCHER" sf --in "$TMP_WORK/dec_stripped.so" --hooks "$HOOKS_BIN" --out "$TMP_WORK/dec_stripped_out.so" --json-out "$TMP_WORK/dec_stripped.json" >/dev/null
-grep -q '"callees_resolved":45,"hooks_patched":17,"abi_checks":12,"abi_checks_passed":true' "$TMP_WORK/dec_stripped.json"
-echo "  [PASS] Section-stripped ELF PT_DYNAMIC fallback (45/45 callees, 17/17 hooks, 12/12 ABI)"
+grep -q '"callees_resolved":54,"hooks_patched":19,"abi_checks":14,"abi_checks_passed":true' "$TMP_WORK/dec_stripped.json"
+echo "  [PASS] Section-stripped ELF PT_DYNAMIC fallback (54/54 callees, 19/19 hooks, 14/14 ABI)"
 
 "$PATCHER" sf --in "$TMP_WORK/dec_absl_future.so" --hooks "$HOOKS_BIN" --out "$TMP_WORK/dec_absl_future_out.so" --json-out "$TMP_WORK/dec_absl_future.json" >/dev/null
-grep -q '"callees_resolved":45,"hooks_patched":17,"abi_checks":12,"abi_checks_passed":true' "$TMP_WORK/dec_absl_future.json"
+grep -q '"callees_resolved":54,"hooks_patched":19,"abi_checks":14,"abi_checks_passed":true' "$TMP_WORK/dec_absl_future.json"
 echo "  [PASS] Future Abseil lts_20260601 wildcard resolution"
 
 echo "=== [7/7] Unified 'aurahacks-patcher all --modules ...' + Fail-Closed Isolation ==="

@@ -37,6 +37,7 @@ public final class CurvedPanelSheet {
     public interface Actions {
         void onGlobalChanged(int strengthPct, float minAspect, float supersample);
         void onOverrideChanged(String key, int overrideVal);
+        void onFollowModeChanged(int taskId, int mode);
         void onRefreshRequested();
         void onCloseRequested();
     }
@@ -590,6 +591,39 @@ public final class CurvedPanelSheet {
             customBar.addView(valTv, new LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.WRAP_CONTENT));
             wrap.addView(customBar, cbLp);
         }
+
+        // Compact 3-way Body-Anchored Follow Mode row (Fixed | Follow | Arm's reach)
+        LinearLayout followRow = new LinearLayout(ctx);
+        followRow.setOrientation(LinearLayout.HORIZONTAL);
+        followRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams frLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        frLp.topMargin = dp(8);
+        frLp.leftMargin = dp(54);
+
+        TextView followLbl = new TextView(ctx);
+        followLbl.setText(ctx.getString(R.string.follow_row_label));
+        followLbl.setTextColor(XrTheme.ON_SURFACE_VARIANT);
+        followLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        followLbl.setSingleLine(true);
+        followRow.addView(followLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        int curFollow = AuraService.getFollowMode(task.taskId);
+        XrWidgets.XrSegmentedBar followSeg = new XrWidgets.XrSegmentedBar(
+                ctx,
+                new String[]{
+                        ctx.getString(R.string.follow_mode_fixed),
+                        ctx.getString(R.string.follow_mode_follow),
+                        ctx.getString(R.string.follow_mode_mini)
+                },
+                curFollow, true);
+        followSeg.setOnSegmentSelectedListener((idx, label) -> {
+            followSeg.setSelectedIndex(idx);
+            actions.onFollowModeChanged(task.taskId, idx);
+        });
+        followRow.addView(followSeg);
+        wrap.addView(followRow, frLp);
+
         return wrap;
     }
 

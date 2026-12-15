@@ -521,4 +521,29 @@
     <string name="diag_daemon_line">守护通信：aura_inputd (127.0.0.1:19837) · HID：/dev/hidg0 · 校验：SHA256SUMS.txt</string>
     <string name="diag_batt_line">电池遥测：%1$s</string>
     <string name="diag_ksu_line">KernelSU 构建：cd kernel_build &amp;&amp; ./build_ksu_boot.sh · 释放接管：./stop_daemon.sh</string>
+
+    <!-- Virtual Keyboard & Swype (PR #24) -->
+    <string name="vkb_sec_title">虚拟键盘与滑行输入</string>
+    <string name="vkb_boost_title">放大并抬高虚拟键盘</string>
+    <string name="vkb_boost_sub">自动放大、抬高并拉近输入键盘，凑近观看时不缩小</string>
+    <string name="vkb_scale_title">键盘尺寸</string>
+    <string name="vkb_y_title">高度抬升</string>
+    <string name="vkb_z_title">前后距离</string>
+    <string name="vkb_z_closer_fmt">%1$d cm（更近）</string>
+    <string name="vkb_z_farther_fmt">+%1$d cm（更远）</string>
+    <string name="vkb_z_zero">0 cm</string>
+    <string name="vkb_cm_pos_fmt">+%1$d cm</string>
+    <string name="vkb_cm_neg_fmt">%1$d cm</string>
+    <string name="vkb_swype_title">滑行输入（Swype）</string>
+    <string name="vkb_swype_sub">支持空鼠按住拖动或隔空捏合在 Gboard 键盘上连续滑行拼词</string>
+
+    <!-- Body-Anchored Follow Mode (PR #24) -->
+    <string name="follow_row_label">随身跟随</string>
+    <string name="follow_mode_fixed">空间固定</string>
+    <string name="follow_mode_follow">视野跟随</string>
+    <string name="follow_mode_mini">随身携带</string>
+    <string name="quick_vkb_title">虚拟键盘放大与滑行</string>
+    <string name="quick_vkb_sub_on">尺寸 %1$d%% · 抬高 %2$s · 滑行%3$s</string>
+    <string name="quick_vkb_sub_off">已关闭 · 恢复系统默认键盘尺寸与位置</string>
+    <string name="quick_header_followed_fmt">%1$s · %2$d 窗口随行</string>
 </resources>
