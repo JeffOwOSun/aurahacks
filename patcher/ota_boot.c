@@ -35,6 +35,13 @@ static uint64_t ota_align4096_u64(uint64_t n) {
     return (n + (uint64_t)(BOOT_PAGE_SIZE - 1u)) & ~(uint64_t)(BOOT_PAGE_SIZE - 1u);
 }
 
+static uint64_t ota_rd64be(const uint8_t *p) {
+    return ((uint64_t)p[0] << 56) | ((uint64_t)p[1] << 48)
+         | ((uint64_t)p[2] << 40) | ((uint64_t)p[3] << 32)
+         | ((uint64_t)p[4] << 24) | ((uint64_t)p[5] << 16)
+         | ((uint64_t)p[6] << 8)  | ((uint64_t)p[7]);
+}
+
 /* =========================================================================
  * Streaming SHA-256 (for multi-tens-of-MB boot partitions without RAM spikes)
  * ========================================================================= */
@@ -1297,22 +1304,43 @@ static int backup_boot_if_missing(const char *src_path, const char *backup_path,
     return 0;
 }
 
-static int stream_copy_range_hash(int src_fd, uint64_t src_off, uint64_t len,
-                                  int dst_fd, OtaSha256 *sha, uint8_t *io_buf, size_t io_sz) {
-    if (len == 0) return 0;
+static int stream_copy_range_aligned4k_hash(int src_fd, uint64_t src_off, uint64_t raw_len,
+                                            int dst_fd, OtaSha256 *sha, uint8_t *io_buf, size_t io_sz) {
+    if (raw_len == 0) return 0;
+    /* io_sz must be a multiple of BOOT_PAGE_SIZE so every write() is 4 KiB UFS sector-aligned */
+    size_t aligned_io = io_sz & ~(size_t)(BOOT_PAGE_SIZE - 1u);
+    if (aligned_io < BOOT_PAGE_SIZE) {
+        errno = EINVAL;
+        return -1;
+    }
     if (lseek(src_fd, (off_t)src_off, SEEK_SET) < 0) return -1;
-    uint64_t rem = len;
+    uint64_t rem = raw_len;
     while (rem > 0) {
-        size_t want = rem < io_sz ? (size_t)rem : io_sz;
-        ssize_t n = read(src_fd, io_buf, want);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            return -1;
+        size_t want = rem < aligned_io ? (size_t)rem : aligned_io;
+        size_t got = 0;
+        while (got < want) {
+            ssize_t n = read(src_fd, io_buf + got, want - got);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                return -1;
+            }
+            if (n == 0) {
+                errno = EIO;
+                return -1;
+            }
+            got += (size_t)n;
         }
-        if (n == 0) return -1;
-        if (write_all(dst_fd, io_buf, (size_t)n) < 0) return -1;
-        ota_sha256_update(sha, io_buf, (size_t)n);
-        rem -= (uint64_t)n;
+        rem -= (uint64_t)got;
+        size_t wlen = got;
+        if (rem == 0) {
+            size_t padded = (size_t)ota_align4096_u64((uint64_t)got);
+            if (padded > got) {
+                memset(io_buf + got, 0, padded - got);
+                wlen = padded;
+            }
+        }
+        if (write_all(dst_fd, io_buf, wlen) < 0) return -1;
+        ota_sha256_update(sha, io_buf, wlen);
     }
     return 0;
 }
@@ -1593,27 +1621,132 @@ int cmd_ota_prepare(int argc, char **argv) {
     uint32_t bak_kernel_size = patcher_rd32le(new_hdr + 8);
     uint32_t bak_ramdisk_size = patcher_rd32le(new_hdr + 12);
     uint64_t bak_ramdisk_off = (uint64_t)BOOT_PAGE_SIZE + ota_align4096_u64(bak_kernel_size);
+    uint64_t bak_v4_end = bak_ramdisk_off + ota_align4096_u64(bak_ramdisk_size);
+
+    uint64_t bak_size = 0;
+    if (get_fd_size(bak_fd, &bak_size, NULL) < 0) {
+        close(bak_fd);
+        emit_prepare_result(0, "failed to stat verified backup for AVB inspection",
+                            inactive_slot, staged_build, active_info.kmi, backup_path, "");
+        return 1;
+    }
+
+    /* Inspect stock backup for Qualcomm ABL-required AVB0 vbmeta block + AVBf footer.
+     * Standard AOSP AvbFooter (64 B at partition end, big-endian):
+     *   [0..3]   magic "AVBf"
+     *   [4..7]   version_major (uint32 BE)
+     *   [8..11]  version_minor (uint32 BE)
+     *   [12..19] original_image_size (uint64 BE)
+     *   [20..27] vbmeta_offset (uint64 BE)
+     *   [28..35] vbmeta_size (uint64 BE)
+     *   [36..63] reserved[28]
+     */
+    int has_avbf_footer = 0;
+    uint8_t avbf_footer[64];
+    int has_avb0 = 0;
+    uint8_t *avb0_buf = NULL;
+    uint64_t avb_orig_off = 0;
+    uint64_t avb_alloc_sz = 0;
+
+    if (bak_size >= (uint64_t)BOOT_PAGE_SIZE + 64u &&
+        read_exact_at(bak_fd, bak_size - 64u, avbf_footer, sizeof(avbf_footer)) == 0 &&
+        memcmp(avbf_footer, "AVBf", 4u) == 0) {
+        uint64_t f_vbmeta_off = ota_rd64be(avbf_footer + 20);
+        uint64_t f_vbmeta_sz = ota_rd64be(avbf_footer + 28);
+        uint64_t footer_limit = bak_size - 64u;
+        if (f_vbmeta_sz > 0u && f_vbmeta_sz <= 65536u &&
+            f_vbmeta_off >= (uint64_t)BOOT_PAGE_SIZE &&
+            (f_vbmeta_off % (uint64_t)BOOT_PAGE_SIZE) == 0u &&
+            f_vbmeta_off <= footer_limit &&
+            f_vbmeta_sz <= footer_limit - f_vbmeta_off) {
+            uint64_t alloc = ota_align4096_u64(f_vbmeta_sz);
+            uint64_t read_sz = (alloc <= footer_limit - f_vbmeta_off) ? alloc : f_vbmeta_sz;
+            uint8_t *cand = (uint8_t *)calloc(1u, (size_t)alloc);
+            if (!cand) {
+                close(bak_fd);
+                emit_prepare_result(0, "out of memory reading stock AVB0 vbmeta",
+                                    inactive_slot, staged_build, active_info.kmi, backup_path, "");
+                return 1;
+            }
+            if (read_exact_at(bak_fd, f_vbmeta_off, cand, (size_t)read_sz) == 0 &&
+                memcmp(cand, "AVB0", 4u) == 0) {
+                avb0_buf = cand;
+                has_avb0 = 1;
+                has_avbf_footer = 1;
+                avb_orig_off = f_vbmeta_off;
+                avb_alloc_sz = alloc;
+            } else {
+                free(cand);
+            }
+        }
+    }
+
+    /* Fallback for non-padded images carrying an AVB0 page right after v4 payload (no AVBf) */
+    if (!has_avb0 && bak_size >= bak_v4_end + (uint64_t)BOOT_PAGE_SIZE) {
+        uint8_t *cand = (uint8_t *)malloc(BOOT_PAGE_SIZE);
+        if (!cand) {
+            close(bak_fd);
+            emit_prepare_result(0, "out of memory probing stock AVB0 page",
+                                inactive_slot, staged_build, active_info.kmi, backup_path, "");
+            return 1;
+        }
+        if (read_exact_at(bak_fd, bak_v4_end, cand, BOOT_PAGE_SIZE) == 0 &&
+            memcmp(cand, "AVB0", 4u) == 0) {
+            avb0_buf = cand;
+            has_avb0 = 1;
+            avb_orig_off = bak_v4_end;
+            avb_alloc_sz = (uint64_t)BOOT_PAGE_SIZE;
+        } else {
+            free(cand);
+        }
+    }
 
     /* Recompute v4 size against backup's authoritative ramdisk_size */
     new_ramdisk_aligned = ota_align4096_u64(bak_ramdisk_size);
     new_v4_size = (uint64_t)BOOT_PAGE_SIZE + new_kernel_aligned + new_ramdisk_aligned;
-    if (target_is_blk && new_v4_size > target_capacity) {
+
+    /* Fail-closed invariant (mirrors package_boot.py computed <= FIXED_VBMETA):
+     * never allow active kernel + ramdisk to overrun stock's AVB0 vbmeta offset. */
+    if (has_avb0 && new_v4_size > avb_orig_off) {
+        char msg[256];
+        snprintf(msg, sizeof(msg),
+                 "repacked boot v4 payload (0x%llx B) exceeds stock AVB0 vbmeta offset (0x%llx)",
+                 (unsigned long long)new_v4_size, (unsigned long long)avb_orig_off);
+        free(avb0_buf);
         close(bak_fd);
-        emit_prepare_result(0, "repacked boot exceeds partition capacity",
+        emit_prepare_result(0, msg, inactive_slot, staged_build, active_info.kmi, backup_path, "");
+        return 1;
+    }
+
+    uint64_t min_write_size = new_v4_size;
+    if (has_avb0) {
+        uint64_t avb_end = avb_orig_off + avb_alloc_sz;
+        min_write_size = has_avbf_footer ? (avb_end + 64u) : avb_end;
+    }
+
+    if (target_is_blk && min_write_size > target_capacity) {
+        free(avb0_buf);
+        close(bak_fd);
+        emit_prepare_result(0, "repacked boot + AVB metadata exceeds partition capacity",
                             inactive_slot, staged_build, active_info.kmi, backup_path, "");
         return 1;
     }
-    total_write_size = new_v4_size;
+
+    total_write_size = min_write_size;
     if (target_is_blk && target_capacity > total_write_size) {
         total_write_size = target_capacity;
     } else if (!target_is_blk && pad_size_override > 0) {
-        if (pad_size_override < new_v4_size) {
+        if (pad_size_override < min_write_size) {
+            free(avb0_buf);
             close(bak_fd);
-            emit_prepare_result(0, "--pad-size is smaller than repacked v4 image",
+            emit_prepare_result(0, "--pad-size is smaller than repacked v4 + AVB layout",
                                 inactive_slot, staged_build, active_info.kmi, backup_path, "");
             return 1;
         }
         total_write_size = pad_size_override;
+    } else if (!target_is_blk && has_avbf_footer && bak_size >= min_write_size) {
+        /* Preserve full stock partition image size in dry-run file mode so AVBf stays at EOF-64 */
+        total_write_size = bak_size;
     }
 
     /* Preserve inactive boot's os_version/patch_level, ramdisk_size, header_size,
@@ -1641,6 +1774,7 @@ int cmd_ota_prepare(int argc, char **argv) {
         int wn = snprintf(write_path, sizeof(write_path), "%s.tmp.%ld",
                           target_boot_path, (long)getpid());
         if (wn <= 0 || (size_t)wn >= sizeof(write_path)) {
+            free(avb0_buf);
             close(bak_fd);
             emit_prepare_result(0, "output boot path too long",
                                 inactive_slot, staged_build, active_info.kmi, backup_path, "");
@@ -1653,18 +1787,61 @@ int cmd_ota_prepare(int argc, char **argv) {
 
     int act_fd = open(active_boot_path, O_RDONLY);
     if (act_fd < 0) {
+        free(avb0_buf);
         close(bak_fd);
         emit_prepare_result(0, "failed to open active boot for kernel extraction",
                             inactive_slot, staged_build, active_info.kmi, backup_path, "");
         return 1;
     }
 
+    /* On Android A/B devices (e.g. axrpuck), update_engine marks boot_<inactive> read-only
+     * via BLKROSET=1, which causes open(O_RDWR) to fail with EROFS until cleared on an O_RDONLY fd. */
+    int blk_was_ro = 0;
+    int blk_cleared_ro = 0;
+#ifdef __linux__
+    if (target_is_blk) {
+        int ro_fd = open(write_path, O_RDONLY);
+        if (ro_fd >= 0) {
+            if (ioctl(ro_fd, BLKROGET, &blk_was_ro) == 0 && blk_was_ro != 0) {
+                int ro_zero = 0;
+                if (ioctl(ro_fd, BLKROSET, &ro_zero) < 0) {
+                    int saved = errno;
+                    close(ro_fd);
+                    free(avb0_buf);
+                    close(act_fd);
+                    close(bak_fd);
+                    char msg[256];
+                    snprintf(msg, sizeof(msg),
+                             "failed to clear BLKROSET on %s: %s",
+                             write_path, strerror(saved));
+                    emit_prepare_result(0, msg, inactive_slot, staged_build,
+                                        active_info.kmi, backup_path, "");
+                    return 1;
+                }
+                blk_cleared_ro = 1;
+            }
+            close(ro_fd);
+        }
+    }
+#endif
+
     int out_fd = target_is_blk
         ? open(write_path, O_RDWR)
         : open(write_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (out_fd < 0) {
+        int saved = errno;
+#ifdef __linux__
+        if (blk_cleared_ro) {
+            int ro_fd = open(write_path, O_RDONLY);
+            if (ro_fd >= 0) {
+                (void)ioctl(ro_fd, BLKROSET, &blk_was_ro);
+                close(ro_fd);
+            }
+        }
+#endif
         char msg[256];
-        snprintf(msg, sizeof(msg), "failed to open target boot for writing: %s", strerror(errno));
+        snprintf(msg, sizeof(msg), "failed to open target boot for writing: %s", strerror(saved));
+        free(avb0_buf);
         close(act_fd);
         close(bak_fd);
         emit_prepare_result(0, msg, inactive_slot, staged_build, active_info.kmi, backup_path, "");
@@ -1677,6 +1854,10 @@ int cmd_ota_prepare(int argc, char **argv) {
     if (!io_buf || !zero_buf) {
         free(io_buf);
         free(zero_buf);
+        free(avb0_buf);
+#ifdef __linux__
+        if (blk_cleared_ro) (void)ioctl(out_fd, BLKROSET, &blk_was_ro);
+#endif
         close(out_fd);
         close(act_fd);
         close(bak_fd);
@@ -1689,58 +1870,147 @@ int cmd_ota_prepare(int argc, char **argv) {
     OtaSha256 write_sha;
     ota_sha256_init(&write_sha);
     int werr = 0;
+    int write_errno = 0;
+    const char *wstep = "";
 
     /* (a) 4096-byte v4 header */
     if (write_all(out_fd, new_hdr, sizeof(new_hdr)) < 0) {
-        werr = 1;
+        werr = 1; write_errno = errno; wstep = "header";
     } else {
         ota_sha256_update(&write_sha, new_hdr, sizeof(new_hdr));
     }
 
-    /* (b) Active KSU kernel + page alignment zero-pad */
-    if (!werr && stream_copy_range_hash(act_fd, BOOT_PAGE_SIZE, active_info.kernel_size,
-                                        out_fd, &write_sha, io_buf, io_sz) < 0) {
-        werr = 1;
-    }
-    uint64_t kpad = new_kernel_aligned - active_info.kernel_size;
-    if (!werr && stream_write_zeros_hash(kpad, out_fd, &write_sha, zero_buf, io_sz) < 0) {
-        werr = 1;
+    /* (b) Active KSU kernel + 4 KiB sector-aligned zero-pad */
+    if (!werr && stream_copy_range_aligned4k_hash(act_fd, BOOT_PAGE_SIZE, active_info.kernel_size,
+                                                  out_fd, &write_sha, io_buf, io_sz) < 0) {
+        werr = 1; write_errno = errno; wstep = "kernel";
     }
 
-    /* (c) Inactive ramdisk (preserved verbatim from backup) + page alignment zero-pad */
+    /* (c) Inactive ramdisk (preserved verbatim from backup) + 4 KiB sector-aligned zero-pad */
     if (!werr && bak_ramdisk_size > 0) {
-        if (stream_copy_range_hash(bak_fd, bak_ramdisk_off, bak_ramdisk_size,
-                                   out_fd, &write_sha, io_buf, io_sz) < 0) {
-            werr = 1;
-        }
-        uint64_t rpad = new_ramdisk_aligned - bak_ramdisk_size;
-        if (!werr && stream_write_zeros_hash(rpad, out_fd, &write_sha, zero_buf, io_sz) < 0) {
-            werr = 1;
+        if (stream_copy_range_aligned4k_hash(bak_fd, bak_ramdisk_off, bak_ramdisk_size,
+                                             out_fd, &write_sha, io_buf, io_sz) < 0) {
+            werr = 1; write_errno = errno; wstep = "ramdisk";
         }
     }
 
-    /* (d) Zero-pad remainder to partition / target size (strips stale AVB0/AVBf footers) */
-    uint64_t tail_zeros = total_write_size - new_v4_size;
-    if (!werr && tail_zeros > 0) {
-        if (stream_write_zeros_hash(tail_zeros, out_fd, &write_sha, zero_buf, io_sz) < 0) {
-            werr = 1;
+    /* (d) Preserve Qualcomm ABL AVB0 vbmeta (at BOTH computed_vbmeta AND orig_vbmeta_off)
+     *     and verbatim 64-byte AVBf footer at total_write_size - 64 (4 KiB sector-aligned). */
+    uint64_t cursor = new_v4_size;
+    if (!werr && has_avb0) {
+        if (avb_orig_off == cursor) {
+            if (write_all(out_fd, avb0_buf, (size_t)avb_alloc_sz) < 0) {
+                werr = 1; write_errno = errno; wstep = "avb0_orig";
+            } else {
+                ota_sha256_update(&write_sha, avb0_buf, (size_t)avb_alloc_sz);
+                cursor += avb_alloc_sz;
+            }
+        } else {
+            /* Write computed copy at new_v4_size unless it would collide with avb_orig_off */
+            if (avb_orig_off >= cursor + avb_alloc_sz) {
+                if (write_all(out_fd, avb0_buf, (size_t)avb_alloc_sz) < 0) {
+                    werr = 1; write_errno = errno; wstep = "avb0_computed";
+                } else {
+                    ota_sha256_update(&write_sha, avb0_buf, (size_t)avb_alloc_sz);
+                    cursor += avb_alloc_sz;
+                }
+            }
+            if (!werr && avb_orig_off > cursor) {
+                if (stream_write_zeros_hash(avb_orig_off - cursor, out_fd, &write_sha, zero_buf, io_sz) < 0) {
+                    werr = 1; write_errno = errno; wstep = "avb0_gap";
+                } else {
+                    cursor = avb_orig_off;
+                }
+            }
+            if (!werr) {
+                if (write_all(out_fd, avb0_buf, (size_t)avb_alloc_sz) < 0) {
+                    werr = 1; write_errno = errno; wstep = "avb0_orig";
+                } else {
+                    ota_sha256_update(&write_sha, avb0_buf, (size_t)avb_alloc_sz);
+                    cursor += avb_alloc_sz;
+                }
+            }
+        }
+    }
+
+    if (!werr && has_avbf_footer && total_write_size >= cursor + 64u) {
+        if (total_write_size >= (uint64_t)BOOT_PAGE_SIZE &&
+            (total_write_size % (uint64_t)BOOT_PAGE_SIZE) == 0u &&
+            cursor <= total_write_size - (uint64_t)BOOT_PAGE_SIZE) {
+            /* Write final 4 KiB page containing AVBf at offset +4032 so every UFS write is 4K-aligned */
+            uint64_t last_page_off = total_write_size - (uint64_t)BOOT_PAGE_SIZE;
+            if (last_page_off > cursor) {
+                if (stream_write_zeros_hash(last_page_off - cursor, out_fd, &write_sha, zero_buf, io_sz) < 0) {
+                    werr = 1; write_errno = errno; wstep = "avbf_gap";
+                } else {
+                    cursor = last_page_off;
+                }
+            }
+            if (!werr) {
+                uint8_t tail_page[BOOT_PAGE_SIZE];
+                memset(tail_page, 0, sizeof(tail_page));
+                memcpy(tail_page + (BOOT_PAGE_SIZE - sizeof(avbf_footer)), avbf_footer, sizeof(avbf_footer));
+                if (write_all(out_fd, tail_page, sizeof(tail_page)) < 0) {
+                    werr = 1; write_errno = errno; wstep = "avbf_page";
+                } else {
+                    ota_sha256_update(&write_sha, tail_page, sizeof(tail_page));
+                    cursor += sizeof(tail_page);
+                }
+            }
+        } else {
+            uint64_t footer_off = total_write_size - 64u;
+            if (footer_off > cursor) {
+                if (stream_write_zeros_hash(footer_off - cursor, out_fd, &write_sha, zero_buf, io_sz) < 0) {
+                    werr = 1; write_errno = errno; wstep = "avbf_gap";
+                } else {
+                    cursor = footer_off;
+                }
+            }
+            if (!werr) {
+                if (write_all(out_fd, avbf_footer, sizeof(avbf_footer)) < 0) {
+                    werr = 1; write_errno = errno; wstep = "avbf_footer";
+                } else {
+                    ota_sha256_update(&write_sha, avbf_footer, sizeof(avbf_footer));
+                    cursor += sizeof(avbf_footer);
+                }
+            }
+        }
+    }
+
+    if (!werr && total_write_size > cursor) {
+        if (stream_write_zeros_hash(total_write_size - cursor, out_fd, &write_sha, zero_buf, io_sz) < 0) {
+            werr = 1; write_errno = errno; wstep = "tail_zeros";
         }
     }
 
     if (!werr && fsync(out_fd) < 0) {
-        werr = 1;
+        werr = 1; write_errno = errno; wstep = "fsync";
     }
+
+#ifdef __linux__
+    if (blk_cleared_ro) {
+        (void)ioctl(out_fd, BLKROSET, &blk_was_ro);
+    }
+#endif
+    (void)blk_was_ro;
+    (void)blk_cleared_ro;
 
     free(io_buf);
     free(zero_buf);
+    free(avb0_buf);
     close(act_fd);
     close(bak_fd);
-    if (close(out_fd) < 0) werr = 1;
+    if (close(out_fd) < 0 && !werr) {
+        werr = 1; write_errno = errno; wstep = "close";
+    }
 
     if (werr) {
         if (use_tmp_rename) unlink(write_path);
-        emit_prepare_result(0, "failed while writing repacked boot image",
-                            inactive_slot, staged_build, active_info.kmi, backup_path, "");
+        char msg[256];
+        snprintf(msg, sizeof(msg),
+                 "failed while writing repacked boot image (step=%s, errno=%d: %s)",
+                 wstep, write_errno, strerror(write_errno));
+        emit_prepare_result(0, msg, inactive_slot, staged_build, active_info.kmi, backup_path, "");
         return 1;
     }
 
