@@ -978,6 +978,10 @@ if [ -d /data/adb/ksu/bin ]; then
     ln -sf "\$DATA_DIR/aurahacks-patcher" /data/adb/ksu/bin/aurahacks-patcher
 fi
 
+if [ -n "\$LEGACY_ID" ] && [ -d "/data/adb/modules_update/\$LEGACY_ID" ]; then
+    rm -rf "/data/adb/modules_update/\$LEGACY_ID"
+    ui_print "- Cleared staged legacy module update: \$LEGACY_ID"
+fi
 if [ -n "\$LEGACY_ID" ] && [ -d "/data/adb/modules/\$LEGACY_ID" ] && [ ! -f "/data/adb/modules/\$LEGACY_ID/disable" ]; then
     touch "/data/adb/modules/\$LEGACY_ID/disable"
     ui_print "- Disabled legacy module: \$LEGACY_ID"
