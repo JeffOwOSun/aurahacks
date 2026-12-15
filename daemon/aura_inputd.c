@@ -3505,6 +3505,9 @@ static void send_laser_pose_udp(float yaw_rad, float pitch_rad, bool active, boo
 
 #define OTA_PATCHER_BIN   "/data/adb/aurahacks/aurahacks-patcher"
 #define OTA_KSUD_BIN      "/data/adb/ksud"
+#define DPIN_EDID_BIN     "/data/adb/ksu/bin/dpin-edid"
+#define DPIN_STREAM_INFO  "/sys/devices/platform/soc/soc:lt7911uxc/lt7911_stream_info"
+#define DPIN_DISABLE_FLAG "/data/adb/aurahacks/disable_dpin"
 #define UPD_PREFIX_TMP    "/data/local/tmp/aurahacks_upd_"
 #define UPD_PREFIX_CACHE  "/data/user/0/com.xreal.aurahacks/cache/"
 #define UPD_STAGE_APK     "/data/local/tmp/aurahacks_upd_stage.apk"
@@ -3513,6 +3516,8 @@ static pthread_mutex_t g_ota_mu = PTHREAD_MUTEX_INITIALIZER;
 static bool g_ota_status_busy = false;
 static bool g_ota_prepare_busy = false;
 static bool g_self_update_busy = false;
+static bool g_dpin_status_busy = false;
+static bool g_dpin_switch_busy = false;
 
 static bool spawn_detached_worker(void *(*fn)(void *), void *arg) {
     pthread_attr_t attr;
@@ -3881,6 +3886,93 @@ done:
     free(args);
     pthread_mutex_lock(&g_ota_mu);
     g_self_update_busy = false;
+    pthread_mutex_unlock(&g_ota_mu);
+    return NULL;
+}
+
+static void run_dpin_status_and_send(void) {
+    int width = 0, height = 0, fps = 0;
+    FILE *sf = fopen(DPIN_STREAM_INFO, "r");
+    if (sf) {
+        char line[128];
+        while (fgets(line, sizeof(line), sf)) {
+            if (strncmp(line, "WIDTH=", 6) == 0) width = atoi(line + 6);
+            else if (strncmp(line, "HEIGHT=", 7) == 0) height = atoi(line + 7);
+            else if (strncmp(line, "FPS=", 4) == 0) fps = atoi(line + 4);
+        }
+        fclose(sf);
+    }
+    int connected = (width > 0 && height > 0) ? 1 : 0;
+
+    bool enhanced = false;
+    if (access(DPIN_DISABLE_FLAG, F_OK) != 0) {
+        FILE *mp = fopen("/proc/mounts", "r");
+        if (mp) {
+            char line[512];
+            while (fgets(line, sizeof(line), mp)) {
+                if (strstr(line, "lt7911_fw.bin") != NULL ||
+                    strstr(line, "com.qti.sensormodule.longxunlt7911uxc.bin") != NULL) {
+                    enhanced = true;
+                    break;
+                }
+            }
+            fclose(mp);
+        }
+    }
+    int can_switch = (access(DPIN_EDID_BIN, X_OK) == 0) ? 1 : 0;
+    char reply[160];
+    snprintf(reply, sizeof(reply), "DPIN_STAT %d %d %d %d %s %d\n",
+             connected, width, height, fps, enhanced ? "enhanced" : "stock", can_switch);
+    send_client_line_reliable(reply);
+}
+
+static void *dpin_status_worker(void *arg) {
+    (void)arg;
+    run_dpin_status_and_send();
+    pthread_mutex_lock(&g_ota_mu);
+    g_dpin_status_busy = false;
+    pthread_mutex_unlock(&g_ota_mu);
+    return NULL;
+}
+
+static void *dpin_switch_worker(void *arg) {
+    int want_enhanced = *(int *)arg;
+    free(arg);
+
+    char msg[320] = "";
+    int ok = 0;
+    if (access(DPIN_EDID_BIN, X_OK) != 0) {
+        snprintf(msg, sizeof(msg), "未检测到增强显示工具，请先安装有线超宽模块");
+        goto done;
+    }
+    if (want_enhanced) {
+        unlink(DPIN_DISABLE_FLAG);
+    }
+    {
+        char *sub = want_enhanced ? (char *)"flash-uw" : (char *)"restore-stock";
+        char *argv[] = { (char *)DPIN_EDID_BIN, sub, NULL };
+        char out[1024];
+        int ec = -1;
+        int r = run_execv_capture(argv, out, sizeof(out), true, &ec);
+        ota_sanitize_single_line(out);
+        fprintf(stderr, "[aura_inputd] DPIN_EDID_SWITCH %s r=%d ec=%d\n", sub, r, ec);
+        if (r == 0 && ec == 0) {
+            ok = 1;
+            snprintf(msg, sizeof(msg), "%s",
+                     want_enhanced ? "已切换为增强 EDID（重插电脑线生效）" : "已恢复为原生 EDID 规格");
+        } else {
+            snprintf(msg, sizeof(msg), "切换失败，请先拔掉连接电脑的 USB-C 线后重试");
+        }
+    }
+
+done:
+    ota_sanitize_single_line(msg);
+    char reply[400];
+    snprintf(reply, sizeof(reply), "DPIN_SWITCH_RES %d %s\n", ok, msg);
+    send_client_line_reliable(reply);
+    run_dpin_status_and_send();
+    pthread_mutex_lock(&g_ota_mu);
+    g_dpin_switch_busy = false;
     pthread_mutex_unlock(&g_ota_mu);
     return NULL;
 }
@@ -4432,6 +4524,61 @@ static void handle_client_command(const char *line) {
                 if (val >= 400.0f && val <= 3000.0f) g_cfg.viewport_h = (int)val;
                 send_viewport_frame(now_ms(), true);
             }
+        }
+        return;
+    }
+
+    if (strcmp(line, "DPIN_EDID_STATUS") == 0) {
+        bool start = false;
+        pthread_mutex_lock(&g_ota_mu);
+        if (!g_dpin_status_busy) {
+            g_dpin_status_busy = true;
+            start = true;
+        }
+        pthread_mutex_unlock(&g_ota_mu);
+        if (start && !spawn_detached_worker(dpin_status_worker, NULL)) {
+            pthread_mutex_lock(&g_ota_mu);
+            g_dpin_status_busy = false;
+            pthread_mutex_unlock(&g_ota_mu);
+        }
+        return;
+    }
+
+    if (strncmp(line, "DPIN_EDID_SWITCH ", 17) == 0) {
+        const char *mode = line + 17;
+        int want_enhanced = -1;
+        if (strcmp(mode, "enhanced") == 0) want_enhanced = 1;
+        else if (strcmp(mode, "stock") == 0) want_enhanced = 0;
+        if (want_enhanced < 0) {
+            send_client_line_reliable("DPIN_SWITCH_RES 0 无效的 EDID 规格参数\n");
+            return;
+        }
+        bool start = false;
+        pthread_mutex_lock(&g_ota_mu);
+        if (!g_dpin_switch_busy) {
+            g_dpin_switch_busy = true;
+            start = true;
+        }
+        pthread_mutex_unlock(&g_ota_mu);
+        if (!start) {
+            send_client_line_reliable("DPIN_SWITCH_RES 0 正在切换 EDID 规格，请稍候\n");
+            return;
+        }
+        int *arg = (int *)malloc(sizeof(int));
+        if (!arg) {
+            pthread_mutex_lock(&g_ota_mu);
+            g_dpin_switch_busy = false;
+            pthread_mutex_unlock(&g_ota_mu);
+            send_client_line_reliable("DPIN_SWITCH_RES 0 内存不足\n");
+            return;
+        }
+        *arg = want_enhanced;
+        if (!spawn_detached_worker(dpin_switch_worker, arg)) {
+            free(arg);
+            pthread_mutex_lock(&g_ota_mu);
+            g_dpin_switch_busy = false;
+            pthread_mutex_unlock(&g_ota_mu);
+            send_client_line_reliable("DPIN_SWITCH_RES 0 无法启动切换任务\n");
         }
         return;
     }

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>AuraHacks — Android XR Native Design Mockup (16:10 Spatial Panel)</title>
+<title>AuraHacks — Android XR Native Design Mockup v1.3 (16:10 Spatial Panel)</title>
 <style>
   :root {
     /* Material 3 Expressive for Android XR — Dark Spatial Tonal Ramp */
@@ -58,6 +58,7 @@
     --r-dialog: 28px;
     --r-card: 24px;
     --r-subcard: 16px;
+    --r-appicon: 10px;
     --r-pill: 999px;
 
     /* Typography */
@@ -97,7 +98,7 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 36px 24px 28px;
+    padding: 36px 24px 24px;
     background:
       radial-gradient(ellipse 68% 58% at 18% 22%, rgba(44, 38, 32, 0.42) 0%, transparent 65%),
       radial-gradient(ellipse 62% 54% at 84% 26%, rgba(28, 44, 66, 0.44) 0%, transparent 62%),
@@ -105,7 +106,6 @@
       linear-gradient(180deg, #090C11 0%, #06080B 55%, #0A0D13 100%);
   }
 
-  /* Subtle spatial architectural room-depth horizon hint */
   .xr-environment::before {
     content: "";
     position: absolute;
@@ -121,7 +121,7 @@
   /* Whisper-quiet off-panel prototype inspector bar */
   .demo-toolbar {
     position: fixed;
-    top: 12px;
+    top: 10px;
     right: 18px;
     display: flex;
     align-items: center;
@@ -154,15 +154,19 @@
     color: var(--xr-on-surface);
   }
   .demo-chip.active {
+    background: rgba(23, 43, 33, 0.92);
+    border-color: rgba(143, 213, 166, 0.28);
+    color: var(--xr-ok-fg);
+  }
+  .demo-chip.active-warn {
     background: rgba(50, 38, 19, 0.92);
     border-color: var(--xr-warn-border);
     color: var(--xr-warn-fg);
   }
   .demo-spec-tag {
-    font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 11.5px;
     color: var(--xr-on-surface-muted);
-    padding: 0 8px;
+    padding: 0 6px;
   }
 
   /* ================================================================
@@ -174,7 +178,7 @@
     flex-direction: column;
     align-items: center;
     width: min(1280px, calc(100vw - 40px));
-    height: min(800px, calc(100vh - 82px));
+    height: min(800px, calc(100vh - 76px));
     max-width: 1280px;
     max-height: 800px;
   }
@@ -198,7 +202,7 @@
 
   /* Authentic Android XR bottom window grabber handle */
   .xr-window-bar {
-    margin-top: 14px;
+    margin-top: 12px;
     display: flex;
     align-items: center;
     gap: 14px;
@@ -234,20 +238,23 @@
   }
 
   /* ================================================================
-     LEFT NAVIGATION RAIL (268dp FIXED)
+     LEFT NAVIGATION RAIL (SCROLL-SAFE, CLEAN BRAND, ALL 6 ITEMS VISIBLE)
      ================================================================ */
   .nav-rail {
-    width: 268px;
+    width: 256px;
     flex-shrink: 0;
+    height: 100%;
     background: var(--xr-surface-low);
     border-right: 1px solid rgba(255, 255, 255, 0.06);
     display: flex;
     flex-direction: column;
-    padding: 24px 16px 20px;
+    padding: 22px 14px 18px;
+    min-height: 0;
   }
 
   .rail-brand {
-    padding: 4px 12px 20px;
+    padding: 2px 12px 18px;
+    flex-shrink: 0;
   }
   .rail-brand-top {
     display: flex;
@@ -266,34 +273,13 @@
     color: var(--xr-primary);
     flex-shrink: 0;
   }
-  .rail-title-wrap {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-  }
   .rail-title {
     font-size: 18px;
     font-weight: 500;
     letter-spacing: -0.01em;
     color: var(--xr-on-surface);
   }
-  .rail-ver {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    color: var(--xr-on-surface-muted);
-  }
-  .rail-telemetry {
-    margin-top: 12px;
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    padding: 5px 11px;
-    border-radius: var(--r-pill);
-    background: var(--xr-surface-container);
-    font-size: 12px;
-    color: var(--xr-on-surface-variant);
-    font-variant-numeric: tabular-nums;
-  }
+
   .dot {
     width: 7px;
     height: 7px;
@@ -310,12 +296,23 @@
     flex-direction: column;
     gap: 4px;
     flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding-right: 2px;
+  }
+  .rail-nav::-webkit-scrollbar {
+    width: 4px;
+  }
+  .rail-nav::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.12);
+    border-radius: 99px;
   }
 
   .rail-item {
     position: relative;
-    height: 56px;
-    padding: 0 18px;
+    height: 48px;
+    flex-shrink: 0;
+    padding: 0 16px;
     border: none;
     border-radius: var(--r-pill);
     background: transparent;
@@ -373,18 +370,16 @@
 
   .rail-divider {
     height: 1px;
+    flex-shrink: 0;
     background: var(--xr-outline-variant);
-    margin: 8px 14px;
+    margin: 6px 14px;
   }
 
   .rail-footer {
-    padding: 12px 12px 2px;
-    font-family: var(--font-mono);
-    font-size: 11.5px;
+    padding: 12px 14px 2px;
+    font-size: 12.5px;
     color: var(--xr-on-surface-muted);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
+    flex-shrink: 0;
   }
 
   /* ================================================================
@@ -396,7 +391,7 @@
     height: 100%;
     overflow-y: auto;
     overflow-x: hidden;
-    padding: 30px 38px 44px;
+    padding: 30px 40px 44px;
     scroll-behavior: smooth;
   }
   .content-pane::-webkit-scrollbar {
@@ -449,11 +444,6 @@
     line-height: 20px;
     color: var(--xr-on-surface-variant);
   }
-  .mono-id {
-    font-family: var(--font-mono);
-    font-size: 12.5px;
-    color: var(--xr-on-surface-muted);
-  }
 
   /* ================================================================
      STATUS CHIPS (SEMANTIC TONAL PILLS)
@@ -488,17 +478,17 @@
   }
 
   /* ================================================================
-     INLINE ALERT BANNER (PENDING OTA)
+     INLINE ALERT BANNER (PENDING SYSTEM UPDATE)
      ================================================================ */
   .ota-banner {
     display: none;
     align-items: center;
     gap: 16px;
-    padding: 18px 20px;
+    padding: 16px 20px;
     border-radius: var(--r-card);
     background: var(--xr-warn-bg);
     border: 1px solid var(--xr-warn-border);
-    margin-bottom: 24px;
+    margin-bottom: 22px;
   }
   .ota-banner.visible {
     display: flex;
@@ -545,91 +535,6 @@
   }
 
   /* ================================================================
-     OVERVIEW 2x2 MODULAR STATUS GRID
-     ================================================================ */
-  .module-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px;
-    margin-bottom: 28px;
-  }
-  .module-card {
-    position: relative;
-    background: var(--xr-surface-container);
-    border: 1px solid var(--xr-card-rim);
-    border-radius: var(--r-card);
-    padding: 20px 22px;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    cursor: pointer;
-    text-align: left;
-    font-family: var(--font-sans);
-    color: inherit;
-    transition: background 0.16s var(--ease-m3), box-shadow 0.16s var(--ease-m3), transform 0.12s var(--ease-m3);
-  }
-  .module-card:hover {
-    background: #23262E;
-    box-shadow: var(--xr-gaze-halo);
-  }
-  .module-card:active {
-    transform: scale(0.99);
-  }
-  .module-card-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-  }
-  .module-icon-badge {
-    width: 40px;
-    height: 40px;
-    border-radius: 14px;
-    background: var(--xr-surface-high);
-    color: var(--xr-primary);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .module-icon-badge svg {
-    width: 22px;
-    height: 22px;
-  }
-  .module-card-title {
-    font-size: 16px;
-    font-weight: 500;
-    color: var(--xr-on-surface);
-    line-height: 22px;
-  }
-  .module-card-id {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    color: var(--xr-on-surface-muted);
-    margin-top: 2px;
-  }
-  .module-card-bottom {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 10px;
-    padding-top: 4px;
-    border-top: 1px solid var(--xr-outline-variant);
-  }
-  .module-hero-val {
-    font-size: 20px;
-    font-weight: 500;
-    color: var(--xr-on-surface);
-    font-variant-numeric: tabular-nums;
-  }
-  .module-meta {
-    font-size: 13.5px;
-    color: var(--xr-on-surface-variant);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  /* ================================================================
      CATEGORY EYEBROWS & GROUPED PREFERENCE CARDS (ANDROID SETTINGS)
      ================================================================ */
   .section-head {
@@ -637,7 +542,7 @@
     align-items: center;
     justify-content: space-between;
     padding: 0 16px;
-    margin: 26px 0 10px;
+    margin: 24px 0 10px;
   }
   .section-head:first-of-type {
     margin-top: 0;
@@ -657,13 +562,13 @@
     margin-bottom: 16px;
   }
   .pref-card-padded {
-    padding: 20px 22px;
+    padding: 18px 22px;
   }
 
   .pref-row {
     position: relative;
-    min-height: 68px;
-    padding: 14px 22px;
+    min-height: 66px;
+    padding: 13px 22px;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -694,6 +599,23 @@
   .pref-block {
     position: relative;
     padding: 18px 22px;
+  }
+  .sub-controls-group {
+    position: relative;
+    transition: opacity 0.18s var(--ease-m3);
+  }
+  .sub-controls-group::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 22px;
+    right: 22px;
+    height: 1px;
+    background: var(--xr-outline-variant);
+  }
+  .sub-controls-group.disabled-block {
+    opacity: 0.42;
+    pointer-events: none;
   }
 
   .pref-left {
@@ -728,6 +650,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .pref-sub.wrap {
+    white-space: normal;
+  }
   .pref-right {
     display: flex;
     align-items: center;
@@ -736,7 +661,169 @@
   }
 
   /* ================================================================
-     MATERIAL 3 PILL SWITCH (52 x 32dp inside 56dp HIT ZONE)
+     LIVE WIRED SIGNAL STRIP & NON-CLICKABLE 2-COL EDID COMPARISON TABLE
+     ================================================================ */
+  .signal-card-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+  }
+  .signal-left {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-width: 0;
+    flex: 1;
+  }
+  .signal-icon-well {
+    width: 44px;
+    height: 44px;
+    border-radius: 14px;
+    background: var(--xr-ok-bg);
+    color: var(--xr-ok-fg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: background 0.18s var(--ease-m3), color 0.18s var(--ease-m3);
+  }
+  .signal-icon-well.idle {
+    background: var(--xr-surface-high);
+    color: var(--xr-on-surface-variant);
+  }
+  .signal-icon-well svg {
+    width: 22px;
+    height: 22px;
+  }
+  .signal-title {
+    font-size: 17px;
+    font-weight: 500;
+    color: var(--xr-on-surface);
+    font-variant-numeric: tabular-nums;
+  }
+  .signal-sub {
+    margin-top: 2px;
+    font-size: 14px;
+    color: var(--xr-on-surface-variant);
+    line-height: 20px;
+  }
+
+  /* Read-Only 2-Column EDID Comparison Table (Zero Click / Zero Hover) */
+  .edid-table-wrap {
+    margin-top: 16px;
+    border-radius: var(--r-subcard);
+    background: var(--xr-surface-low);
+    border: 1px solid var(--xr-outline-variant);
+    overflow: hidden;
+    cursor: default;
+    pointer-events: none;
+  }
+  .edid-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+  }
+  .edid-table th,
+  .edid-table td {
+    padding: 11px 16px;
+    text-align: left;
+    border-bottom: 1px solid var(--xr-outline-variant);
+    font-size: 14px;
+  }
+  .edid-table tr:last-child td {
+    border-bottom: none;
+  }
+  .edid-table thead th {
+    padding-top: 12px;
+    padding-bottom: 12px;
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--xr-on-surface-variant);
+    background: rgba(255, 255, 255, 0.02);
+  }
+  .edid-table th.col-spec,
+  .edid-table td.col-spec {
+    width: 44%;
+  }
+  .edid-table th.col-stock,
+  .edid-table td.col-stock,
+  .edid-table th.col-enh,
+  .edid-table td.col-enh {
+    width: 28%;
+    text-align: center;
+  }
+  .edid-spec-main {
+    color: var(--xr-on-surface);
+    font-weight: 500;
+  }
+  .edid-spec-sub {
+    margin-left: 8px;
+    font-size: 13px;
+    color: var(--xr-on-surface-muted);
+    font-weight: 400;
+  }
+  .edid-table td.col-stock,
+  .edid-table td.col-enh {
+    color: var(--xr-on-surface-muted);
+    transition: background 0.18s var(--ease-m3), color 0.18s var(--ease-m3);
+  }
+  /* Active EDID column calm tonal highlight */
+  .edid-table[data-active-edid="stock"] th.col-stock,
+  .edid-table[data-active-edid="enhanced"] th.col-enh {
+    background: rgba(0, 74, 119, 0.24);
+    color: var(--xr-primary);
+  }
+  .edid-table[data-active-edid="stock"] td.col-stock,
+  .edid-table[data-active-edid="enhanced"] td.col-enh {
+    background: rgba(0, 74, 119, 0.14);
+    color: var(--xr-on-surface);
+    font-weight: 500;
+  }
+  .col-active-pill {
+    display: none;
+    margin-left: 6px;
+    padding: 2px 8px;
+    border-radius: var(--r-pill);
+    background: var(--xr-primary-container);
+    color: var(--xr-on-primary-container);
+    font-size: 11.5px;
+    font-weight: 500;
+    vertical-align: middle;
+  }
+  .edid-table[data-active-edid="stock"] th.col-stock .col-active-pill,
+  .edid-table[data-active-edid="enhanced"] th.col-enh .col-active-pill {
+    display: inline-block;
+  }
+  .edid-helper-caption {
+    margin-top: 12px;
+    font-size: 14px;
+    color: var(--xr-on-surface-variant);
+    line-height: 20px;
+  }
+
+  /* ================================================================
+     NATIVE 40x40 APP ICONS (USER CONTENT — FULL COLOR SQUIRCLE)
+     ================================================================ */
+  .app-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: var(--r-appicon);
+    flex-shrink: 0;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.10);
+  }
+  .app-icon svg {
+    width: 40px;
+    height: 40px;
+    display: block;
+  }
+
+  /* ================================================================
+     MATERIAL 3 PILL SWITCH (52 x 32dp)
      ================================================================ */
   .m3-switch {
     position: relative;
@@ -831,8 +918,8 @@
   }
   .seg-bar.compact .seg-btn {
     height: 36px;
-    padding: 0 12px;
-    font-size: 13px;
+    padding: 0 13px;
+    font-size: 13.5px;
   }
   .seg-btn:hover {
     background: var(--xr-hover-layer);
@@ -856,7 +943,7 @@
   }
 
   /* ================================================================
-     MATERIAL 3 EXPRESSIVE SPATIAL SLIDER (12dp TRACK + VERTICAL PILL HANDLE)
+     MATERIAL 3 EXPRESSIVE SPATIAL SLIDER
      ================================================================ */
   .slider-block {
     display: flex;
@@ -1029,7 +1116,6 @@
     font-size: 13.5px;
   }
 
-  /* Filter / Preset Choice Chips */
   .chip-row {
     display: flex;
     flex-wrap: wrap;
@@ -1084,30 +1170,122 @@
   }
 
   /* ================================================================
-     SPECIALIZED SUB-PATTERNS (METRICS, SLOTS, CURVE PREVIEW, PRESSURE)
+     CURVE TOP-DOWN DIAGRAM & SHARPNESS LIVE IMPACT PREVIEW
      ================================================================ */
-  .metric-strip {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px;
-  }
-  .metric-well {
+  .curve-visual {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 16px 20px;
+    border-radius: var(--r-subcard);
     background: var(--xr-surface-low);
     border: 1px solid var(--xr-outline-variant);
-    border-radius: var(--r-subcard);
-    padding: 14px 16px;
+    margin-bottom: 16px;
   }
-  .metric-well-label {
+  .curve-visual-info {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1;
+    min-width: 0;
+  }
+  .curve-visual-big {
+    font-size: 20px;
+    font-weight: 500;
+    color: var(--xr-on-surface);
+    font-variant-numeric: tabular-nums;
+  }
+  .curve-visual-desc {
+    font-size: 14px;
+    color: var(--xr-on-surface-variant);
+  }
+  .curve-diagram-box {
+    flex-shrink: 0;
+    background: rgba(17, 19, 24, 0.72);
+    border: 1px solid var(--xr-outline-variant);
+    border-radius: 14px;
+    padding: 6px 10px 4px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .sharpness-preview {
+    display: flex;
+    align-items: stretch;
+    gap: 16px;
+    padding: 14px 16px;
+    border-radius: var(--r-subcard);
+    background: var(--xr-surface-low);
+    border: 1px solid var(--xr-outline-variant);
+    margin-bottom: 14px;
+  }
+  .sharpness-specimen {
+    width: 196px;
+    flex-shrink: 0;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: #101217;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+  }
+  .specimen-tag {
+    font-size: 11px;
+    color: var(--xr-on-surface-muted);
+    letter-spacing: 0.02em;
+  }
+  .specimen-sample {
+    transition: filter 0.18s var(--ease-m3), opacity 0.18s var(--ease-m3);
+  }
+  .specimen-big {
+    font-size: 19px;
+    font-weight: 500;
+    color: var(--xr-on-surface);
+    line-height: 24px;
+  }
+  .specimen-small {
+    margin-top: 2px;
+    font-size: 11px;
+    color: var(--xr-on-surface-variant);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.01em;
+  }
+  .specimen-sample.ss-10 { filter: blur(0.85px); opacity: 0.82; }
+  .specimen-sample.ss-15 { filter: blur(0.35px); opacity: 0.92; }
+  .specimen-sample.ss-20 { filter: none; opacity: 1; }
+  .specimen-sample.ss-30 { filter: contrast(1.08); opacity: 1; text-shadow: 0 0 0.4px rgba(227, 227, 232, 0.35); }
+
+  .sharpness-impacts {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 10px;
+  }
+  .impact-row {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .impact-label {
     font-size: 12.5px;
+    font-weight: 500;
     color: var(--xr-on-surface-muted);
   }
-  .metric-well-val {
-    margin-top: 4px;
-    font-size: 15px;
-    font-weight: 500;
+  .impact-text {
+    font-size: 14px;
+    line-height: 20px;
     color: var(--xr-on-surface);
   }
 
+  /* ================================================================
+     SLOTS, PRESSURE METER & COLLAPSED DIAGNOSTICS
+     ================================================================ */
   .slot-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1128,41 +1306,13 @@
     margin-bottom: 8px;
   }
   .slot-name {
-    font-size: 14.5px;
+    font-size: 15px;
     font-weight: 500;
     color: var(--xr-on-surface);
   }
   .slot-meta {
-    font-size: 13.5px;
+    font-size: 14px;
     line-height: 21px;
-    color: var(--xr-on-surface-variant);
-    font-family: var(--font-mono);
-  }
-
-  .curve-visual {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 18px;
-    padding: 14px 18px;
-    border-radius: var(--r-subcard);
-    background: var(--xr-surface-low);
-    border: 1px solid var(--xr-outline-variant);
-    margin-bottom: 16px;
-  }
-  .curve-visual-info {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-  .curve-visual-big {
-    font-size: 20px;
-    font-weight: 500;
-    color: var(--xr-on-surface);
-    font-variant-numeric: tabular-nums;
-  }
-  .curve-visual-desc {
-    font-size: 13.5px;
     color: var(--xr-on-surface-variant);
   }
 
@@ -1184,8 +1334,8 @@
   .pressure-nums {
     display: flex;
     align-items: baseline;
-    gap: 14px;
-    font-size: 13.5px;
+    gap: 16px;
+    font-size: 14px;
     color: var(--xr-on-surface-variant);
     font-variant-numeric: tabular-nums;
   }
@@ -1217,13 +1367,13 @@
     left: 21%;
   }
 
-  .code-note {
-    padding: 16px 22px;
+  .diag-note {
+    padding: 16px 22px 20px;
     font-size: 13.5px;
     line-height: 22px;
     color: var(--xr-on-surface-variant);
   }
-  .code-note code {
+  .diag-note code {
     font-family: var(--font-mono);
     font-size: 12.5px;
     color: var(--xr-primary);
@@ -1231,12 +1381,33 @@
     padding: 2px 7px;
     border-radius: 6px;
   }
-  .code-steps {
-    margin: 8px 0 0;
+  .diag-steps {
+    margin: 6px 0 0;
     padding-left: 18px;
     display: flex;
     flex-direction: column;
     gap: 6px;
+  }
+  .diag-kv-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin: 12px 0 14px;
+  }
+  .diag-kv-card {
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--xr-outline-variant);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--xr-on-surface-muted);
+  }
+  .diag-kv-card strong {
+    display: block;
+    color: var(--xr-on-surface-variant);
+    font-weight: 500;
   }
 
   .perm-grid {
@@ -1280,7 +1451,7 @@
   }
   .spatial-dialog {
     width: 100%;
-    max-width: 480px;
+    max-width: 460px;
     background: var(--xr-surface-high);
     border: 1px solid var(--xr-surface-rim);
     border-radius: var(--r-dialog);
@@ -1314,12 +1485,12 @@
   .dialog-kv {
     background: var(--xr-surface-container);
     border-radius: var(--r-subcard);
-    padding: 12px 16px;
+    padding: 14px 16px;
     margin-bottom: 22px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    font-size: 13.5px;
+    gap: 10px;
+    font-size: 14px;
   }
   .dialog-kv-row {
     display: flex;
@@ -1327,11 +1498,11 @@
     gap: 12px;
   }
   .dialog-kv-k {
-    color: var(--xr-on-surface-muted);
+    color: var(--xr-on-surface-variant);
   }
   .dialog-kv-v {
-    font-family: var(--font-mono);
     color: var(--xr-on-surface);
+    font-weight: 500;
     text-align: right;
   }
   .dialog-actions {
@@ -1374,10 +1545,9 @@
     color: var(--xr-primary);
   }
 
-  /* Optional persistent spatial gaze-halo showcase mode */
-  body.gaze-demo .module-card:first-child {
-    box-shadow: var(--xr-gaze-halo);
-    background: #23262E;
+  body.gaze-demo #page-quick .pref-row:first-child {
+    background: var(--xr-hover-layer);
+    box-shadow: inset 0 0 0 1.5px rgba(168, 199, 250, 0.30);
   }
 </style>
 </head>
@@ -1390,11 +1560,10 @@
       <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M3.5 14.5c2.4-4.2 5.4-6.3 8.5-6.3s6.1 2.1 8.5 6.3"/>
       <circle cx="12" cy="14.5" r="2.2" fill="currentColor"/>
     </symbol>
-    <symbol id="ic-dashboard" viewBox="0 0 24 24">
-      <rect x="3.5" y="3.5" width="7" height="7" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
-      <rect x="13.5" y="3.5" width="7" height="7" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
-      <rect x="3.5" y="13.5" width="7" height="7" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
-      <rect x="13.5" y="13.5" width="7" height="7" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+    <symbol id="ic-tune" viewBox="0 0 24 24">
+      <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M4 7h9M17 7h3M4 17h3M11 17h9"/>
+      <circle cx="15" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
+      <circle cx="9" cy="17" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
     </symbol>
     <symbol id="ic-speed" viewBox="0 0 24 24">
       <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M4.5 16.5a8.5 8.5 0 1 1 15 0"/>
@@ -1428,10 +1597,6 @@
       <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M12 4L3.5 19h17L12 4z"/>
       <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M12 9.5v4.5"/>
       <circle cx="12" cy="16.4" r="1" fill="currentColor"/>
-    </symbol>
-    <symbol id="ic-vibration" viewBox="0 0 24 24">
-      <rect x="8" y="4.5" width="8" height="15" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/>
-      <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M4.5 8v8M19.5 8v8M2 10v4M22 10v4"/>
     </symbol>
     <symbol id="ic-usb" viewBox="0 0 24 24">
       <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 4v14M9.5 6.5L12 4l2.5 2.5M12 14l4.5-3v-1.5M12 15.5L7.5 12.5V11"/>
@@ -1474,37 +1639,31 @@
 
 <!-- Quiet Prototype Controls (Outside XR Panel) -->
 <div class="demo-toolbar" aria-label="Mockup Preview Controls">
-  <span class="demo-spec-tag">1280×800 · 16:10 · M3 XR</span>
-  <button class="demo-chip active" id="demoOtaToggle" title="切换挂起 OTA 状态预览">模拟挂起 OTA</button>
+  <span class="demo-spec-tag">1280×800 · Android XR · v1.3</span>
+  <button class="demo-chip active" id="demoWiredToggle" title="切换电脑有线输入连接状态预览">模拟有线输入</button>
+  <button class="demo-chip active-warn" id="demoOtaToggle" title="切换待安装系统更新预览">模拟系统更新</button>
   <button class="demo-chip" id="demoGazeToggle" title="高亮展示激光悬停光晕">悬停光晕示例</button>
 </div>
 
 <div class="xr-environment">
   <div class="spatial-panel-wrap">
-    <main class="spatial-panel" role="application" aria-label="AuraHacks Android XR Spatial Settings">
+    <main class="spatial-panel" role="application" aria-label="AuraHacks Android XR Settings">
 
       <!-- ==============================================================
-           LEFT NAVIGATION RAIL (6 DESTINATIONS)
+           LEFT NAVIGATION RAIL (CLEAN BRAND, 48px ITEMS, SCROLL-SAFE)
            ============================================================== -->
-      <aside class="nav-rail" aria-label="模块导航">
+      <aside class="nav-rail" aria-label="功能导航">
         <div class="rail-brand">
           <div class="rail-brand-top">
             <div class="rail-logo"><svg width="20" height="20"><use href="#ic-brand"/></svg></div>
-            <div class="rail-title-wrap">
-              <span class="rail-title">AuraHacks</span>
-              <span class="rail-ver">v4.0</span>
-            </div>
-          </div>
-          <div class="rail-telemetry">
-            <span class="dot dot-ok"></span>
-            <span id="railTelemetryText">已连接 · 90 Hz · LRA</span>
+            <span class="rail-title">AuraHacks</span>
           </div>
         </div>
 
         <nav class="rail-nav">
-          <button class="rail-item active" data-page="overview">
-            <svg><use href="#ic-dashboard"/></svg>
-            <span>总览</span>
+          <button class="rail-item active" data-page="quick">
+            <svg><use href="#ic-tune"/></svg>
+            <span>快捷开关</span>
           </button>
 
           <div class="rail-divider"></div>
@@ -1531,14 +1690,11 @@
           <button class="rail-item" data-page="system">
             <svg><use href="#ic-shield"/></svg>
             <span>系统与守护</span>
-            <span class="rail-ota-dot visible" id="railOtaDot" title="检测到待处理系统 OTA"></span>
+            <span class="rail-ota-dot visible" id="railOtaDot" title="检测到待安装系统更新"></span>
           </button>
         </nav>
 
-        <div class="rail-footer">
-          <span>XREAL Aura</span>
-          <span>axrpuck</span>
-        </div>
+        <div class="rail-footer">XREAL Aura</div>
       </aside>
 
       <!-- ==============================================================
@@ -1546,99 +1702,68 @@
            ============================================================== -->
       <section class="content-pane" id="contentPane">
 
-        <!-- ================= PAGE 1: OVERVIEW ================= -->
-        <div class="page active" id="page-overview">
+        <!-- ================= PAGE 1: QUICK TOGGLES (REPLACES DUPLICATE OVERVIEW) ================= -->
+        <div class="page active" id="page-quick">
           <div class="page-header">
             <div>
-              <h1 class="page-title">总览</h1>
-              <p class="page-subtitle">4 个解耦功能模块独立运行，任一模块异常自动隔离回退</p>
+              <h1 class="page-title">快捷开关</h1>
+              <p class="page-subtitle">高频功能一键开关与快捷操作</p>
             </div>
-            <span class="status-chip status-ok"><span class="dot dot-ok"></span>核心守护正常</span>
+            <span class="status-chip status-ok"><span class="dot dot-ok"></span>运行正常</span>
           </div>
 
-          <!-- Conditional Pending OTA Inline Banner -->
+          <!-- Conditional Pending System Update Inline Banner -->
           <div class="ota-banner visible" id="overviewOtaBanner">
             <svg class="ota-banner-icon"><use href="#ic-warning"/></svg>
             <div class="ota-banner-body">
-              <div class="ota-banner-title">检测到已下载的系统更新 (槽位 _b)</div>
-              <div class="ota-banner-desc">KMI android14-6.1 完全兼容，重启前请保留 KernelSU Root。</div>
+              <div class="ota-banner-title">系统更新已准备就绪</div>
+              <div class="ota-banner-desc">重启安装前请先保留 Root 权限，避免增强功能失效。</div>
             </div>
             <button class="btn-warn-tonal" data-jump="system">前往保留 Root</button>
           </div>
 
-          <!-- 2x2 Decoupled Modular Status Grid -->
-          <div class="module-grid">
-            <button class="module-card" data-jump="refresh">
-              <div class="module-card-top">
-                <div class="module-icon-badge"><svg><use href="#ic-speed"/></svg></div>
-                <span class="status-chip status-ok"><span class="dot dot-ok"></span>已锁定</span>
-              </div>
-              <div>
-                <div class="module-card-title">刷新率</div>
-                <div class="module-card-id">aura-refresh-rate</div>
-              </div>
-              <div class="module-card-bottom">
-                <span class="module-hero-val" id="ovHzVal">90 Hz</span>
-                <span class="module-meta">开机自愈保持</span>
-              </div>
-            </button>
-
-            <button class="module-card" data-jump="dpin">
-              <div class="module-card-top">
-                <div class="module-icon-badge"><svg><use href="#ic-monitor"/></svg></div>
-                <span class="status-chip status-ok"><span class="dot dot-ok"></span>已就绪</span>
-              </div>
-              <div>
-                <div class="module-card-title">有线显示</div>
-                <div class="module-card-id">aura-dpin-ultrawide</div>
-              </div>
-              <div class="module-card-bottom">
-                <span class="module-hero-val">Preset C</span>
-                <span class="module-meta">4K60 · 21:9@90Hz</span>
-              </div>
-            </button>
-
-            <button class="module-card" data-jump="curved">
-              <div class="module-card-top">
-                <div class="module-icon-badge"><svg><use href="#ic-curved"/></svg></div>
-                <span class="status-chip status-ok"><span class="dot dot-ok"></span>已自愈</span>
-              </div>
-              <div>
-                <div class="module-card-title">曲面与锐度</div>
-                <div class="module-card-id">aura-curved-panels</div>
-              </div>
-              <div class="module-card-bottom">
-                <span class="module-hero-val" id="ovCurveVal">85% · 2.0×</span>
-                <span class="module-meta" id="ovCurveMeta">含 16:10 窗口</span>
-              </div>
-            </button>
-
-            <button class="module-card" data-jump="pointer">
-              <div class="module-card-top">
-                <div class="module-icon-badge"><svg><use href="#ic-pointer"/></svg></div>
-                <span class="status-chip status-ok"><span class="dot dot-ok"></span>运行中</span>
-              </div>
-              <div>
-                <div class="module-card-title">指针与触控</div>
-                <div class="module-card-id">aura-spatial-mouse</div>
-              </div>
-              <div class="module-card-bottom">
-                <span class="module-hero-val" id="ovPointerVal">3DoF 激光</span>
-                <span class="module-meta" id="ovPointerMeta">近端光束 · LRA 75%</span>
-              </div>
-            </button>
-          </div>
-
+          <!-- Unified Two-Way Synced High-Frequency Quick Toggles -->
           <div class="section-head">
-            <span class="section-eyebrow">常用开关</span>
+            <span class="section-eyebrow">高频开关</span>
           </div>
           <div class="pref-card">
+            <div class="pref-row clickable" data-quick-action="hz90">
+              <div class="pref-left">
+                <svg class="pref-icon"><use href="#ic-speed"/></svg>
+                <div class="pref-text">
+                  <div class="pref-title">90 Hz 高刷输出</div>
+                  <div class="pref-sub" id="qtHzSub">当前 90 Hz · 画面更顺滑</div>
+                </div>
+              </div>
+              <div class="pref-right">
+                <div class="m3-switch checked" id="qtHzSwitch">
+                  <svg class="m3-switch-check"><use href="#ic-check"/></svg>
+                </div>
+              </div>
+            </div>
+
+            <div class="pref-row clickable" data-quick-action="curvedToggle">
+              <div class="pref-left">
+                <svg class="pref-icon"><use href="#ic-curved"/></svg>
+                <div class="pref-text">
+                  <div class="pref-title">空间曲面屏</div>
+                  <div class="pref-sub" id="qtCurveSub">当前 85% · 眼心等距</div>
+                </div>
+              </div>
+              <div class="pref-right">
+                <button class="btn btn-secondary btn-sm" data-toast="已打开空间曲面与锐度浮层" onclick="event.stopPropagation()">浮层</button>
+                <div class="m3-switch checked" id="qtCurveSwitch">
+                  <svg class="m3-switch-check"><use href="#ic-check"/></svg>
+                </div>
+              </div>
+            </div>
+
             <div class="pref-row clickable" data-toggle-key="airMouse">
               <div class="pref-left">
                 <svg class="pref-icon"><use href="#ic-pointer"/></svg>
                 <div class="pref-text">
-                  <div class="pref-title">3DoF 绝对激光指针</div>
-                  <div class="pref-sub">腰部视角起射与近端渐隐光束，整板 90Hz 触控滑屏</div>
+                  <div class="pref-title">3DoF 激光指针</div>
+                  <div class="pref-sub">手腕自然指向，触控板整板直滑翻页</div>
                 </div>
               </div>
               <div class="pref-right">
@@ -1653,7 +1778,7 @@
                 <svg class="pref-icon"><use href="#ic-glasses"/></svg>
                 <div class="pref-text">
                   <div class="pref-title">平放与静置自动休眠</div>
-                  <div class="pref-sub">静置自动关闭激光并交还原生手势追踪，拿起即醒</div>
+                  <div class="pref-sub">放下自动关闭激光并交还原生手势，拿起即醒</div>
                 </div>
               </div>
               <div class="pref-right">
@@ -1667,12 +1792,57 @@
               <div class="pref-left">
                 <svg class="pref-icon"><use href="#ic-hand"/></svg>
                 <div class="pref-text">
-                  <div class="pref-title">锁定空鼠模式（防手势误触）</div>
-                  <div class="pref-sub">持续保活 MOUSE 模式，彻底防日常动作误触</div>
+                  <div class="pref-title">防手势误触</div>
+                  <div class="pref-sub">关闭原生手势识别，保持指针稳定响应</div>
                 </div>
               </div>
               <div class="pref-right">
                 <div class="m3-switch" data-bind-switch="handLock">
+                  <svg class="m3-switch-check"><use href="#ic-check"/></svg>
+                </div>
+              </div>
+            </div>
+
+            <div class="pref-row clickable" data-toggle-key="wmHid">
+              <div class="pref-left">
+                <svg class="pref-icon"><use href="#ic-usb"/></svg>
+                <div class="pref-text">
+                  <div class="pref-title">有线投屏直控电脑</div>
+                  <div class="pref-sub">同一根 USB-C 线直接控制 Mac / Windows 鼠标</div>
+                </div>
+              </div>
+              <div class="pref-right">
+                <div class="m3-switch checked" data-bind-switch="wmHid">
+                  <svg class="m3-switch-check"><use href="#ic-check"/></svg>
+                </div>
+              </div>
+            </div>
+
+            <div class="pref-row clickable" data-toggle-key="bypass">
+              <div class="pref-left">
+                <svg class="pref-icon"><use href="#ic-bolt"/></svg>
+                <div class="pref-text">
+                  <div class="pref-title">硬件旁路充电</div>
+                  <div class="pref-sub" id="qtBypassSub">达到 80% 上限停止给电池充电，降低发热</div>
+                </div>
+              </div>
+              <div class="pref-right">
+                <div class="m3-switch checked" data-bind-switch="bypass">
+                  <svg class="m3-switch-check"><use href="#ic-check"/></svg>
+                </div>
+              </div>
+            </div>
+
+            <div class="pref-row clickable" data-toggle-key="multiAudio">
+              <div class="pref-left">
+                <svg class="pref-icon"><use href="#ic-audio"/></svg>
+                <div class="pref-text">
+                  <div class="pref-title">多视频同时播放</div>
+                  <div class="pref-sub">允许多个视频窗口与有线投屏同时发声</div>
+                </div>
+              </div>
+              <div class="pref-right">
+                <div class="m3-switch checked" data-bind-switch="multiAudio">
                   <svg class="m3-switch-check"><use href="#ic-check"/></svg>
                 </div>
               </div>
@@ -1683,17 +1853,17 @@
             <span class="section-eyebrow">快捷操作</span>
           </div>
           <div class="btn-row">
-            <button class="btn btn-tonal" data-toast="已唤起 SpaceFlinger 曲面与锐度空间浮层">
+            <button class="btn btn-tonal" data-toast="已打开空间曲面与锐度浮层">
               <svg><use href="#ic-layers"/></svg>
               打开曲面与锐度浮层
             </button>
-            <button class="btn btn-secondary" data-toast="LRA 233Hz 硬件马达反馈：Tick → Click → Thud">
-              <svg><use href="#ic-vibration"/></svg>
-              测试 LRA 触觉反馈
+            <button class="btn btn-secondary" data-toast="正在自动识别并锁定当前投屏区域（约 1 秒）…">
+              <svg><use href="#ic-monitor"/></svg>
+              重新锁定投屏屏幕
             </button>
-            <button class="btn btn-secondary" data-toast="镜框三选一 HUD 已在视野上方预览 (亮度 / 电致变 / 音量)">
+            <button class="btn btn-secondary" data-toast="镜框按键菜单已在视野上方预览">
               <svg><use href="#ic-glasses"/></svg>
-              预览镜框 HUD
+              预览镜框菜单
             </button>
           </div>
         </div>
@@ -1703,9 +1873,9 @@
           <div class="page-header">
             <div>
               <h1 class="page-title">刷新率</h1>
-              <p class="page-subtitle">独立模块 · <span class="mono-id">aura-refresh-rate</span></p>
+              <p class="page-subtitle">切换眼镜显示帧率，缓解低频闪烁</p>
             </div>
-            <span class="status-chip status-ok" id="hzHeaderChip"><span class="dot dot-ok"></span>已激活 · 90 Hz</span>
+            <span class="status-chip status-ok" id="hzHeaderChip"><span class="dot dot-ok"></span>90 Hz</span>
           </div>
 
           <div class="section-head">
@@ -1715,14 +1885,14 @@
             <div class="pref-block">
               <div class="slider-head" style="margin-bottom: 14px;">
                 <div>
-                  <div class="pref-title">眼镜刷新率模式</div>
-                  <div class="pref-sub" id="hzModeDesc">已解除原厂 72 Hz 上限，消除 Micro-OLED 低频闪烁</div>
+                  <div class="pref-title">显示刷新率</div>
+                  <div class="pref-sub" id="hzModeDesc">已解锁 90 Hz 高刷输出，画面更顺滑</div>
                 </div>
                 <span class="slider-val" id="hzLiveVal">90 Hz</span>
               </div>
 
-              <div class="seg-bar" data-seg="hz">
-                <button class="seg-btn" data-val="Auto"><svg><use href="#ic-check"/></svg>Auto</button>
+              <div class="seg-bar" data-seg="hz" id="hzSegBar">
+                <button class="seg-btn" data-val="自动"><svg><use href="#ic-check"/></svg>自动</button>
                 <button class="seg-btn" data-val="60 Hz"><svg><use href="#ic-check"/></svg>60 Hz</button>
                 <button class="seg-btn" data-val="72 Hz"><svg><use href="#ic-check"/></svg>72 Hz</button>
                 <button class="seg-btn selected" data-val="90 Hz"><svg><use href="#ic-check"/></svg>90 Hz</button>
@@ -1731,14 +1901,14 @@
           </div>
 
           <div class="section-head">
-            <span class="section-eyebrow">持久化与自愈</span>
+            <span class="section-eyebrow">偏好与详情</span>
           </div>
           <div class="pref-card">
             <div class="pref-row clickable" data-toggle-key="hzBootLock">
               <div class="pref-left">
                 <div class="pref-text">
-                  <div class="pref-title">开机自动应用目标刷新率</div>
-                  <div class="pref-sub">重启后由 99_aurahacks.sh 与自愈引擎自动锁定</div>
+                  <div class="pref-title">重启后保持当前刷新率</div>
+                  <div class="pref-sub">开机自动恢复所选帧率，无需重复设置</div>
                 </div>
               </div>
               <div class="pref-right">
@@ -1752,8 +1922,8 @@
               <div class="pref-row clickable expand-trigger">
                 <div class="pref-left">
                   <div class="pref-text">
-                    <div class="pref-title">模块详情与命令行接口</div>
-                    <div class="pref-sub">自愈补丁校验和与 xr-hz 终端指令</div>
+                    <div class="pref-title">诊断详情</div>
+                    <div class="pref-sub">模块校验状态与终端指令</div>
                   </div>
                 </div>
                 <div class="pref-right">
@@ -1761,146 +1931,164 @@
                 </div>
               </div>
               <div class="expand-body">
-                <div class="code-note">
-                  <div>独立模块包：<code>aura-refresh-rate-v4.zip</code>（可单独安装或停用，零私有二进制分发）</div>
-                  <div style="margin-top:6px;">开机自愈校验：<code>stock 1e04c2 → patched 7a229f</code> · 耗时 <code>28 ms</code></div>
-                  <div style="margin-top:6px;">命令行切换：<code>xr-hz auto | 60 | 72 | 90</code></div>
+                <div class="diag-note">
+                  <div>独立模块：<code>aura-refresh-rate</code> · 状态 <code>已自愈</code></div>
+                  <div style="margin-top:6px;">开机校验：<code>stock 1e04c2 → patched 7a229f</code>（<code>28 ms</code>）</div>
+                  <div style="margin-top:6px;">终端指令：<code>xr-hz auto | 60 | 72 | 90</code></div>
                 </div>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- ================= PAGE 3: WIRED DISPLAY (DP-IN) ================= -->
+        <!-- ================= PAGE 3: WIRED DISPLAY (2-COL EDID COMPARISON TABLE) ================= -->
         <div class="page" id="page-dpin">
           <div class="page-header">
             <div>
               <h1 class="page-title">有线显示</h1>
-              <p class="page-subtitle">独立模块 · <span class="mono-id">aura-dpin-ultrawide</span> · DP-In 4K60 &amp; Ultrawide</p>
+              <p class="page-subtitle">管理 USB-C 有线显示 EDID 规格与直控电脑鼠标</p>
             </div>
-            <span class="status-chip status-ok"><span class="dot dot-ok"></span>Preset C v2.0.1</span>
+            <span class="status-chip status-ok" id="wiredHeaderChip"><span class="dot dot-ok"></span>已连接电脑</span>
           </div>
 
-          <div class="section-head">
-            <span class="section-eyebrow">固件与视频通道状态</span>
-          </div>
+          <!-- Top Live Status Strip -->
           <div class="pref-card pref-card-padded">
-            <div class="metric-strip">
-              <div class="metric-well">
-                <div class="metric-well-label">LT7911UXC 桥接固件</div>
-                <div class="metric-well-val">4-Lane HBR2</div>
+            <div class="signal-card-inner">
+              <div class="signal-left">
+                <div class="signal-icon-well" id="signalIconWell">
+                  <svg><use href="#ic-monitor"/></svg>
+                </div>
+                <div style="min-width:0;flex:1;">
+                  <div class="signal-title" id="signalTitle">当前已连接电脑 · 3440 × 1440 @ 90 Hz (21:9)</div>
+                  <div class="signal-sub" id="signalSub">USB-C 视频输入稳定，支持高刷超宽屏显示</div>
+                </div>
               </div>
-              <div class="metric-well">
-                <div class="metric-well-label">Qualcomm CamX 通道</div>
-                <div class="metric-well-val">6 组模式已解锁</div>
-              </div>
-              <div class="metric-well">
-                <div class="metric-well-label">HDCP 密钥区</div>
-                <div class="metric-well-val">原厂完整保留</div>
-              </div>
+              <span class="status-chip status-ok" id="signalBadge"><span class="dot dot-ok"></span>信号正常</span>
             </div>
           </div>
 
+          <!-- Card 1: EDID Switcher + Non-Clickable 2-Column Comparison Table -->
           <div class="section-head">
-            <span class="section-eyebrow">原生支持的 6 组分辨率</span>
+            <span class="section-eyebrow">EDID 规格与能力对比</span>
           </div>
           <div class="pref-card">
-            <div class="pref-row clickable" data-toast="Mac 快捷切换命令：./tools/aura-display 16:10">
-              <div class="pref-left">
-                <div class="pref-text">
-                  <div class="pref-title">2560 × 1600</div>
-                  <div class="pref-sub">16:10 · 完美匹配 XREAL Aura 原生比例</div>
-                </div>
+            <div class="pref-block">
+              <div class="seg-bar" id="edidSegBar">
+                <button class="seg-btn" data-edid="stock"><svg><use href="#ic-check"/></svg>原生 EDID</button>
+                <button class="seg-btn selected" data-edid="enhanced"><svg><use href="#ic-check"/></svg>增强 EDID（推荐）</button>
               </div>
-              <div class="pref-right">
-                <span class="status-chip status-ok">60 Hz · 推荐</span>
-              </div>
-            </div>
 
-            <div class="pref-row clickable" data-toast="Mac 快捷切换命令：./tools/aura-display 21:9-90">
-              <div class="pref-left">
-                <div class="pref-text">
-                  <div class="pref-title">3440 × 1440</div>
-                  <div class="pref-sub">21:9 · 带鱼超宽屏，配合空间曲面面板观感最佳</div>
-                </div>
+              <!-- Explicitly Non-Clickable Read-Only 2-Column Comparison Table -->
+              <div class="edid-table-wrap" aria-label="原生 EDID 与增强 EDID 能力只读对比表">
+                <table class="edid-table" id="edidCompareTable" data-active-edid="enhanced">
+                  <thead>
+                    <tr>
+                      <th class="col-spec">分辨率 / 特性</th>
+                      <th class="col-stock">原生 EDID<span class="col-active-pill">当前生效</span></th>
+                      <th class="col-enh">增强 EDID<span class="col-active-pill">当前生效</span></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td class="col-spec"><span class="edid-spec-main">1920 × 1080</span><span class="edid-spec-sub">16:9</span></td>
+                      <td class="col-stock">60 Hz</td>
+                      <td class="col-enh">90 / 60 Hz</td>
+                    </tr>
+                    <tr>
+                      <td class="col-spec"><span class="edid-spec-main">1920 × 1200</span><span class="edid-spec-sub">16:10</span></td>
+                      <td class="col-stock">—</td>
+                      <td class="col-enh">90 / 60 Hz</td>
+                    </tr>
+                    <tr>
+                      <td class="col-spec"><span class="edid-spec-main">2560 × 1600</span><span class="edid-spec-sub">16:10 · 推荐</span></td>
+                      <td class="col-stock">—</td>
+                      <td class="col-enh">60 Hz</td>
+                    </tr>
+                    <tr>
+                      <td class="col-spec"><span class="edid-spec-main">3440 × 1440</span><span class="edid-spec-sub">21:9 超宽</span></td>
+                      <td class="col-stock">—</td>
+                      <td class="col-enh">90 / 60 Hz</td>
+                    </tr>
+                    <tr>
+                      <td class="col-spec"><span class="edid-spec-main">3840 × 2160</span><span class="edid-spec-sub">4K · HiDPI</span></td>
+                      <td class="col-stock">—</td>
+                      <td class="col-enh">60 / 30 Hz</td>
+                    </tr>
+                    <tr>
+                      <td class="col-spec"><span class="edid-spec-main">3840 × 1080</span><span class="edid-spec-sub">32:9 双屏</span></td>
+                      <td class="col-stock">—</td>
+                      <td class="col-enh">60 Hz</td>
+                    </tr>
+                    <tr>
+                      <td class="col-spec"><span class="edid-spec-main">HDCP 内容保护</span></td>
+                      <td class="col-stock">支持</td>
+                      <td class="col-enh">完整保留</td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
-              <div class="pref-right">
-                <span class="status-chip status-neutral">90 / 60 Hz</span>
-              </div>
-            </div>
 
-            <div class="pref-row clickable" data-toast="Mac 快捷切换命令：./tools/aura-display 4k-hidpi">
-              <div class="pref-left">
-                <div class="pref-text">
-                  <div class="pref-title">3840 × 2160</div>
-                  <div class="pref-sub">16:9 · 真 4K 与 macOS 1920×1080 2× Retina HiDPI</div>
-                </div>
-              </div>
-              <div class="pref-right">
-                <span class="status-chip status-neutral">60 / 30 Hz</span>
-              </div>
-            </div>
-
-            <div class="pref-row clickable" data-toast="1920×1200 @ 90Hz — 16:10 高刷流畅模式">
-              <div class="pref-left">
-                <div class="pref-text">
-                  <div class="pref-title">1920 × 1200</div>
-                  <div class="pref-sub">16:10 · 高刷新率流畅输入</div>
-                </div>
-              </div>
-              <div class="pref-right">
-                <span class="status-chip status-neutral">90 / 60 Hz</span>
-              </div>
-            </div>
-
-            <div class="pref-row clickable" data-toast="Mac 快捷切换命令：./tools/aura-display 32:9">
-              <div class="pref-left">
-                <div class="pref-text">
-                  <div class="pref-title">3840 × 1080</div>
-                  <div class="pref-sub">32:9 · 超宽双屏办公工作台</div>
-                </div>
-              </div>
-              <div class="pref-right">
-                <span class="status-chip status-neutral">60 Hz</span>
-              </div>
-            </div>
-
-            <div class="pref-row clickable" data-toast="1920×1080 @ 90/60Hz — 标准 16:9 兼容模式">
-              <div class="pref-left">
-                <div class="pref-text">
-                  <div class="pref-title">1920 × 1080</div>
-                  <div class="pref-sub">16:9 · 通用设备高刷兼容模式</div>
-                </div>
-              </div>
-              <div class="pref-right">
-                <span class="status-chip status-neutral">90 / 60 Hz</span>
-              </div>
+              <div class="edid-helper-caption">实际输出分辨率请在 Mac / Windows 的「显示器设置」中切换。</div>
             </div>
           </div>
 
-          <div class="section-head">
-            <span class="section-eyebrow">关联功能与部署指引</span>
+          <!-- Card 2: Wired Screen Direct Mouse Forwarding -->
+          <div class="section-head" id="section-wired-mouse">
+            <span class="section-eyebrow">有线投屏直控电脑</span>
           </div>
           <div class="pref-card">
-            <div class="pref-row clickable" data-jump="pointer" data-scroll-target="section-wm-hid">
+            <div class="pref-row clickable" data-toggle-key="wmHid">
               <div class="pref-left">
                 <svg class="pref-icon"><use href="#ic-usb"/></svg>
                 <div class="pref-text">
-                  <div class="pref-title">有线投屏直控电脑 (USB HID)</div>
-                  <div class="pref-sub">复用同一根 USB-C 线挂出原生鼠标，前往指针与触控配置</div>
+                  <div class="pref-title">用眼镜直接控制电脑鼠标</div>
+                  <div class="pref-sub">隔空捏合或使用控杆操作电脑，移出投屏窗口自动恢复眼镜控制 · 无需在电脑安装软件</div>
                 </div>
               </div>
               <div class="pref-right">
-                <svg class="pref-icon"><use href="#ic-chevron-right"/></svg>
+                <div class="m3-switch checked" data-bind-switch="wmHid"><svg class="m3-switch-check"><use href="#ic-check"/></svg></div>
               </div>
             </div>
 
+            <div class="sub-controls-group" id="wiredMouseSubControls">
+              <div class="pref-block">
+                <div class="slider-head" style="margin-bottom: 12px;">
+                  <div>
+                    <div class="pref-title">映射方式</div>
+                    <div class="pref-sub">绝对定位适合直接指向点击，相对鼠标适合触控板精细移动</div>
+                  </div>
+                </div>
+                <div class="seg-bar" data-seg="wmMode">
+                  <button class="seg-btn selected" data-val="绝对定位"><svg><use href="#ic-check"/></svg>绝对定位（推荐）</button>
+                  <button class="seg-btn" data-val="相对鼠标"><svg><use href="#ic-check"/></svg>相对鼠标</button>
+                </div>
+              </div>
+
+              <div class="pref-row">
+                <div class="pref-left">
+                  <div class="pref-text">
+                    <div class="pref-title">自动校准投屏区域</div>
+                    <div class="pref-sub">多屏电脑自动识别当前投屏区域，约 1 秒</div>
+                  </div>
+                </div>
+                <div class="pref-right">
+                  <button class="btn btn-tonal btn-sm" data-toast="正在自动识别并锁定当前投屏区域（约 1 秒）…">重新锁定当前屏幕</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Collapsed Cable & Technical Details -->
+          <div class="section-head">
+            <span class="section-eyebrow">线材与技术详情</span>
+          </div>
+          <div class="pref-card">
             <div class="expandable">
               <div class="pref-row clickable expand-trigger">
                 <div class="pref-left">
                   <div class="pref-text">
-                    <div class="pref-title">线材要求与零变砖恢复指引</div>
-                    <div class="pref-sub">DP Alt Mode 线缆规格、固件刷写与一键回退原厂</div>
+                    <div class="pref-title">线材要求与技术详情</div>
+                    <div class="pref-sub">全功能视频线规格、HDCP 保护与命令行维护</div>
                   </div>
                 </div>
                 <div class="pref-right">
@@ -1908,12 +2096,13 @@
                 </div>
               </div>
               <div class="expand-body">
-                <div class="code-note">
-                  <ol class="code-steps">
-                    <li>线材要求：使用支持 <code>DP Alt Mode</code>（USB 3.2 Gen2 / USB4 / TB4）且支持 5A 供电的全功能编织线。</li>
-                    <li>无线 ADB 刷入 LT7911UXC 固件（保持眼镜连接并拔除电脑线）：<code>dpin-edid flash-uw</code></li>
-                    <li>随时无损恢复原厂固件（不擦除 HDCP 密钥）：<code>dpin-edid restore-stock</code></li>
-                    <li>Mac 快捷分辨率切换：<code>./tools/aura-display 16:10 | 21:9-90 | 4k-hidpi | 32:9</code></li>
+                <div class="diag-note">
+                  <div>独立模块：<code>aura-dpin-ultrawide</code> · 配置 <code>Preset C v2.0.1</code> · 桥接芯片 <code>LT7911UXC (4-Lane HBR2)</code> · 原厂 HDCP 密钥区完整保留。</div>
+                  <div style="margin-top:6px;">直控鼠标由 <code>aura-spatial-mouse</code> 子系统协同提供（<code>/dev/hidg0</code>）；如未安装空间鼠标模块，直控开关将自动置灰。</div>
+                  <ol class="diag-steps">
+                    <li>线材要求：使用支持 <code>DP Alt Mode</code>（USB 3.2 Gen2 / USB4 / TB4）且支持 5A 供电的编织线。</li>
+                    <li>切换 EDID 前请拔除连接电脑的 USB-C 线并保持眼镜连接：<code>dpin-edid flash-uw</code> / <code>dpin-edid restore-stock</code></li>
+                    <li>Mac 快捷切换分辨率工具：<code>./tools/aura-display 16:10 | 21:9-90 | 4k-hidpi | 32:9</code></li>
                   </ol>
                 </div>
               </div>
@@ -1926,31 +2115,41 @@
           <div class="page-header">
             <div>
               <h1 class="page-title">曲面与锐度</h1>
-              <p class="page-subtitle">独立模块 · <span class="mono-id">aura-curved-panels</span> · SpaceFlinger v4</p>
+              <p class="page-subtitle">为空间窗口提供环绕曲面与高清晰度文字渲染</p>
             </div>
-            <span class="status-chip status-ok"><span class="dot dot-ok"></span>9 Hooks 就绪</span>
+            <span class="status-chip status-ok" id="curveHeaderChip"><span class="dot dot-ok"></span>已开启</span>
           </div>
 
+          <!-- Card 1: Global Curvature with Corrected Top-Down Concave Spatial Diagram -->
           <div class="section-head">
-            <span class="section-eyebrow">全局自适应曲面</span>
+            <span class="section-eyebrow">全局曲面</span>
           </div>
           <div class="pref-card">
             <div class="pref-block">
-              <!-- Restrained Live Curvature SVG Preview -->
               <div class="curve-visual">
                 <div class="curve-visual-info">
-                  <span class="curve-visual-big" id="curveHeroLabel">85% · 眼心等距 (R≈D)</span>
-                  <span class="curve-visual-desc">面板锚定柱面弯曲，6DoF 平移零网格重建卡顿</span>
+                  <span class="curve-visual-big" id="curveHeroLabel">85% · 眼心等距</span>
+                  <span class="curve-visual-desc">俯视示意：窗口在前方围绕视角自然弯曲，头部移动无卡顿</span>
                 </div>
-                <svg width="144" height="44" viewBox="0 0 144 44" aria-hidden="true">
-                  <path id="curvePreviewArc" d="M 14 14 Q 72 28 130 14" fill="none" stroke="#A8C7FA" stroke-width="2.5" stroke-linecap="round"/>
-                  <circle cx="72" cy="36" r="2.5" fill="#757A86"/>
-                </svg>
+                <div class="curve-diagram-box" aria-label="曲面屏幕俯视示意图：用户在下方朝上看，曲面屏幕在上方环绕用户">
+                  <svg width="184" height="72" viewBox="0 0 184 72" aria-hidden="true">
+                    <path id="curveFovCone" d="M 92 53 L 26.5 29.6 Q 92 2.4 157.5 29.6 Z" fill="rgba(168, 199, 250, 0.07)"/>
+                    <line id="curveRayLeft" x1="92" y1="53" x2="26.5" y2="29.6" stroke="rgba(168, 199, 250, 0.28)" stroke-width="1" stroke-dasharray="3 3"/>
+                    <line id="curveRayRight" x1="92" y1="53" x2="157.5" y2="29.6" stroke="rgba(168, 199, 250, 0.28)" stroke-width="1" stroke-dasharray="3 3"/>
+                    <path id="curvePreviewArc" d="M 26.5 29.6 Q 92 2.4 157.5 29.6" fill="none" stroke="#A8C7FA" stroke-width="3" stroke-linecap="round"/>
+                    <circle id="curveWingLeft" cx="26.5" cy="29.6" r="2.2" fill="#D3E3FD"/>
+                    <circle id="curveWingRight" cx="157.5" cy="29.6" r="2.2" fill="#D3E3FD"/>
+                    <path d="M 84.5 54.5 Q 92 49.5 99.5 54.5" fill="none" stroke="#A8C7FA" stroke-width="1.8" stroke-linecap="round"/>
+                    <circle cx="92" cy="59.5" r="4.8" fill="#9EA3AE"/>
+                    <text x="12" y="13" fill="#757A86" font-size="9.5" font-family="sans-serif">屏幕</text>
+                    <text x="103" y="63" fill="#757A86" font-size="9.5" font-family="sans-serif">视角</text>
+                  </svg>
+                </div>
               </div>
 
               <div class="slider-block">
                 <div class="slider-head">
-                  <span class="slider-label">包裹强度</span>
+                  <span class="slider-label">弯曲强度</span>
                   <span class="slider-val" id="curveSliderVal">85%</span>
                 </div>
                 <div class="xr-slider-wrap" data-slider="curveStrength" data-min="0" data-max="150" data-ticks="0,50,100,135">
@@ -1959,7 +2158,7 @@
                     <div class="xr-slider-ticks"></div>
                   </div>
                   <div class="xr-slider-handle"></div>
-                  <input class="xr-slider-input" type="range" min="0" max="150" value="85" aria-label="包裹强度" />
+                  <input class="xr-slider-input" id="curveSliderInput" type="range" min="0" max="150" value="85" aria-label="弯曲强度" />
                 </div>
                 <div class="chip-row" id="curvePresetChips">
                   <button class="choice-chip" data-curve-preset="0">纯平面 0%</button>
@@ -1973,60 +2172,97 @@
             <div class="pref-block">
               <div class="slider-head" style="margin-bottom: 12px;">
                 <div>
-                  <div class="pref-title">生效窗口范围</div>
-                  <div class="pref-sub">按窗口宽高比自动启用柱面弯曲与曲面缩放手柄</div>
+                  <div class="pref-title">适用窗口</div>
+                  <div class="pref-sub">按窗口比例自动启用曲面弯曲与曲面缩放边框</div>
                 </div>
               </div>
               <div class="seg-bar" data-seg="curveAspect">
-                <button class="seg-btn" data-val="仅超宽"><svg><use href="#ic-check"/></svg>仅超宽 (≥1.85:1)</button>
+                <button class="seg-btn" data-val="仅超宽屏"><svg><use href="#ic-check"/></svg>仅超宽屏</button>
                 <button class="seg-btn selected" data-val="含 16:10"><svg><use href="#ic-check"/></svg>含 16:10</button>
                 <button class="seg-btn" data-val="全部窗口"><svg><use href="#ic-check"/></svg>全部窗口</button>
               </div>
             </div>
           </div>
 
+          <!-- Card 2: Intuitive Window Text Sharpness with Live Preview & Honest Impact -->
           <div class="section-head">
-            <span class="section-eyebrow">4K 离屏超采样锐度</span>
+            <span class="section-eyebrow">窗口文字锐度</span>
           </div>
           <div class="pref-card">
             <div class="pref-block">
-              <div class="slider-head" style="margin-bottom: 12px;">
+              <div class="slider-head" style="margin-bottom: 14px;">
                 <div>
-                  <div class="pref-title">渲染倍率</div>
-                  <div class="pref-sub">最高安全钳位 4096×4096，贴近阅读桌面与代码小字更锐利</div>
+                  <div class="pref-title">窗口文字锐度</div>
+                  <div class="pref-sub wrap">凑近看桌面与代码小字时减少模糊；倍率越高文字越清晰，功耗与发热会略有增加</div>
                 </div>
                 <span class="slider-val" id="ssLiveVal">2.0×</span>
               </div>
+
+              <div class="sharpness-preview">
+                <div class="sharpness-specimen">
+                  <span class="specimen-tag">放大细节预览</span>
+                  <div class="specimen-sample ss-20" id="sharpnessSpecimen">
+                    <div class="specimen-big">Aa 清晰字迹</div>
+                    <div class="specimen-small">14:30 · 2560×1600</div>
+                  </div>
+                </div>
+                <div class="sharpness-impacts">
+                  <div class="impact-row">
+                    <span class="impact-label">画面变化</span>
+                    <span class="impact-text" id="ssVisualImpact">放大或凑近观看桌面与文档小字锐利无锯齿</span>
+                  </div>
+                  <div class="impact-row">
+                    <span class="impact-label">功耗与帧率</span>
+                    <span class="impact-text" id="ssPowerImpact">功耗小幅增加 · 90Hz 稳定流畅 · 办公推荐</span>
+                  </div>
+                </div>
+              </div>
+
               <div class="seg-bar" data-seg="supersample">
-                <button class="seg-btn" data-val="1.0×"><svg><use href="#ic-check"/></svg>1.0× 原生</button>
-                <button class="seg-btn" data-val="1.5×"><svg><use href="#ic-check"/></svg>1.5× 清晰</button>
-                <button class="seg-btn selected" data-val="2.0×"><svg><use href="#ic-check"/></svg>2.0× 超锐</button>
-                <button class="seg-btn" data-val="3.0×"><svg><use href="#ic-check"/></svg>3.0× 4K</button>
+                <button class="seg-btn" data-val="1.0×"><svg><use href="#ic-check"/></svg>1.0× 省电</button>
+                <button class="seg-btn" data-val="1.5×"><svg><use href="#ic-check"/></svg>1.5× 均衡</button>
+                <button class="seg-btn selected" data-val="2.0×"><svg><use href="#ic-check"/></svg>2.0× 推荐</button>
+                <button class="seg-btn" data-val="3.0×"><svg><use href="#ic-check"/></svg>3.0× 极致</button>
               </div>
             </div>
 
             <div class="pref-row">
               <div class="pref-left">
                 <div class="pref-text">
-                  <div class="pref-title">实时空间浮层面板</div>
-                  <div class="pref-sub">在任意应用上方热调节曲率、超采样与单窗口规则</div>
+                  <div class="pref-title">空间浮层控制条</div>
+                  <div class="pref-sub">随时在任意应用上方热调节曲面与文字锐度</div>
                 </div>
               </div>
               <div class="pref-right">
-                <button class="btn btn-tonal btn-sm" data-toast="已打开 SpaceFlinger 空间曲面浮层面板">打开浮层面板</button>
+                <button class="btn btn-tonal btn-sm" data-toast="已打开空间曲面与锐度浮层">打开浮层</button>
               </div>
             </div>
           </div>
 
+          <!-- Card 3: Per-Window Overrides with Real 40x40 Native App Icons -->
           <div class="section-head">
-            <span class="section-eyebrow">单窗口独立覆盖</span>
+            <span class="section-eyebrow">单窗口独立设置</span>
           </div>
           <div class="pref-card">
             <div class="pref-row">
               <div class="pref-left">
+                <div class="app-icon" aria-hidden="true">
+                  <svg viewBox="0 0 40 40">
+                    <defs>
+                      <linearGradient id="gMirror" x1="0" y1="0" x2="1" y2="1">
+                        <stop offset="0%" stop-color="#2A4D8F"/>
+                        <stop offset="100%" stop-color="#1A2C52"/>
+                      </linearGradient>
+                    </defs>
+                    <rect width="40" height="40" rx="10" fill="url(#gMirror)"/>
+                    <rect x="8.5" y="10.5" width="23" height="15" rx="3" fill="none" stroke="#E3EEFF" stroke-width="2.2"/>
+                    <path d="M15 30h10M20 25.5V30" stroke="#99C2FF" stroke-width="2.2" stroke-linecap="round"/>
+                    <path d="M15.5 18h9M21.5 15l3 3-3 3" fill="none" stroke="#A8C7FA" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </div>
                 <div class="pref-text">
-                  <div class="pref-title">WiredMirrorGen3</div>
-                  <div class="pref-sub">Task #12 · 3440×1440 (2.39:1)</div>
+                  <div class="pref-title">Mac 有线投屏</div>
+                  <div class="pref-sub">3440 × 1440 · 超宽屏</div>
                 </div>
               </div>
               <div class="pref-right">
@@ -2040,9 +2276,19 @@
 
             <div class="pref-row">
               <div class="pref-left">
+                <div class="app-icon" aria-hidden="true">
+                  <svg viewBox="0 0 40 40">
+                    <rect width="40" height="40" rx="10" fill="#F4F6FA"/>
+                    <path d="M20 6a14 14 0 0 1 12.12 7H20a7 7 0 0 0-6.06 3.5L7.88 13A14 14 0 0 1 20 6z" fill="#EA4335"/>
+                    <path d="M32.12 13A14 14 0 0 1 20 34l6.06-10.5A7 7 0 0 0 20 13h12.12z" fill="#FBBC04"/>
+                    <path d="M20 34A14 14 0 0 1 7.88 13l6.06 10.5A7 7 0 0 0 26.06 23.5L20 34z" fill="#34A853"/>
+                    <circle cx="20" cy="20" r="6.8" fill="#FFFFFF"/>
+                    <circle cx="20" cy="20" r="5.2" fill="#4285F4"/>
+                  </svg>
+                </div>
                 <div class="pref-text">
                   <div class="pref-title">Chrome</div>
-                  <div class="pref-sub">Task #18 · 2560×1600 (1.60:1)</div>
+                  <div class="pref-sub">2560 × 1600 · 16:10</div>
                 </div>
               </div>
               <div class="pref-right">
@@ -2056,9 +2302,16 @@
 
             <div class="pref-row">
               <div class="pref-left">
+                <div class="app-icon" aria-hidden="true">
+                  <svg viewBox="0 0 40 40">
+                    <rect width="40" height="40" rx="10" fill="#FFFFFF"/>
+                    <rect x="6" y="10.5" width="28" height="19" rx="5.5" fill="#E62117"/>
+                    <path d="M17.2 15.6l8 4.4-8 4.4z" fill="#FFFFFF"/>
+                  </svg>
+                </div>
                 <div class="pref-text">
                   <div class="pref-title">YouTube XR</div>
-                  <div class="pref-sub">Task #21 · 1920×1080 (1.78:1)</div>
+                  <div class="pref-sub">1920 × 1080 · 16:9</div>
                 </div>
               </div>
               <div class="pref-right">
@@ -2074,8 +2327,8 @@
               <div class="pref-row clickable expand-trigger">
                 <div class="pref-left">
                   <div class="pref-text">
-                    <div class="pref-title">SpaceFlinger v4 插件详情</div>
-                    <div class="pref-sub">Hooks 1–4 / 13–17、CurvedQuadCollider 与故障隔离</div>
+                    <div class="pref-title">诊断详情</div>
+                    <div class="pref-sub">模块版本、渲染校验与故障隔离信息</div>
                   </div>
                 </div>
                 <div class="pref-right">
@@ -2083,9 +2336,9 @@
                 </div>
               </div>
               <div class="expand-body">
-                <div class="code-note">
-                  <div>独立模块包：<code>aura-curved-panels-v4.zip</code>（驱动原生 HighlightVisual 曲面缩放手柄与 CurvedQuadCollider，边缘命中零偏移）。</div>
-                  <div style="margin-top:6px;">开机自愈按 <code>--enable curved</code> 独立校验 8 项 ABI 签名；若未来系统 OTA 变动仅回退本模块，不影响指针与刷新率。</div>
+                <div class="diag-note">
+                  <div>独立模块：<code>aura-curved-panels</code> · 引擎 <code>SpaceFlinger v4</code>（<code>9 Hooks / 8 ABI 校验通过</code>）</div>
+                  <div style="margin-top:6px;">应用图标由系统 <code>PackageManager.getApplicationIcon()</code> 实时加载；4K 离屏超采样最高钳位 <code>4096 × 4096</code>。</div>
                 </div>
               </div>
             </div>
@@ -2097,21 +2350,20 @@
           <div class="page-header">
             <div>
               <h1 class="page-title">指针与触控</h1>
-              <p class="page-subtitle">独立模块 · <span class="mono-id">aura-spatial-mouse</span> · 激光 · LRA · USB HID · 镜框 HUD</p>
+              <p class="page-subtitle">激光指向、触控板手势、震动反馈与镜框按键</p>
             </div>
-            <span class="status-chip status-ok"><span class="dot dot-ok"></span>8 Hooks · LRA 就绪</span>
+            <span class="status-chip status-ok"><span class="dot dot-ok"></span>已连接</span>
           </div>
 
-          <!-- Group 1: 3DoF Laser -->
           <div class="section-head">
-            <span class="section-eyebrow">3DoF 绝对激光指针</span>
+            <span class="section-eyebrow">激光指针</span>
           </div>
           <div class="pref-card">
             <div class="pref-row clickable" data-toggle-key="airMouse">
               <div class="pref-left">
                 <div class="pref-text">
-                  <div class="pref-title">启用 3DoF 绝对激光指针</div>
-                  <div class="pref-sub">手腕绝对指向配合整板 90Hz 原生触控滑屏</div>
+                  <div class="pref-title">3DoF 激光指针</div>
+                  <div class="pref-sub">手腕自然指向，触控板整板直滑翻页</div>
                 </div>
               </div>
               <div class="pref-right">
@@ -2122,8 +2374,8 @@
             <div class="pref-row clickable" data-toggle-key="laserBeam">
               <div class="pref-left">
                 <div class="pref-text">
-                  <div class="pref-title">近端渐隐 3D 激光束</div>
-                  <div class="pref-sub">腰部视角起射，距屏幕 35cm 外渐隐不遮挡文字</div>
+                  <div class="pref-title">近端渐隐光束</div>
+                  <div class="pref-sub">靠近屏幕自动淡出，不遮挡画面文字</div>
                 </div>
               </div>
               <div class="pref-right">
@@ -2134,8 +2386,8 @@
             <div class="pref-row clickable" data-toggle-key="fovClamp">
               <div class="pref-left">
                 <div class="pref-text">
-                  <div class="pref-title">光学 FOV 软边界与四向过冲校准</div>
-                  <div class="pref-sub">甩至视野边缘自动吸收过冲，反向回拉零死区</div>
+                  <div class="pref-title">视野边界自动校准</div>
+                  <div class="pref-sub">划至视野边缘自动吸收偏移，无需手动回中</div>
                 </div>
               </div>
               <div class="pref-right">
@@ -2146,7 +2398,7 @@
             <div class="pref-block">
               <div class="slider-block">
                 <div class="slider-head">
-                  <span class="slider-label">指向角度倍率</span>
+                  <span class="slider-label">指向灵敏度</span>
                   <span class="slider-val" id="airSensVal">1.00×</span>
                 </div>
                 <div class="xr-slider-wrap" data-slider="airSens" data-min="40" data-max="250" data-ticks="100,150,200">
@@ -2155,7 +2407,7 @@
                     <div class="xr-slider-ticks"></div>
                   </div>
                   <div class="xr-slider-handle"></div>
-                  <input class="xr-slider-input" type="range" min="40" max="250" value="100" aria-label="指向角度倍率" />
+                  <input class="xr-slider-input" type="range" min="40" max="250" value="100" aria-label="指向灵敏度" />
                 </div>
               </div>
             </div>
@@ -2164,7 +2416,7 @@
               <div class="pref-left">
                 <div class="pref-text">
                   <div class="pref-title">平放与静置自动休眠</div>
-                  <div class="pref-sub">平放 0.35s 或静置 1.2s 关闭激光并交还手势追踪</div>
+                  <div class="pref-sub">静置后自动关闭激光并交还原生手势，拿起即醒</div>
                 </div>
               </div>
               <div class="pref-right">
@@ -2172,13 +2424,12 @@
               </div>
             </div>
 
-            <!-- Progressive Disclosure: Advanced Laser Settings -->
             <div class="expandable">
               <div class="pref-row clickable expand-trigger">
                 <div class="pref-left">
                   <div class="pref-text">
-                    <div class="pref-title">高级指向与视野参数</div>
-                    <div class="pref-sub">软边界比例、竖持双锁、离手冻结与轴向反转</div>
+                    <div class="pref-title">高级指向设置</div>
+                    <div class="pref-sub">视野边界比例、兜内防误触、离手冻结与轴向反转</div>
                   </div>
                 </div>
                 <div class="pref-right">
@@ -2189,46 +2440,45 @@
                 <div class="pref-block">
                   <div class="slider-block">
                     <div class="slider-head">
-                      <span class="slider-label">光学视野软边界范围 (58.4°×34.7° FOV)</span>
+                      <span class="slider-label">视野边界范围</span>
                       <span class="slider-val" id="fovScaleVal">88%</span>
                     </div>
                     <div class="xr-slider-wrap" data-slider="fovScale" data-min="60" data-max="105" data-ticks="80,88,100">
                       <div class="xr-slider-track"><div class="xr-slider-fill"></div><div class="xr-slider-ticks"></div></div>
                       <div class="xr-slider-handle"></div>
-                      <input class="xr-slider-input" type="range" min="60" max="105" value="88" aria-label="光学视野软边界范围" />
+                      <input class="xr-slider-input" type="range" min="60" max="105" value="88" aria-label="视野边界范围" />
                     </div>
                   </div>
                 </div>
                 <div class="pref-row clickable" data-toggle-key="walkSleep">
-                  <div class="pref-left"><div class="pref-text"><div class="pref-title">竖持 / 兜内触控双锁</div><div class="pref-sub">Puck 垂挂超过 55° 自动锁死触控板防误触</div></div></div>
+                  <div class="pref-left"><div class="pref-text"><div class="pref-title">竖持与兜内防误触</div><div class="pref-sub">手柄垂直垂挂时自动锁定触控板</div></div></div>
                   <div class="pref-right"><div class="m3-switch" data-bind-switch="walkSleep"><svg class="m3-switch-check"><use href="#ic-check"/></svg></div></div>
                 </div>
                 <div class="pref-row clickable" data-toggle-key="touchClutch">
-                  <div class="pref-left"><div class="pref-text"><div class="pref-title">离手冻结（仅触碰触控板时瞄准）</div><div class="pref-sub">手指离开触控板即冻结指针位置</div></div></div>
+                  <div class="pref-left"><div class="pref-text"><div class="pref-title">离手冻结指针</div><div class="pref-sub">仅手指轻触触控板时移动指针</div></div></div>
                   <div class="pref-right"><div class="m3-switch" data-bind-switch="touchClutch"><svg class="m3-switch-check"><use href="#ic-check"/></svg></div></div>
                 </div>
                 <div class="pref-row clickable" data-toggle-key="invertX">
-                  <div class="pref-left"><div class="pref-text"><div class="pref-title">反转水平轴 (X)</div></div></div>
+                  <div class="pref-left"><div class="pref-text"><div class="pref-title">反转水平方向</div></div></div>
                   <div class="pref-right"><div class="m3-switch" data-bind-switch="invertX"><svg class="m3-switch-check"><use href="#ic-check"/></svg></div></div>
                 </div>
                 <div class="pref-row clickable" data-toggle-key="invertY">
-                  <div class="pref-left"><div class="pref-text"><div class="pref-title">反转垂直轴 (Y)</div></div></div>
+                  <div class="pref-left"><div class="pref-text"><div class="pref-title">反转垂直方向</div></div></div>
                   <div class="pref-right"><div class="m3-switch" data-bind-switch="invertY"><svg class="m3-switch-check"><use href="#ic-check"/></svg></div></div>
                 </div>
               </div>
             </div>
           </div>
 
-          <!-- Group 2: Touchpad & LRA Haptics -->
           <div class="section-head">
-            <span class="section-eyebrow">触控板与 LRA 线性马达</span>
+            <span class="section-eyebrow">触控板与触觉反馈</span>
           </div>
           <div class="pref-card">
             <div class="pref-row clickable" data-toggle-key="lraEnabled">
               <div class="pref-left">
                 <div class="pref-text">
-                  <div class="pref-title">原生内核 LRA 线性马达震动</div>
-                  <div class="pref-sub">PM8550B 233Hz 硬件原语：点击、滚轮棘轮与重压反馈</div>
+                  <div class="pref-title">线性马达触觉反馈</div>
+                  <div class="pref-sub">点击、滚动棘轮与重压提供细腻硬件震感</div>
                 </div>
               </div>
               <div class="pref-right">
@@ -2239,16 +2489,16 @@
             <div class="pref-block">
               <div class="slider-block">
                 <div class="slider-head">
-                  <span class="slider-label">LRA 触觉强度</span>
+                  <span class="slider-label">震动强度</span>
                   <div style="display:flex;align-items:center;gap:12px;">
                     <span class="slider-val" id="lraStrengthVal">75%</span>
-                    <button class="btn btn-secondary btn-sm" data-toast="LRA 233Hz 测试：Tick → Click → Thud">测试震感</button>
+                    <button class="btn btn-secondary btn-sm" data-toast="触觉反馈测试：轻点 → 点击 → 重压">测试震感</button>
                   </div>
                 </div>
                 <div class="xr-slider-wrap" data-slider="lraStrength" data-min="10" data-max="100" data-ticks="25,50,75,100">
                   <div class="xr-slider-track"><div class="xr-slider-fill"></div><div class="xr-slider-ticks"></div></div>
                   <div class="xr-slider-handle"></div>
-                  <input class="xr-slider-input" type="range" min="10" max="100" value="75" aria-label="LRA 触觉强度" />
+                  <input class="xr-slider-input" type="range" min="10" max="100" value="75" aria-label="震动强度" />
                 </div>
               </div>
             </div>
@@ -2256,8 +2506,8 @@
             <div class="pref-row clickable" data-toggle-key="forcePress">
               <div class="pref-left">
                 <div class="pref-text">
-                  <div class="pref-title">Z 轴压力重压层（0ms 瞬发右键）</div>
-                  <div class="pref-sub">达到压力阈值冻结激光防漂移，松手瞬发右键</div>
+                  <div class="pref-title">重压右键</div>
+                  <div class="pref-sub">用力按下冻结指针防漂移，松手立即触发右键</div>
                 </div>
               </div>
               <div class="pref-right">
@@ -2268,8 +2518,8 @@
             <div class="pref-row clickable" data-toggle-key="rollZoom">
               <div class="pref-left">
                 <div class="pref-text">
-                  <div class="pref-title">重压旋腕缩放表冠</div>
-                  <div class="pref-sub">保持重压并旋转手腕执行棘轮缩放 (Ctrl + 滚轮)</div>
+                  <div class="pref-title">重压旋腕缩放</div>
+                  <div class="pref-sub">保持重压并旋转手腕即可缩放网页或桌面</div>
                 </div>
               </div>
               <div class="pref-right">
@@ -2281,7 +2531,7 @@
               <div class="pressure-well">
                 <div class="pressure-meter">
                   <div class="pressure-nums">
-                    <span>IQS9150 实时压力 <strong id="livePressNum">420</strong></span>
+                    <span>当前压力 <strong id="livePressNum">420</strong></span>
                     <span>峰值 <strong id="peakPressNum">4180</strong></span>
                     <span>阈值 <strong id="threshPressNum">3200</strong></span>
                   </div>
@@ -2310,8 +2560,8 @@
             <div class="pref-block">
               <div class="slider-head" style="margin-bottom: 12px;">
                 <div>
-                  <div class="pref-title">单手握持掌心优化</div>
-                  <div class="pref-sub">自适应大鱼际死区，并同步镜像 3D 激光手位</div>
+                  <div class="pref-title">单手握持习惯</div>
+                  <div class="pref-sub">自动优化掌心防误触区域与光束方向</div>
                 </div>
               </div>
               <div class="seg-bar" data-seg="handedness">
@@ -2320,13 +2570,12 @@
               </div>
             </div>
 
-            <!-- Progressive Disclosure: Advanced Touchpad & Overlay -->
             <div class="expandable">
               <div class="pref-row clickable expand-trigger">
                 <div class="pref-left">
                   <div class="pref-text">
-                    <div class="pref-title">触控板进阶与实时浮窗叠加层</div>
-                    <div class="pref-sub">Input v2 滑屏、掌心死区、滚动惯性与手指压力环浮窗</div>
+                    <div class="pref-title">触控板进阶与实时浮窗</div>
+                    <div class="pref-sub">掌心死区、滚动惯性与触控指示浮窗</div>
                   </div>
                 </div>
                 <div class="pref-right">
@@ -2335,15 +2584,15 @@
               </div>
               <div class="expand-body">
                 <div class="pref-row clickable" data-toggle-key="customPad">
-                  <div class="pref-left"><div class="pref-text"><div class="pref-title">接管触摸板手势</div><div class="pref-sub">关闭后立即释放 EVIOCGRAB 恢复原厂触控板</div></div></div>
+                  <div class="pref-left"><div class="pref-text"><div class="pref-title">自定义触控手势</div><div class="pref-sub">关闭后立即恢复系统默认触控行为</div></div></div>
                   <div class="pref-right"><div class="m3-switch checked" data-bind-switch="customPad"><svg class="m3-switch-check"><use href="#ic-check"/></svg></div></div>
                 </div>
                 <div class="pref-row clickable" data-toggle-key="inputV2">
-                  <div class="pref-left"><div class="pref-text"><div class="pref-title">Input v2 无分区 90Hz 触控滑屏</div><div class="pref-sub">整板原生跟手滚动与惯性回弹，Mac 窗口自动切平滑滚轮</div></div></div>
+                  <div class="pref-left"><div class="pref-text"><div class="pref-title">全板直滑滚动</div><div class="pref-sub">整块触控板直接滑屏翻页，投屏窗口自动切为平滑滚轮</div></div></div>
                   <div class="pref-right"><div class="m3-switch checked" data-bind-switch="inputV2"><svg class="m3-switch-check"><use href="#ic-check"/></svg></div></div>
                 </div>
                 <div class="pref-row clickable" data-toggle-key="scrollInertia">
-                  <div class="pref-left"><div class="pref-text"><div class="pref-title">滑动惯性 (Fling 滑行，碰触即刹停)</div></div></div>
+                  <div class="pref-left"><div class="pref-text"><div class="pref-title">滚动惯性</div><div class="pref-sub">滑行后轻触即停</div></div></div>
                   <div class="pref-right"><div class="m3-switch checked" data-bind-switch="scrollInertia"><svg class="m3-switch-check"><use href="#ic-check"/></svg></div></div>
                 </div>
                 <div class="pref-row clickable" data-toggle-key="invertScroll">
@@ -2352,28 +2601,28 @@
                 </div>
                 <div class="pref-block">
                   <div class="slider-block">
-                    <div class="slider-head"><span class="slider-label">边缘掌心死区宽度</span><span class="slider-val" id="deadzoneVal">10%</span></div>
+                    <div class="slider-head"><span class="slider-label">边缘防误触区域</span><span class="slider-val" id="deadzoneVal">10%</span></div>
                     <div class="xr-slider-wrap" data-slider="deadzone" data-min="0" data-max="22">
                       <div class="xr-slider-track"><div class="xr-slider-fill"></div><div class="xr-slider-ticks"></div></div>
                       <div class="xr-slider-handle"></div>
-                      <input class="xr-slider-input" type="range" min="0" max="22" value="10" aria-label="边缘掌心死区宽度" />
+                      <input class="xr-slider-input" type="range" min="0" max="22" value="10" aria-label="边缘防误触区域" />
                     </div>
                   </div>
                 </div>
                 <div class="pref-block">
                   <div class="slider-block">
-                    <div class="slider-head"><span class="slider-label">2D 滚动速度</span><span class="slider-val" id="scrollSensVal">1.00×</span></div>
+                    <div class="slider-head"><span class="slider-label">滚动速度</span><span class="slider-val" id="scrollSensVal">1.00×</span></div>
                     <div class="xr-slider-wrap" data-slider="scrollSens" data-min="30" data-max="250" data-ticks="100">
                       <div class="xr-slider-track"><div class="xr-slider-fill"></div><div class="xr-slider-ticks"></div></div>
                       <div class="xr-slider-handle"></div>
-                      <input class="xr-slider-input" type="range" min="30" max="250" value="100" aria-label="2D 滚动速度" />
+                      <input class="xr-slider-input" type="range" min="30" max="250" value="100" aria-label="滚动速度" />
                     </div>
                   </div>
                 </div>
                 <div class="pref-row clickable" data-toggle-key="showOverlay">
-                  <div class="pref-left"><div class="pref-text"><div class="pref-title">实时手指与压力环浮窗</div><div class="pref-sub">触摸时在视野下方半透明显示落点与压力进度</div></div></div>
+                  <div class="pref-left"><div class="pref-text"><div class="pref-title">实时手指与压力指示浮窗</div><div class="pref-sub">触摸时在视野下方半透明显示落点位置</div></div></div>
                   <div class="pref-right">
-                    <button class="btn btn-secondary btn-sm" data-toast="已预览触摸板实时手指与压力环浮窗" onclick="event.stopPropagation()">预览</button>
+                    <button class="btn btn-secondary btn-sm" data-toast="已预览触控板实时指示浮窗" onclick="event.stopPropagation()">预览</button>
                     <div class="m3-switch checked" data-bind-switch="showOverlay"><svg class="m3-switch-check"><use href="#ic-check"/></svg></div>
                   </div>
                 </div>
@@ -2381,52 +2630,16 @@
             </div>
           </div>
 
-          <!-- Group 3: WiredMirror USB HID -->
-          <div class="section-head" id="section-wm-hid">
-            <span class="section-eyebrow">有线投屏直控电脑 (WiredMirror USB HID)</span>
-          </div>
-          <div class="pref-card">
-            <div class="pref-row clickable" data-toggle-key="wmHid">
-              <div class="pref-left">
-                <svg class="pref-icon"><use href="#ic-usb"/></svg>
-                <div class="pref-text">
-                  <div class="pref-title">启用 USB HID 直控电脑</div>
-                  <div class="pref-sub">/dev/hidg0 · 复用 USB-C 线，Mac / Windows 零软件即插即用</div>
-                </div>
-              </div>
-              <div class="pref-right">
-                <div class="m3-switch checked" data-bind-switch="wmHid"><svg class="m3-switch-check"><use href="#ic-check"/></svg></div>
-              </div>
-            </div>
-
-            <div class="pref-block">
-              <div class="slider-head" style="margin-bottom: 12px;">
-                <div>
-                  <div class="pref-title">坐标映射模式与光学锁屏</div>
-                  <div class="pref-sub">自动锁定多屏扩展中的当前投屏显示器，内置 160ms 防卡键保护</div>
-                </div>
-              </div>
-              <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-                <div class="seg-bar" style="flex:1;min-width:260px;" data-seg="wmMode">
-                  <button class="seg-btn selected" data-val="abs"><svg><use href="#ic-check"/></svg>绝对定位</button>
-                  <button class="seg-btn" data-val="rel"><svg><use href="#ic-check"/></svg>相对鼠标</button>
-                </div>
-                <button class="btn btn-tonal" data-toast="正在执行 3 帧抗干扰光学光标扫描，自动锁定当前投屏屏…">自动锁定当前屏</button>
-              </div>
-            </div>
-          </div>
-
-          <!-- Group 4: Hand Lock & Temple HUD -->
           <div class="section-head">
-            <span class="section-eyebrow">手势防误触与镜框按键 HUD</span>
+            <span class="section-eyebrow">手势与镜框按键</span>
           </div>
           <div class="pref-card">
             <div class="pref-row clickable" data-toggle-key="handLock">
               <div class="pref-left">
                 <svg class="pref-icon"><use href="#ic-hand"/></svg>
                 <div class="pref-text">
-                  <div class="pref-title">锁定空鼠模式（关闭手势识别）</div>
-                  <div class="pref-sub">防止用餐、走动时的手势误触，且不会退化为头控光标</div>
+                  <div class="pref-title">防手势误触</div>
+                  <div class="pref-sub">关闭原生手势识别，且不会切换为头控光标</div>
                 </div>
               </div>
               <div class="pref-right">
@@ -2437,8 +2650,8 @@
             <div class="pref-row clickable" data-toggle-key="clapMute">
               <div class="pref-left">
                 <div class="pref-text">
-                  <div class="pref-title">6DoF 双手拍手静音开关</div>
-                  <div class="pref-sub">OpenXR 26 关节平掌竖直拍手校验，默认关闭</div>
+                  <div class="pref-title">双手拍手静音</div>
+                  <div class="pref-sub">双掌竖直平拍切换手势静音，默认关闭</div>
                 </div>
               </div>
               <div class="pref-right">
@@ -2450,8 +2663,8 @@
               <div class="pref-left">
                 <svg class="pref-icon"><use href="#ic-glasses"/></svg>
                 <div class="pref-text">
-                  <div class="pref-title">镜框三选一物理按键 HUD</div>
-                  <div class="pref-sub">小键轮换亮度 / 电致变 / 音量，+/- 双向调节并与系统同步</div>
+                  <div class="pref-title">镜框三选一按键菜单</div>
+                  <div class="pref-sub">小键轮换亮度、电致变与音量，+/- 双向调节</div>
                 </div>
               </div>
               <div class="pref-right">
@@ -2461,14 +2674,33 @@
 
             <div class="pref-block">
               <div class="slider-head" style="margin-bottom: 12px;">
-                <span class="pref-title">电致变调光档位 (10%–90%)</span>
-                <button class="btn btn-secondary btn-sm" data-toast="镜框 HUD 预览：电致变 5 档 · 当前 70%">预览 HUD</button>
+                <span class="pref-title">电致变调光档位</span>
+                <button class="btn btn-secondary btn-sm" data-toast="镜框菜单预览：电致变 5 档 · 当前 70%">预览菜单</button>
               </div>
               <div class="seg-bar" data-seg="dimLevels">
                 <button class="seg-btn" data-val="2"><svg><use href="#ic-check"/></svg>2 档</button>
                 <button class="seg-btn" data-val="3"><svg><use href="#ic-check"/></svg>3 档</button>
                 <button class="seg-btn" data-val="4"><svg><use href="#ic-check"/></svg>4 档</button>
                 <button class="seg-btn selected" data-val="5"><svg><use href="#ic-check"/></svg>5 档</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Clean 1-Row Cross-Link to Wired Display Mouse Controls -->
+          <div class="section-head">
+            <span class="section-eyebrow">跨设备控制</span>
+          </div>
+          <div class="pref-card">
+            <div class="pref-row clickable" data-jump="dpin" data-scroll-target="section-wired-mouse">
+              <div class="pref-left">
+                <svg class="pref-icon"><use href="#ic-usb"/></svg>
+                <div class="pref-text">
+                  <div class="pref-title">有线投屏直控电脑</div>
+                  <div class="pref-sub" id="ptrWiredMouseSub">已开启 · 绝对定位 · 前往「有线显示」管理</div>
+                </div>
+              </div>
+              <div class="pref-right">
+                <svg class="pref-icon"><use href="#ic-chevron-right"/></svg>
               </div>
             </div>
           </div>
@@ -2479,97 +2711,30 @@
           <div class="page-header">
             <div>
               <h1 class="page-title">系统与守护</h1>
-              <p class="page-subtitle">共享核心 · <span class="mono-id">aurahacks-core</span> · 自愈 · OTA Root · 电源与音频</p>
+              <p class="page-subtitle">系统更新 Root 保护、硬件旁路充电与功能健康状态</p>
             </div>
-            <span class="status-chip status-ok"><span class="dot dot-ok"></span>Patcher v4.0 就绪</span>
+            <span class="status-chip status-ok"><span class="dot dot-ok"></span>全部正常</span>
           </div>
 
-          <!-- Group 1: Decoupled Self-Healing Module Health -->
           <div class="section-head">
-            <span class="section-eyebrow">自愈模块健康状态</span>
-            <button class="btn btn-secondary btn-sm" data-toast="已同步 /data/adb/aurahacks/patch_status.json（全部健康）">
-              <svg><use href="#ic-refresh"/></svg>
-              刷新状态
-            </button>
-          </div>
-          <div class="pref-card">
-            <div class="pref-row">
-              <div class="pref-left">
-                <div class="pref-text">
-                  <div class="pref-title">aura-refresh-rate</div>
-                  <div class="pref-sub"><span class="mono-id">stock 1e04c2 → patched 7a229f · 60/72/90Hz</span></div>
-                </div>
-              </div>
-              <div class="pref-right"><span class="status-chip status-ok"><span class="dot dot-ok"></span>已自愈</span></div>
-            </div>
-
-            <div class="pref-row">
-              <div class="pref-left">
-                <div class="pref-text">
-                  <div class="pref-title">aura-dpin-ultrawide</div>
-                  <div class="pref-sub"><span class="mono-id">stock 42d1a8 → patched 9b7c40 · CamX 6-Mode</span></div>
-                </div>
-              </div>
-              <div class="pref-right"><span class="status-chip status-ok"><span class="dot dot-ok"></span>已自愈</span></div>
-            </div>
-
-            <div class="pref-row">
-              <div class="pref-left">
-                <div class="pref-text">
-                  <div class="pref-title">aura-curved-panels</div>
-                  <div class="pref-sub"><span class="mono-id">9 Hooks · 8/8 ABI · stock 8f3a → patched c10e</span></div>
-                </div>
-              </div>
-              <div class="pref-right"><span class="status-chip status-ok"><span class="dot dot-ok"></span>已自愈</span></div>
-            </div>
-
-            <div class="pref-row">
-              <div class="pref-left">
-                <div class="pref-text">
-                  <div class="pref-title">aura-spatial-mouse</div>
-                  <div class="pref-sub"><span class="mono-id">8 Hooks · 4/4 ABI · aura_inputd 已连</span></div>
-                </div>
-              </div>
-              <div class="pref-right"><span class="status-chip status-ok"><span class="dot dot-ok"></span>已自愈</span></div>
-            </div>
-
-            <div class="pref-row">
-              <div class="pref-left">
-                <div class="pref-text">
-                  <div class="pref-title">aurahacks-core</div>
-                  <div class="pref-sub"><span class="mono-id">KernelSU v3.3.1 · USB HID /dev/hidg0 · KMI android14-6.1</span></div>
-                </div>
-              </div>
-              <div class="pref-right"><span class="status-chip status-ok"><span class="dot dot-ok"></span>已就绪</span></div>
-            </div>
-          </div>
-
-          <!-- Group 2: PC-Free OTA Root Guardian -->
-          <div class="section-head">
-            <span class="section-eyebrow">免电脑系统 OTA Root 守护</span>
+            <span class="section-eyebrow">系统更新 Root 保护</span>
           </div>
           <div class="pref-card pref-card-padded">
             <div class="slot-grid">
               <div class="slot-box">
                 <div class="slot-box-top">
-                  <span class="slot-name">当前活动槽位 (_a)</span>
-                  <span class="status-chip status-ok"><span class="dot dot-ok"></span>KernelSU</span>
+                  <span class="slot-name">当前系统</span>
+                  <span class="status-chip status-ok"><span class="dot dot-ok"></span>已启用 Root</span>
                 </div>
-                <div class="slot-meta">
-                  Build: UP1A.231005.007<br/>
-                  KMI: android14-6.1
-                </div>
+                <div class="slot-meta">运行稳定，全部增强功能生效</div>
               </div>
 
               <div class="slot-box">
                 <div class="slot-box-top">
-                  <span class="slot-name">非活动槽位 (_b)</span>
+                  <span class="slot-name">待安装更新</span>
                   <span class="status-chip status-warn" id="slotBChip"><span class="dot dot-warn"></span>待保留 Root</span>
                 </div>
-                <div class="slot-meta" id="slotBMeta">
-                  Build: UP1A.240115.002 (挂起)<br/>
-                  KMI: android14-6.1 · 兼容
-                </div>
+                <div class="slot-meta" id="slotBMeta">已检测到后台系统更新，内核完全兼容</div>
               </div>
             </div>
 
@@ -2585,17 +2750,16 @@
             </div>
           </div>
 
-          <!-- Group 3: Bypass Charging & Multi-Audio -->
           <div class="section-head">
-            <span class="section-eyebrow">电源与多音频优化</span>
+            <span class="section-eyebrow">电源与音频</span>
           </div>
           <div class="pref-card">
             <div class="pref-row clickable" data-toggle-key="bypass">
               <div class="pref-left">
                 <svg class="pref-icon"><use href="#ic-bolt"/></svg>
                 <div class="pref-text">
-                  <div class="pref-title">真硬件旁路充电 (PMIC Bypass)</div>
-                  <div class="pref-sub">达到上限后硬件切断电池充电，由外部 USB-C 直接供电</div>
+                  <div class="pref-title">硬件旁路充电</div>
+                  <div class="pref-sub">达到上限后停止给电池充电，降低长时间使用发热</div>
                 </div>
               </div>
               <div class="pref-right">
@@ -2607,13 +2771,13 @@
             <div class="pref-block">
               <div class="slider-block">
                 <div class="slider-head">
-                  <span class="slider-label">旁路保护充电上限</span>
+                  <span class="slider-label">充电保护上限</span>
                   <span class="slider-val" id="bypassLimitVal">80%</span>
                 </div>
                 <div class="xr-slider-wrap" data-slider="bypassLimit" data-min="50" data-max="95" data-ticks="60,70,80,90">
                   <div class="xr-slider-track"><div class="xr-slider-fill"></div><div class="xr-slider-ticks"></div></div>
                   <div class="xr-slider-handle"></div>
-                  <input class="xr-slider-input" type="range" min="50" max="95" value="80" aria-label="旁路保护充电上限" />
+                  <input class="xr-slider-input" type="range" min="50" max="95" value="80" aria-label="充电保护上限" />
                 </div>
               </div>
             </div>
@@ -2622,8 +2786,8 @@
               <div class="pref-left">
                 <svg class="pref-icon"><use href="#ic-audio"/></svg>
                 <div class="pref-text">
-                  <div class="pref-title">多视频并发播放与混音</div>
-                  <div class="pref-sub">系统 Multi Audio Focus、Qualcomm 多路 Offload 与 Chrome 混音</div>
+                  <div class="pref-title">多视频同时播放与混音</div>
+                  <div class="pref-sub">允许多个视频窗口与有线投屏同时流畅发声</div>
                 </div>
               </div>
               <div class="pref-right">
@@ -2632,37 +2796,94 @@
             </div>
           </div>
 
-          <!-- Group 4: GitHub Releases Self-Update -->
           <div class="section-head">
-            <span class="section-eyebrow">免电脑自更新 (GitHub Releases)</span>
+            <span class="section-eyebrow">功能模块状态</span>
+            <button class="btn btn-secondary btn-sm" data-toast="已刷新所有功能模块状态，全部正常">
+              <svg><use href="#ic-refresh"/></svg>
+              刷新
+            </button>
+          </div>
+          <div class="pref-card">
+            <div class="pref-row">
+              <div class="pref-left">
+                <div class="pref-text">
+                  <div class="pref-title">刷新率解锁</div>
+                  <div class="pref-sub">60 / 72 / 90 Hz 全局输出</div>
+                </div>
+              </div>
+              <div class="pref-right"><span class="status-chip status-ok"><span class="dot dot-ok"></span>正常</span></div>
+            </div>
+
+            <div class="pref-row">
+              <div class="pref-left">
+                <div class="pref-text">
+                  <div class="pref-title">有线超宽与 4K 显示</div>
+                  <div class="pref-sub">增强 EDID 规格已启用</div>
+                </div>
+              </div>
+              <div class="pref-right"><span class="status-chip status-ok"><span class="dot dot-ok"></span>正常</span></div>
+            </div>
+
+            <div class="pref-row">
+              <div class="pref-left">
+                <div class="pref-text">
+                  <div class="pref-title">空间曲面与锐度</div>
+                  <div class="pref-sub">全局弯曲与窗口文字锐度渲染</div>
+                </div>
+              </div>
+              <div class="pref-right"><span class="status-chip status-ok"><span class="dot dot-ok"></span>正常</span></div>
+            </div>
+
+            <div class="pref-row">
+              <div class="pref-left">
+                <div class="pref-text">
+                  <div class="pref-title">空间指针与触控</div>
+                  <div class="pref-sub">激光指向、线性震动与直控电脑</div>
+                </div>
+              </div>
+              <div class="pref-right"><span class="status-chip status-ok"><span class="dot dot-ok"></span>正常</span></div>
+            </div>
+
+            <div class="pref-row">
+              <div class="pref-left">
+                <div class="pref-text">
+                  <div class="pref-title">核心服务与 Root</div>
+                  <div class="pref-sub">后台守护与 USB 直控已连接</div>
+                </div>
+              </div>
+              <div class="pref-right"><span class="status-chip status-ok"><span class="dot dot-ok"></span>已就绪</span></div>
+            </div>
+          </div>
+
+          <div class="section-head">
+            <span class="section-eyebrow">软件更新</span>
           </div>
           <div class="pref-card">
             <div class="pref-row">
               <div class="pref-left">
                 <svg class="pref-icon"><use href="#ic-update"/></svg>
                 <div class="pref-text">
-                  <div class="pref-title">AuraHacks-Suite v4.0.0</div>
-                  <div class="pref-sub">最新可用版本 v4.0.1 · 强制 SHA256SUMS.txt 校验后安装</div>
+                  <div class="pref-title">AuraHacks 4.0</div>
+                  <div class="pref-sub">发现新版本 4.1，安装前自动校验文件完整性</div>
                 </div>
               </div>
               <div class="pref-right">
-                <button class="btn btn-secondary btn-sm" data-toast="GitHub Releases 校验完成：v4.0.1 可用（SHA256SUMS 已验证）">检查更新</button>
-                <button class="btn btn-tonal btn-sm" id="btnSelfUpdate">校验并安装</button>
+                <button class="btn btn-secondary btn-sm" data-toast="检查完成：发现新版本 4.1，可免电脑直接更新">检查更新</button>
+                <button class="btn btn-tonal btn-sm" id="btnSelfUpdate">下载并安装</button>
               </div>
             </div>
           </div>
 
-          <!-- Group 5: Expandable Permissions & Root Diagnostics -->
           <div class="section-head">
-            <span class="section-eyebrow">运行诊断与权限</span>
+            <span class="section-eyebrow">诊断与权限</span>
           </div>
           <div class="pref-card">
             <div class="expandable">
               <div class="pref-row clickable expand-trigger">
                 <div class="pref-left">
                   <div class="pref-text">
-                    <div class="pref-title">权限状态与 KernelSU Root 指引</div>
-                    <div class="pref-sub">守护进程、浮窗权限、无障碍随行层与 Root 能力说明</div>
+                    <div class="pref-title">诊断详情与权限管理</div>
+                    <div class="pref-sub">运行权限、系统槽位指纹、补丁校验摘要与 Root 指引</div>
                   </div>
                 </div>
                 <div class="pref-right">
@@ -2672,17 +2893,24 @@
               </div>
               <div class="expand-body">
                 <div class="perm-grid">
-                  <div class="perm-item"><span>aura_inputd (19837)</span><span class="status-chip status-ok">已连接</span></div>
-                  <div class="perm-item"><span>SYSTEM_ALERT_WINDOW</span><span class="status-chip status-ok">已授予</span></div>
-                  <div class="perm-item"><span>头动随行 HUD (0.68m)</span><span class="status-chip status-ok">已激活</span></div>
-                  <div class="perm-item"><span>WRITE_SETTINGS</span><span class="status-chip status-ok">已授予</span></div>
+                  <div class="perm-item"><span>后台守护服务</span><span class="status-chip status-ok">已连接</span></div>
+                  <div class="perm-item"><span>悬浮窗权限</span><span class="status-chip status-ok">已授予</span></div>
+                  <div class="perm-item"><span>随行浮窗服务</span><span class="status-chip status-ok">已激活</span></div>
+                  <div class="perm-item"><span>修改系统设置</span><span class="status-chip status-ok">已授予</span></div>
                 </div>
-                <div class="code-note">
-                  <div class="btn-row" style="margin-bottom:12px;">
+                <div class="diag-note">
+                  <div class="btn-row" style="margin-bottom:14px;">
                     <button class="btn btn-secondary btn-sm" data-toast="全部运行权限均已授予">检查并授予权限</button>
-                    <button class="btn btn-outlined btn-sm" data-toast="正在跳转至 Android XR 开发者选项…">打开开发者选项</button>
+                    <button class="btn btn-outlined btn-sm" data-toast="正在打开 Android XR 开发者选项…">打开开发者选项</button>
                   </div>
-                  <div>KernelSU 零私有二进制构建：<code>cd kernel_build &amp;&amp; ./build_ksu_boot.sh</code> · 紧急释放接管：<code>./stop_daemon.sh</code></div>
+                  <div class="diag-kv-list">
+                    <div class="diag-kv-card"><strong>Slot _a (Active)</strong>UP1A.231005.007 · KMI android14-6.1</div>
+                    <div class="diag-kv-card"><strong>Slot _b (Staged)</strong>UP1A.240115.002 · KMI compatible</div>
+                    <div class="diag-kv-card"><strong>aura-refresh-rate / dpin</strong>1e04→7a22 · 42d1→9b7c (OK)</div>
+                    <div class="diag-kv-card"><strong>aura-curved / spatial-mouse</strong>9+8 Hooks · 8f3a→c10e (OK)</div>
+                  </div>
+                  <div>守护通信：<code>aura_inputd (127.0.0.1:19837)</code> · HID 节点：<code>/dev/hidg0</code> · 自更新校验：<code>SHA256SUMS.txt</code></div>
+                  <div style="margin-top:6px;">KernelSU 构建：<code>cd kernel_build &amp;&amp; ./build_ksu_boot.sh</code> · 紧急释放接管：<code>./stop_daemon.sh</code></div>
                 </div>
               </div>
             </div>
@@ -2692,17 +2920,17 @@
       </section>
 
       <!-- ==============================================================
-           SPATIAL CONFIRMATION DIALOG (28dp RADIUS)
+           SPATIAL CONFIRMATION DIALOG (28dp RADIUS, HUMAN COPY)
            ============================================================== -->
       <div class="dialog-scrim" id="dialogScrim" role="dialog" aria-modal="true" aria-labelledby="dialogTitle">
         <div class="spatial-dialog">
           <svg class="dialog-icon" id="dialogIcon"><use href="#ic-restart"/></svg>
-          <h2 class="dialog-title" id="dialogTitle">确认重启进入新系统？</h2>
-          <p class="dialog-body" id="dialogBody">非活动槽位已完成 KernelSU Root 保留与校验。首次开机将在 0.4 秒内自动完成全部模块本地自愈。</p>
+          <h2 class="dialog-title" id="dialogTitle">确认操作</h2>
+          <p class="dialog-body" id="dialogBody"></p>
           <div class="dialog-kv" id="dialogKv"></div>
           <div class="dialog-actions">
             <button class="btn btn-secondary" id="dialogCancel">取消</button>
-            <button class="btn btn-primary" id="dialogConfirm">立即重启</button>
+            <button class="btn btn-primary" id="dialogConfirm">确认</button>
           </div>
         </div>
       </div>
@@ -2717,8 +2945,8 @@
 
     <!-- Authentic Android XR Spatial Panel Bottom Grabber Bar -->
     <div class="xr-window-bar" aria-hidden="true">
-      <div class="xr-close-orb" title="模拟空间关闭按钮"><svg width="12" height="12"><use href="#ic-close"/></svg></div>
-      <div class="xr-drag-handle" title="Android XR Spatial Panel Drag Bar"></div>
+      <div class="xr-close-orb" title="空间关闭按钮"><svg width="12" height="12"><use href="#ic-close"/></svg></div>
+      <div class="xr-drag-handle" title="Android XR 空间窗口拖动手柄"></div>
     </div>
   </div>
 </div>
@@ -2726,11 +2954,15 @@
 <script>
 (function () {
   const state = {
-    page: 'overview',
+    page: 'quick',
+    wiredConnected: true,
+    edidMode: 'enhanced', // 'enhanced' | 'stock'
+    wmMode: '绝对定位',
     otaPending: true,
     otaPrepared: false,
     hz: '90 Hz',
     curveStrength: 85,
+    lastCurvedStrength: 85,
     curveAspect: '含 16:10',
     supersample: '2.0×',
     airMouse: true,
@@ -2758,7 +2990,31 @@
     templeHud: true,
     hzBootLock: true,
     bypass: true,
+    bypassLimit: 80,
     multiAudio: true
+  };
+
+  const SHARPNESS_PROFILES = {
+    '1.0×': {
+      cls: 'ss-10',
+      visual: '标准像素渲染，观影清晰，凑近阅读桌面小字略柔和',
+      power: '最低功耗与发热 · 续航优先 · 90Hz 全程轻松'
+    },
+    '1.5×': {
+      cls: 'ss-15',
+      visual: '网页与文档文字边缘更平整，清晰度均衡提升',
+      power: '功耗几乎无感 · 90Hz 稳定流畅 · 日常均衡'
+    },
+    '2.0×': {
+      cls: 'ss-20',
+      visual: '放大或凑近观看桌面与文档小字锐利无锯齿',
+      power: '功耗小幅增加 · 90Hz 稳定流畅 · 办公推荐'
+    },
+    '3.0×': {
+      cls: 'ss-30',
+      visual: '接近 4K 级极限锐度，适合密集代码与精细排版',
+      power: '渲染负载与发热略高 · 建议搭配硬件旁路充电'
+    }
   };
 
   /* ---- Toast Helper ---- */
@@ -2798,19 +3054,164 @@
     el.addEventListener('click', () => selectPage(el.dataset.jump, el.dataset.scrollTarget));
   });
 
+  /* ---- Sync Refresh Rate Across Page 1 Quick Toggle & Page 2 ---- */
+  function applyHz(val, notify) {
+    state.hz = val;
+    document.getElementById('hzLiveVal').textContent = val;
+    document.getElementById('hzHeaderChip').innerHTML = '<span class="dot dot-ok"></span>' + val;
+    document.getElementById('hzModeDesc').textContent =
+      val === '自动' ? '根据当前应用画面自动在 60 / 72 / 90 Hz 间切换'
+      : '已锁定全局 ' + val + ' 输出，画面稳定顺滑';
+    document.querySelectorAll('#hzSegBar .seg-btn').forEach(b => {
+      b.classList.toggle('selected', b.dataset.val === val);
+    });
+    const is90 = val === '90 Hz';
+    document.getElementById('qtHzSwitch').classList.toggle('checked', is90);
+    document.getElementById('qtHzSub').textContent =
+      is90 ? '当前 90 Hz · 画面更顺滑' : ('当前 ' + val + ' · 点击一键开启 90 Hz');
+    if (notify) showToast('刷新率已切换为 ' + val);
+  }
+
+  /* ---- Sync Curvature Across Page 1 Quick Toggle & Page 4 ---- */
+  function describeStrength(pct) {
+    if (pct <= 0) return '0% · 纯平面';
+    if (pct < 65) return pct + '% · 柔和曲面';
+    if (pct <= 105) return pct + '% · 眼心等距';
+    return pct + '% · 强包裹沉浸';
+  }
+
+  function updateCurveDiagram(strength) {
+    // User sits at BOTTOM (92, 59.5) facing UPWARD; screen sits ABOVE anchored at center (92, 16).
+    // Wings curve DOWNWARD (yEnd > 16) wrapping around the user while control point yc < 16 arches upward.
+    const t = strength / 150;
+    const sag = t * 24;
+    const inset = t * 8;
+    const x1 = 22 + inset;
+    const x2 = 162 - inset;
+    const yEnd = 16 + sag;
+    const yc = 16 - sag;
+    const arcD = `M ${x1.toFixed(1)} ${yEnd.toFixed(1)} Q 92 ${yc.toFixed(1)} ${x2.toFixed(1)} ${yEnd.toFixed(1)}`;
+    const coneD = `M 92 53 L ${x1.toFixed(1)} ${yEnd.toFixed(1)} Q 92 ${yc.toFixed(1)} ${x2.toFixed(1)} ${yEnd.toFixed(1)} Z`;
+
+    document.getElementById('curvePreviewArc').setAttribute('d', arcD);
+    document.getElementById('curveFovCone').setAttribute('d', coneD);
+    document.getElementById('curveRayLeft').setAttribute('x2', x1.toFixed(1));
+    document.getElementById('curveRayLeft').setAttribute('y2', yEnd.toFixed(1));
+    document.getElementById('curveRayRight').setAttribute('x2', x2.toFixed(1));
+    document.getElementById('curveRayRight').setAttribute('y2', yEnd.toFixed(1));
+    document.getElementById('curveWingLeft').setAttribute('cx', x1.toFixed(1));
+    document.getElementById('curveWingLeft').setAttribute('cy', yEnd.toFixed(1));
+    document.getElementById('curveWingRight').setAttribute('cx', x2.toFixed(1));
+    document.getElementById('curveWingRight').setAttribute('cy', yEnd.toFixed(1));
+  }
+
+  function syncCurvedQuickUi() {
+    const on = state.curveStrength > 0;
+    document.getElementById('qtCurveSwitch').classList.toggle('checked', on);
+    document.getElementById('qtCurveSub').textContent =
+      on ? ('当前 ' + describeStrength(state.curveStrength)) : '当前 纯平面 (0%)';
+    const hc = document.getElementById('curveHeaderChip');
+    hc.className = on ? 'status-chip status-ok' : 'status-chip status-neutral';
+    hc.innerHTML = on ? '<span class="dot dot-ok"></span>已开启' : '<span class="dot dot-neutral"></span>纯平面';
+  }
+
+  /* ---- Quick Toggle Special Actions (90Hz & Curved Screen) ---- */
+  document.querySelectorAll('[data-quick-action]').forEach(row => {
+    row.addEventListener('click', () => {
+      const act = row.dataset.quickAction;
+      if (act === 'hz90') {
+        applyHz(state.hz === '90 Hz' ? '自动' : '90 Hz', true);
+      } else if (act === 'curvedToggle') {
+        const nextVal = state.curveStrength > 0 ? 0 : (state.lastCurvedStrength || 85);
+        const wrap = document.querySelector('[data-slider="curveStrength"]');
+        wrap.querySelector('.xr-slider-input').value = String(nextVal);
+        updateSliderVisual(wrap);
+        showToast(nextVal > 0 ? ('空间曲面屏已开启 (' + nextVal + '%)') : '空间曲面屏已切换为纯平面');
+      }
+    });
+  });
+
+  /* ---- Wired Display Live Signal & 2-Column EDID Table Sync ---- */
+  function syncWiredUi() {
+    const connected = state.wiredConnected;
+    const isEnh = state.edidMode === 'enhanced';
+
+    document.getElementById('demoWiredToggle').classList.toggle('active', connected);
+
+    const headerChip = document.getElementById('wiredHeaderChip');
+    const iconWell = document.getElementById('signalIconWell');
+    const titleEl = document.getElementById('signalTitle');
+    const subEl = document.getElementById('signalSub');
+    const badgeEl = document.getElementById('signalBadge');
+
+    if (connected) {
+      headerChip.className = 'status-chip status-ok';
+      headerChip.innerHTML = '<span class="dot dot-ok"></span>已连接电脑';
+      iconWell.classList.remove('idle');
+      titleEl.textContent = isEnh
+        ? '当前已连接电脑 · 3440 × 1440 @ 90 Hz (21:9)'
+        : '当前已连接电脑 · 1920 × 1080 @ 60 Hz (16:9)';
+      subEl.textContent = isEnh
+        ? 'USB-C 视频输入稳定，支持高刷超宽屏显示'
+        : 'USB-C 视频输入稳定，当前使用原生 1080p 规格';
+      badgeEl.className = 'status-chip status-ok';
+      badgeEl.innerHTML = '<span class="dot dot-ok"></span>信号正常';
+    } else {
+      headerChip.className = 'status-chip status-neutral';
+      headerChip.innerHTML = '<span class="dot dot-neutral"></span>未连接';
+      iconWell.classList.add('idle');
+      titleEl.textContent = '未连接电脑';
+      subEl.textContent = '使用支持视频传输的 USB-C 线连接 Mac 或 Windows 后自动识别';
+      badgeEl.className = 'status-chip status-neutral';
+      badgeEl.innerHTML = '<span class="dot dot-neutral"></span>等待输入';
+    }
+
+    document.querySelectorAll('#edidSegBar .seg-btn').forEach(btn => {
+      btn.classList.toggle('selected', btn.dataset.edid === state.edidMode);
+    });
+    document.getElementById('edidCompareTable').setAttribute('data-active-edid', state.edidMode);
+  }
+
+  document.getElementById('demoWiredToggle').addEventListener('click', () => {
+    state.wiredConnected = !state.wiredConnected;
+    syncWiredUi();
+  });
+
+  document.querySelectorAll('#edidSegBar .seg-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.edid;
+      if (target === state.edidMode) return;
+      const toEnhanced = target === 'enhanced';
+      openSpatialDialog({
+        icon: 'ic-monitor',
+        title: toEnhanced ? '切换为增强 EDID？' : '恢复为原生 EDID？',
+        body: '切换 EDID 规格需要写入桥接芯片配置。操作前请先拔掉连接电脑的 USB-C 线，并保持眼镜连接，过程约 3 秒且不会影响 HDCP。',
+        kv: [
+          ['目标规格', toEnhanced ? '增强 EDID（4K / 超宽 / 90Hz）' : '原生 EDID（仅 1080p 60Hz）'],
+          ['可用模式', toEnhanced ? '6 组高刷 / 超宽 / 4K 模式' : '1 组原生 1080p 模式'],
+          ['HDCP 保护', '完整保留']
+        ],
+        confirmText: '确认切换',
+        onConfirm: () => {
+          state.edidMode = target;
+          syncWiredUi();
+          showToast(toEnhanced ? '已切换为增强 EDID（重插电脑线生效）' : '已恢复原生 EDID 规格');
+        }
+      });
+    });
+  });
+
   /* ---- Synced Switches ---- */
   function syncSwitches() {
     document.querySelectorAll('[data-bind-switch]').forEach(sw => {
       const k = sw.dataset.bindSwitch;
       sw.classList.toggle('checked', Boolean(state[k]));
     });
-    // Reflect live state into rail & overview cards
-    document.getElementById('railTelemetryText').textContent =
-      '已连接 · ' + state.hz + (state.lraEnabled ? ' · LRA' : '');
-    document.getElementById('ovPointerVal').textContent =
-      state.airMouse ? '3DoF 激光' : '纯触控板';
-    document.getElementById('ovPointerMeta').textContent =
-      (state.laserBeam ? '近端光束' : '隐藏光束') + ' · ' + (state.lraEnabled ? ('LRA ' + state.lraStrength + '%') : 'LRA 关闭');
+    document.getElementById('wiredMouseSubControls').classList.toggle('disabled-block', !state.wmHid);
+    document.getElementById('ptrWiredMouseSub').textContent =
+      state.wmHid ? (`已开启 · ${state.wmMode} · 前往「有线显示」管理`) : '已关闭 · 前往「有线显示」开启';
+    document.getElementById('qtBypassSub').textContent =
+      state.bypass ? (`达到 ${state.bypassLimit}% 上限停止给电池充电，降低发热`) : '已关闭 · 正常为电池充电';
   }
 
   document.querySelectorAll('[data-toggle-key]').forEach(row => {
@@ -2822,7 +3223,7 @@
   });
 
   /* ---- Segmented Choice Bars ---- */
-  document.querySelectorAll('.seg-bar').forEach(bar => {
+  document.querySelectorAll('.seg-bar[data-seg]').forEach(bar => {
     const segName = bar.dataset.seg;
     bar.querySelectorAll('.seg-btn').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -2830,37 +3231,29 @@
         btn.classList.add('selected');
         const val = btn.dataset.val;
         if (segName === 'hz') {
-          state.hz = val;
-          document.getElementById('hzLiveVal').textContent = val;
-          document.getElementById('ovHzVal').textContent = val;
-          document.getElementById('hzHeaderChip').innerHTML =
-            '<span class="dot dot-ok"></span>已激活 · ' + val;
-          document.getElementById('hzModeDesc').textContent =
-            val === 'Auto' ? '系统根据当前应用帧率自动在 60 / 72 / 90 Hz 间切换'
-            : '已锁定全局 ' + val + ' 输出，保持低延迟稳定帧率';
-          syncSwitches();
-          showToast('全局刷新率已切换为 ' + val);
+          applyHz(val, true);
         } else if (segName === 'curveAspect') {
           state.curveAspect = val;
-          document.getElementById('ovCurveMeta').textContent = val + '窗口';
         } else if (segName === 'supersample') {
           state.supersample = val;
           document.getElementById('ssLiveVal').textContent = val;
-          document.getElementById('ovCurveVal').textContent = state.curveStrength + '% · ' + val;
-          showToast('离屏超采样倍率已更新为 ' + val);
+          const prof = SHARPNESS_PROFILES[val];
+          if (prof) {
+            const spec = document.getElementById('sharpnessSpecimen');
+            spec.className = 'specimen-sample ' + prof.cls;
+            document.getElementById('ssVisualImpact').textContent = prof.visual;
+            document.getElementById('ssPowerImpact').textContent = prof.power;
+          }
+          showToast('窗口文字锐度已调整为 ' + val);
+        } else if (segName === 'wmMode') {
+          state.wmMode = val;
+          syncSwitches();
         }
       });
     });
   });
 
-  /* ---- Custom M3 Expressive Sliders with Tick Dots ---- */
-  function describeStrength(pct) {
-    if (pct <= 0) return '0% · 纯平面';
-    if (pct < 65) return pct + '% · 柔和曲面';
-    if (pct <= 105) return pct + '% · 眼心等距 (R≈D)';
-    return pct + '% · 强包裹沉浸';
-  }
-
+  /* ---- Sliders ---- */
   function updateSliderVisual(wrap) {
     const input = wrap.querySelector('.xr-slider-input');
     const fill = wrap.querySelector('.xr-slider-fill');
@@ -2895,13 +3288,11 @@
     const name = wrap.dataset.slider;
     if (name === 'curveStrength') {
       state.curveStrength = val;
+      if (val > 0) state.lastCurvedStrength = val;
       document.getElementById('curveSliderVal').textContent = val + '%';
       document.getElementById('curveHeroLabel').textContent = describeStrength(val);
-      document.getElementById('ovCurveVal').textContent = val + '% · ' + state.supersample;
-      // Smoothly bend SVG preview arc
-      const bendY = 14 + (val / 150) * 20;
-      const edgeY = 14 - (val / 150) * 4;
-      document.getElementById('curvePreviewArc').setAttribute('d', `M 14 ${edgeY.toFixed(1)} Q 72 ${bendY.toFixed(1)} 130 ${edgeY.toFixed(1)}`);
+      updateCurveDiagram(val);
+      syncCurvedQuickUi();
       document.querySelectorAll('[data-curve-preset]').forEach(c => {
         c.classList.toggle('selected', Number(c.dataset.curvePreset) === val);
       });
@@ -2912,7 +3303,6 @@
     } else if (name === 'lraStrength') {
       state.lraStrength = val;
       document.getElementById('lraStrengthVal').textContent = val + '%';
-      syncSwitches();
     } else if (name === 'forceThresh') {
       state.forceThresh = val;
       document.getElementById('forceThreshVal').textContent = String(val);
@@ -2923,7 +3313,9 @@
     } else if (name === 'scrollSens') {
       document.getElementById('scrollSensVal').textContent = (val / 100).toFixed(2) + '×';
     } else if (name === 'bypassLimit') {
+      state.bypassLimit = val;
       document.getElementById('bypassLimitVal').textContent = val + '%';
+      syncSwitches();
     }
   }
 
@@ -2933,7 +3325,6 @@
     updateSliderVisual(wrap);
   });
 
-  /* Curve Preset Chips */
   document.querySelectorAll('[data-curve-preset]').forEach(chip => {
     chip.addEventListener('click', () => {
       const wrap = document.querySelector('[data-slider="curveStrength"]');
@@ -2942,7 +3333,6 @@
     });
   });
 
-  /* Expandable Progressive Disclosure */
   document.querySelectorAll('.expand-trigger').forEach(trigger => {
     trigger.addEventListener('click', () => {
       trigger.closest('.expandable').classList.toggle('open');
@@ -2956,7 +3346,7 @@
     document.getElementById('livePressNum').textContent = String(val);
     document.getElementById('peakPressNum').textContent = String(state.peakPressure);
     document.getElementById('pressBarFill').style.width = Math.min(100, (val / 15000) * 100) + '%';
-    showToast('触发 Z 轴重压层：LRA 咔嗒反馈 + 瞬发右键');
+    showToast('已触发重压右键并反馈震感');
     setTimeout(() => {
       document.getElementById('livePressNum').textContent = '0';
       document.getElementById('pressBarFill').style.width = '2%';
@@ -2965,15 +3355,15 @@
   document.getElementById('btnResetPeak').addEventListener('click', () => {
     state.peakPressure = 0;
     document.getElementById('peakPressNum').textContent = '0';
-    showToast('IQS9150 峰值压力已清零');
+    showToast('峰值压力已清零');
   });
 
-  /* ---- Pending OTA State & Prepare Flow ---- */
+  /* ---- Pending System Update State & Prepare Flow ---- */
   function syncOtaUi() {
     const showWarn = state.otaPending && !state.otaPrepared;
     document.getElementById('overviewOtaBanner').classList.toggle('visible', showWarn);
     document.getElementById('railOtaDot').classList.toggle('visible', showWarn);
-    document.getElementById('demoOtaToggle').classList.toggle('active', state.otaPending);
+    document.getElementById('demoOtaToggle').classList.toggle('active-warn', state.otaPending);
 
     const chip = document.getElementById('slotBChip');
     const meta = document.getElementById('slotBMeta');
@@ -2982,8 +3372,8 @@
 
     if (!state.otaPending) {
       chip.className = 'status-chip status-neutral';
-      chip.innerHTML = '<span class="dot dot-neutral"></span>无挂起更新';
-      meta.innerHTML = '暂无已下载的后台系统 OTA<br/>系统推送后将自动检测 KMI';
+      chip.innerHTML = '<span class="dot dot-neutral"></span>已是最新';
+      meta.textContent = '暂无待安装的系统更新，推送后将自动提示';
       prepBtn.disabled = true;
       prepBtn.innerHTML = '<svg><use href="#ic-shield"/></svg>保留 Root 并准备重启';
       rebBtn.disabled = true;
@@ -2991,7 +3381,7 @@
     } else if (!state.otaPrepared) {
       chip.className = 'status-chip status-warn';
       chip.innerHTML = '<span class="dot dot-warn"></span>待保留 Root';
-      meta.innerHTML = 'Build: UP1A.240115.002 (挂起)<br/>KMI: android14-6.1 · 完全兼容';
+      meta.textContent = '已检测到后台系统更新，内核完全兼容';
       prepBtn.disabled = false;
       prepBtn.innerHTML = '<svg><use href="#ic-shield"/></svg>保留 Root 并准备重启';
       rebBtn.disabled = true;
@@ -2999,9 +3389,9 @@
     } else {
       chip.className = 'status-chip status-ok';
       chip.innerHTML = '<span class="dot dot-ok"></span>Root 已保留';
-      meta.innerHTML = 'Build: UP1A.240115.002 (就绪)<br/>原厂备份已校验 · 可安全重启';
+      meta.textContent = '已完成原厂备份与校验，可安全重启';
       prepBtn.disabled = true;
-      prepBtn.innerHTML = '<svg><use href="#ic-check"/></svg>新槽位 Root 已就绪';
+      prepBtn.innerHTML = '<svg><use href="#ic-check"/></svg>新系统 Root 已就绪';
       rebBtn.disabled = false;
       rebBtn.className = 'btn btn-primary';
     }
@@ -3021,11 +3411,11 @@
   document.getElementById('btnOtaPrepare').addEventListener('click', (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
-    btn.textContent = '正在校验 KMI 并写入非活动槽位…';
+    btn.textContent = '正在备份原厂引导并保留 Root…';
     setTimeout(() => {
       state.otaPrepared = true;
       syncOtaUi();
-      showToast('非活动槽位 _b 已成功保留 KernelSU Root');
+      showToast('已为待安装系统保留 Root 权限，可安全重启');
     }, 900);
   });
 
@@ -3059,38 +3449,40 @@
     openSpatialDialog({
       icon: 'ic-restart',
       title: '确认重启进入新系统？',
-      body: '已为非活动槽位保留 KernelSU Root。重启后将自动在 0.4 秒内完成全部自愈模块重打，无需连接电脑。',
+      body: '已为新系统保留 Root 权限并保存原厂备份。首次开机将自动恢复全部增强功能，无需连接电脑。',
       kv: [
-        ['目标槽位', '_b (UP1A.240115.002)'],
-        ['KMI 校验', 'android14-6.1 · 通过'],
-        ['原厂备份', '/data/adb/aurahacks/stock_boot_b.img']
+        ['目标系统', '待安装系统更新'],
+        ['内核兼容性', '校验通过'],
+        ['原厂引导备份', '已保存']
       ],
       confirmText: '立即重启',
-      onConfirm: () => showToast('模拟动作：正在安全重启至新槽位 _b…')
+      onConfirm: () => showToast('模拟动作：正在安全重启至新系统…')
     });
   });
 
   document.getElementById('btnSelfUpdate').addEventListener('click', () => {
     openSpatialDialog({
       icon: 'ic-update',
-      title: '校验并安装 AuraHacks v4.0.1？',
-      body: '将从 GitHub Releases 下载更新包并强制通过 SHA256SUMS.txt 签名校验，通过后由 Root 守护进程自动安装。',
+      title: '安装 AuraHacks 4.1？',
+      body: '下载完成后将自动校验文件完整性并安装，安装完成后本应用会自动重启。',
       kv: [
-        ['模块包', 'AuraHacks-Suite-v4.0.1.zip (1.42 MB)'],
-        ['控制应用', 'AuraHacks.apk (218 KB)'],
-        ['完整性校验', 'SHA-256 强制校验']
+        ['功能模块套件', '1.42 MB'],
+        ['控制应用', '218 KB'],
+        ['完整性校验', 'SHA-256 自动校验']
       ],
-      confirmText: '校验并安装',
-      onConfirm: () => showToast('SHA-256 校验通过，正在后台安装 v4.0.1…')
+      confirmText: '立即安装',
+      onConfirm: () => showToast('校验通过，正在后台安装 AuraHacks 4.1…')
     });
   });
 
-  /* Generic Toast Triggers */
   document.querySelectorAll('[data-toast]').forEach(el => {
     el.addEventListener('click', () => showToast(el.dataset.toast));
   });
 
+  applyHz(state.hz, false);
+  syncCurvedQuickUi();
   syncSwitches();
+  syncWiredUi();
   syncOtaUi();
 })();
 </script>

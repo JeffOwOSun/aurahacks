@@ -19,6 +19,7 @@ public final class Prefs {
     public static final String KEY_BYPASS_CHARGING = "bypass_charging_enabled";
     public static final String KEY_BYPASS_LIMIT = "bypass_charging_limit";
     public static final String KEY_REFRESH_MODE = "refresh_rate_mode";
+    public static final String KEY_HZ_BOOT_LOCK = "refresh_rate_boot_lock";
 
     public static final String KEY_CUSTOM_PAD = "custom_pad_enabled";
     public static final String KEY_SHOW_OVERLAY = "touchpad_overlay_enabled";

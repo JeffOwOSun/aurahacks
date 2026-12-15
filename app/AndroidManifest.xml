@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.xreal.aurahacks"
-    android:versionCode="5"
-    android:versionName="3.1">
+    android:versionCode="6"
+    android:versionName="4.0">
 
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34" />
 
@@ -23,7 +23,7 @@
         android:allowBackup="false"
         android:supportsRtl="true"
         android:resizeableActivity="true"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        android:theme="@style/Theme.AuraXR">
 
         <activity
             android:name=".MainActivity"
