@@ -625,15 +625,17 @@ def deploy_and_verify_spaceflinger(serial, no_disruptive=False):
                     raise RuntimeError(f"host patcher build failed: {(p_mk.stderr or p_mk.stdout).strip()[-180:]}")
                 host_patcher = os.path.join(patcher_out, "aurahacks-patcher-host")
                 patched_so = os.path.join(td, "libspaceflinger_jni_vulkan_patched.so")
+                sf_json_out = os.path.join(td, "sf_patch.json")
                 p_sf = subprocess.run(
-                    [host_patcher, "sf-patch", "--in", stock_so, "--pic", pic_path, "--out", patched_so, "--enable", "curved,input"],
+                    [host_patcher, "sf", "--in", stock_so, "--hooks", pic_path, "--out", patched_so, "--enable", "curved,input", "--json-out", sf_json_out],
                     capture_output=True, text=True, timeout=30,
                 )
                 if p_sf.returncode != 0:
-                    raise RuntimeError(f"host sf-patch failed: {(p_sf.stderr or p_sf.stdout).strip()[-180:]}")
-                sf_res = json.loads(p_sf.stdout.strip().splitlines()[-1])
+                    raise RuntimeError(f"host sf patch failed: {(p_sf.stderr or p_sf.stdout).strip()[-180:]}")
+                with open(sf_json_out, "r", encoding="utf-8") as jf:
+                    sf_res = json.load(jf)
                 if sf_res.get("status") != "ok" or not sf_res.get("abi_checks_passed"):
-                    raise RuntimeError(f"host sf-patch rejected: {sf_res}")
+                    raise RuntimeError(f"host sf patch rejected: {sf_res}")
                 expected_sf_sha = sha256_file(patched_so)
                 expected_ver = f"v4.0-pic({sf_res.get('hooks_patched', 17)}h)"
             else:
@@ -690,7 +692,7 @@ chmod 0644 "{SF_V4_PIC_PATH}"
 rm -f "$PIC_TMP"
 rm -rf "{SF_MOD_UPD_DIR}" 2>/dev/null || true
 
-"{SF_V4_PATCHER}" sf-patch --in "$STOCK" --pic "{SF_V4_PIC_PATH}" --out "${{LIVE_SO}}.new" --enable curved,input >/data/local/tmp/_hil_sf_patch.json
+"{SF_V4_PATCHER}" sf --in "$STOCK" --hooks "{SF_V4_PIC_PATH}" --out "${{LIVE_SO}}.new" --enable curved,input --json-out /data/local/tmp/_hil_sf_patch.json
 
 NEW_SHA="$(sha256sum "${{LIVE_SO}}.new" | awk '{{print $1}}')"
 if [ "$NEW_SHA" != "$EXPECTED_SHA" ]; then
