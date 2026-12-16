@@ -20,7 +20,7 @@ body:
         - Wired Display — DP-In 4K60 / Ultrawide / 90Hz & aura-display (dpin_ultrawide/)
         - Wired Display — SpaceFlinger Curved Panels & 4K Supersampling (spaceflinger_mods/)
         - Wired Display — WiredMirror Native USB HID Desktop Control (daemon/ & spaceflinger_mods/)
-        - QoL & Misc — Bypass Charging, Multi-Video Audio, 60/72/90Hz (99_aurahacks.sh)
+        - QoL & Misc — Bypass Charging, Multi-Video Audio, 60/72/90Hz (AuraHacks-Suite / suite/service.sh)
         - Prerequisite — KernelSU Root & Bootloader Unlock (kernel_build/)
         - Documentation / Releases / Build Scripts
     validations:

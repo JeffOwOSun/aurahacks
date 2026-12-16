@@ -59,10 +59,12 @@ Thank you for helping make **XREAL Aura** better for the entire community! Wheth
 1. Fork the repository and create a descriptive branch (`feat/add-2560x1440-preset`, `fix/flip-gesture-threshold`, `docs/troubleshoot-usb-cable`).
 2. Keep commits focused and run local checks before pushing:
    ```bash
-   for s in build_and_install.sh install_prebuilt.sh stop_daemon.sh 99_aurahacks.sh kernel_build/*.sh; do bash -n "$s"; done
+   for s in build_and_install.sh install_prebuilt.sh stop_daemon.sh 99_aurahacks.sh kernel_build/*.sh suite/*.sh tests/vm/*.sh; do bash -n "$s"; done
    python3 -m unittest discover -s dpin_ultrawide -v
    python3 -m unittest discover -s spaceflinger_mods -v
    python3 -m unittest discover -s tests/hil -v
+   python3 -m unittest discover -s tests/vm -v
+   make -C patcher test
    ```
 3. Open a PR using the repository PR template and wait for all **GitHub Actions CI** checks (lint, unit tests, Android build) to pass.
 

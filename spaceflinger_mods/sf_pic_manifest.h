@@ -13,10 +13,10 @@
  * with zero-initialized RW .bss at bss_va = cave_va - hdr.bss_delta):
  *
  *   [0x0000 .. 0x007F]  128-byte SfPicHeader (.text.pic_header)
- *   [0x0080 .. 0x0163]  57 x 4-byte ARM64 trampoline stubs (.text.plt_tramp)
+ *   [0x0080 .. 0x0167]  58 x 4-byte ARM64 trampoline stubs (.text.plt_tramp)
  *                       (each slot initialized to `udf #0` == 0x00000000;
  *                        overwritten at patch time with `b <resolved_target_va>`)
- *   [0x0164 .. blob_sz] All 20 hook entries (.text.entry_*) + helpers (.text) + .rodata
+ *   [0x0168 .. blob_sz] All 20 hook entries (.text.entry_*) + helpers (.text) + .rodata
  *
  * Position-Independence Invariant:
  *   - Linked at dummy 4KB-aligned base V_CAVE = 0x100000, V_BSS = V_CAVE - SF_PIC_BSS_DELTA.
@@ -54,10 +54,10 @@ enum SfPluginMask {
 typedef struct {
     uint32_t magic;            /* 0x34504653 ("SFP4") */
     uint32_t version;          /* 4 */
-    uint32_t bss_delta;        /* 0x2000 (cave_va - bss_va) */
-    uint32_t cave_alloc_size;  /* 0x8000 (32 KB RX PT_LOAD) */
+    uint32_t bss_delta;        /* 0x4000 (16 KB: cave_va - bss_va) */
+    uint32_t cave_alloc_size;  /* 0xC000 (48 KB RX PT_LOAD) */
     uint32_t tramp_offset;     /* 0x80 (byte offset of .text.plt_tramp from cave_va) */
-    uint32_t num_tramps;       /* 57 (54 PLTs + 3 local .dynsym helpers) */
+    uint32_t num_tramps;       /* 58 (55 PLTs + 3 local .dynsym helpers) */
     uint32_t num_entries;      /* 20 */
     uint32_t blob_size;        /* actual byte size of sf_hooks_pic.bin */
     uint32_t entry_offsets[SF_PIC_NUM_ENTRIES]; /* byte offset of each of the 20 hook entries from cave_va */
@@ -67,13 +67,13 @@ typedef struct {
 _Static_assert(sizeof(SfPicHeader) == SF_PIC_HEADER_SIZE, "SfPicHeader must be 128 bytes");
 
 /*
- * Canonical ordered X-macro table of all 57 external call trampolines.
+ * Canonical ordered X-macro table of all 58 external call trampolines.
  * Fields: (ENUM_ID, C_STUB_SYM, ELF_SYMBOL_NAME, IS_DYNSYM_LOCAL, PLUGIN_MASK)
  *   IS_DYNSYM_LOCAL == 0: resolve via .plt stub (ADRP+LDR GOT -> .rela.plt -> .dynsym)
  *   IS_DYNSYM_LOCAL == 1: resolve directly as defined symbol VA in .dynsym
  *   PLUGIN_MASK: bitmask of SfPluginMask indicating which plugin(s) call this trampoline.
  *
- * CRITICAL: Both .text.plt_tramp in sf_core.h and SF_TRAMP_SYMBOLS[57] / SF_TRAMP_PLUGINS[57]
+ * CRITICAL: Both .text.plt_tramp in sf_core.h and SF_TRAMP_SYMBOLS[58] / SF_TRAMP_PLUGINS[58]
  * below are generated from this single list so indices and plugin masks can never drift.
  */
 #define SF_PIC_TRAMP_LIST(X) \

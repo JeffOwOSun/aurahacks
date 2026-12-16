@@ -734,6 +734,7 @@ case "$cmd" in
     sharpen) do_sharpen ;;
     flash-uw)
         [ -f "$CACHED_FW" ] || { echo "ERROR: Cached Preset C firmware not found at $CACHED_FW"; exit 1; }
+        rm -f "$DATA_DIR/disable_dpin" 2>/dev/null || true
         if ! cmp -s "$CACHED_FW" "$FW_DST" 2>/dev/null; then
             umount "$FW_DST" 2>/dev/null || true
             mkdir -p "$STAGE"
@@ -746,6 +747,7 @@ case "$cmd" in
             mount -o remount,ro,suid,exec "$STAGE" 2>/dev/null || true
         fi
         do_flash "Preset C: 4-lane HBR2 Ultrawide/4K/16:10"
+        echo "enhanced" > "$DATA_DIR/dpin_edid_flashed" 2>/dev/null || true
         ;;
     restore-stock)
         echo "=== Restoring 100% Stock LT7911UXC Firmware & CamX SensorModule ==="
@@ -754,6 +756,7 @@ case "$cmd" in
         umount /vendor/lib64/com.qti.chiusecaseselector.so 2>/dev/null || true
         umount /vendor/etc/camera/camxoverridesettings.txt 2>/dev/null || true
         touch "$DATA_DIR/disable_dpin" 2>/dev/null || true
+        rm -f "$DATA_DIR/dpin_edid_flashed" 2>/dev/null || true
         do_flash "STOCK 1920x1080@60/72Hz"
         echo "Stock firmware restored! Reboot Puck to restore stock CamX sensormodule."
         ;;
@@ -918,7 +921,32 @@ if [ -f "$BUNDLED_APK" ] && [ -f "$BUNDLED_VC_FILE" ]; then
     if [ "$BUNDLED_VC" -gt "$INST_VC" ]; then
         TMP_APK="/data/local/tmp/_aurahacks_bundled.apk"
         cp -f "$BUNDLED_APK" "$TMP_APK" && chmod 0644 "$TMP_APK"
-        pm install -r "$TMP_APK" </dev/null >/dev/null 2>&1 || true
+        if pm install -r "$TMP_APK" </dev/null >/dev/null 2>&1; then
+            cmd appops set "$PKG" SYSTEM_ALERT_WINDOW allow >/dev/null 2>&1 || true
+            cmd appops set "$PKG" WRITE_SETTINGS allow >/dev/null 2>&1 || true
+            pm grant "$PKG" android.permission.WRITE_SECURE_SETTINGS >/dev/null 2>&1 || true
+            pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
+            A11Y_SVC="${PKG}/.AuraAccessibilityService"
+            CUR_A11Y="$(settings get secure enabled_accessibility_services 2>/dev/null | tr -d '\r\n')"
+            case "$CUR_A11Y" in
+                ""|"null") NEW_A11Y="$A11Y_SVC" ;;
+                *"$A11Y_SVC"*) NEW_A11Y="$CUR_A11Y" ;;
+                *) NEW_A11Y="${CUR_A11Y}:${A11Y_SVC}" ;;
+            esac
+            settings put secure enabled_accessibility_services "$NEW_A11Y" >/dev/null 2>&1 || true
+            settings put secure accessibility_enabled 1 >/dev/null 2>&1 || true
+            CUR_TILES="$(settings get secure sysui_qs_tiles 2>/dev/null | tr -d '\r\n')"
+            [ "$CUR_TILES" = "null" ] && CUR_TILES=""
+            NEW_TILES="$CUR_TILES"
+            for tile in "custom(${PKG}/.AirMouseTileService)" "custom(${PKG}/.HandGestureTileService)"; do
+                case "$NEW_TILES" in
+                    *"$tile"*) ;;
+                    "") NEW_TILES="$tile" ;;
+                    *) NEW_TILES="${tile},${NEW_TILES}" ;;
+                esac
+            done
+            [ "$NEW_TILES" != "$CUR_TILES" ] && settings put secure sysui_qs_tiles "$NEW_TILES" >/dev/null 2>&1 || true
+        fi
         rm -f "$TMP_APK"
     fi
 fi
@@ -1047,7 +1075,7 @@ build_standalone_module \
     "aura_dpin_ultrawide" \
     "aura-dpin-ultrawide-v4.zip" \
     "AuraHacks Wired Display (DP-In 4K60 & Ultrawide)" \
-    "Standalone zero-blob Wired Display DP-In Preset C unlock (3840x2160@60Hz + 3440x1440/3840x1600 ultrawide): on-device self-healing patcher for LT7911UXC firmware, CamX sensormodule, chiusecaseselector, and xr-dpin-watch." \
+    "Standalone zero-blob Wired Display DP-In Preset C unlock (3840x2160@60Hz + 2560x1600/3440x1440/3840x1080): on-device self-healing patcher for LT7911UXC firmware, CamX sensormodule, chiusecaseselector, and xr-dpin-watch." \
     "https://raw.githubusercontent.com/JeffOwOSun/aurahacks/main/updates/aura-dpin-ultrawide.json" \
     "xreal_dpin_ultrawide" \
     "dpin"
@@ -1056,7 +1084,7 @@ build_standalone_module \
     "aura_curved_panels" \
     "aura-curved-panels-v4.zip" \
     "AuraHacks Curved Panels & 4K Sharpness" \
-    "Standalone zero-blob SpaceFlinger v4 visual plugin (Hooks 1-4, 13-17): adaptive panel curvature (0-150%), native curved resize handles, 4K panel supersampling, and live hot-reload via xr-panel." \
+    "Standalone zero-blob SpaceFlinger v4.0 visual plugin (11 hooks: 1-4, 13-17, 19-20): adaptive panel curvature (0-150%), native curved resize handles, 4K panel supersampling, Top Collapsed Pill direct drag, near-field 0.32m 2-finger direct poke unlock, and live hot-reload via xr-panel." \
     "https://raw.githubusercontent.com/JeffOwOSun/aurahacks/main/updates/aura-curved-panels.json" \
     "xreal_spaceflinger_mods" \
     "curved"
@@ -1065,7 +1093,7 @@ build_standalone_module \
     "aura_spatial_mouse" \
     "aura-spatial-mouse-v4.zip" \
     "AuraHacks Spatial Pointer & Touch" \
-    "Standalone zero-blob SpaceFlinger v4 input plugin (Hooks 5-12) + aura_inputd: 3DoF waist-level laser pointer, 3D Vulkan beam, auto-sleep, 90Hz direct touch-swipe, 6DoF double-clap hand mute, HV-LRA haptics, and WiredMirror USB HID forwarding." \
+    "Standalone zero-blob SpaceFlinger v4.0 input plugin (9 hooks: 5-12, 18) + aura_inputd: 3DoF waist-level laser pointer, 3D Vulkan beam, auto-sleep, wrist-twist drag depth, 90Hz direct touch-swipe, larger Swype keyboard, tuned 6DoF double-clap hand mute, thumb-tuck direct-poke laser auto-off, HV-LRA haptics, and WiredMirror USB HID forwarding with automatic Android cursor hide." \
     "https://raw.githubusercontent.com/JeffOwOSun/aurahacks/main/updates/aura-spatial-mouse.json" \
     "xreal_spaceflinger_mods" \
     "input"

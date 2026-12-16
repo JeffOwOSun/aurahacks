@@ -100,7 +100,9 @@ fi
 # 4. Display refresh rate policy (only when hz module is enabled)
 if [ "$EN_HZ" = "1" ]; then
     HZ_MODE="90"
-    if [ -f "$DATA_DIR/hz.conf" ]; then
+    if [ -f "$DATA_DIR/hz_boot_lock" ] && [ "$(cat "$DATA_DIR/hz_boot_lock" 2>/dev/null | tr -cd '0-9')" = "0" ]; then
+        HZ_MODE="auto"
+    elif [ -f "$DATA_DIR/hz.conf" ]; then
         read -r HZ_MODE < "$DATA_DIR/hz.conf"
     fi
     if [ -x "$MODDIR/system/bin/xr-hz" ]; then
@@ -147,6 +149,7 @@ if [ -f "$BUNDLED_APK" ] && [ -f "$BUNDLED_VC_FILE" ]; then
             settings put secure accessibility_enabled 1 >/dev/null 2>&1 || true
 
             CUR_TILES="$(settings get secure sysui_qs_tiles 2>/dev/null | tr -d '\r\n')"
+            [ "$CUR_TILES" = "null" ] && CUR_TILES=""
             NEW_TILES="$CUR_TILES"
             for tile in \
                 "custom(${PKG}/.AirMouseTileService)" \

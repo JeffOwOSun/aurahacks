@@ -62,6 +62,8 @@ $(ANDROID_BIN): $(SRCS) $(HDRS)
 	@ls -lh $@
 
 test: host
+	$(HOST_CC) $(HOST_CFLAGS) test_dpin_hz.c dpin_patcher.c hz_patcher.c -lm -o $(OUT_DIR)/test_dpin_hz && $(OUT_DIR)/test_dpin_hz
+	$(HOST_CC) $(HOST_CFLAGS) test_ota_boot.c ota_boot.c -lm -o $(OUT_DIR)/test_ota_boot && $(OUT_DIR)/test_ota_boot
 	./test_sf_patcher_c.sh
 
 clean:

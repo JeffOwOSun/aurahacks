@@ -2,6 +2,6 @@
   "version": "v4.0.0",
   "versionCode": 400,
   "zipUrl": "https://github.com/JeffOwOSun/aurahacks/releases/download/v4.0.0/AuraHacks-Suite-v4.zip",
-  "changelog": "https://raw.githubusercontent.com/JeffOwOSun/aurahacks/main/README.md",
-  "sha256": ""
+  "changelog": "https://raw.githubusercontent.com/JeffOwOSun/aurahacks/main/CHANGELOG.md",
+  "sha256": "4c4b2e630cab7041e5dc7c2172ac43bbd5aec3db676bedf0e10c2d0516b3aaff"
 }

@@ -1,5 +1,10 @@
 #!/system/bin/sh
 # AuraHacks KernelSU boot auto-start (Root daemon + Bypass Charging + Multi Audio Focus + AuraService)
+# Yield cleanly if AuraHacks-Suite v4 (suite/service.sh) is active to prevent dual-startup conflicts
+if [ -d /data/adb/modules/aurahacks_suite ] && [ ! -f /data/adb/modules/aurahacks_suite/disable ] && [ ! -f /data/adb/modules/aurahacks_suite/remove ]; then
+  exit 0
+fi
+
 LOG=/data/adb/aurahacks/boot.log
 exec >> "$LOG" 2>&1
 echo "=== [$(date)] 99_aurahacks.sh starting ==="
@@ -48,10 +53,18 @@ if [ "$BYP_EN" = "1" ]; then
   echo "Applied hardware bypass charging: end=${BYP_END}% start=${START_PCT}% restrict=500mA"
 fi
 
-# 4. Permanently lock glasses display to 90 Hz (eliminates 60/72Hz OLED flicker)
-if [ -x /data/adb/ksu/bin/xr-hz ]; then
-  /data/adb/ksu/bin/xr-hz 90 </dev/null >/dev/null 2>&1 || true
-  echo "Locked glasses display permanently to 90 Hz"
+# 4. Restore user's persisted refresh rate preference from hz.conf (default: 90 Hz)
+if [ -x /data/adb/ksu/bin/xr-hz ] && [ ! -f /data/adb/aurahacks/disable_hz ]; then
+  HZ_MODE="90"
+  if [ -f /data/adb/aurahacks/hz.conf ]; then
+    read -r HZ_MODE < /data/adb/aurahacks/hz.conf
+  fi
+  case "$HZ_MODE" in
+    60|72|90|auto)
+      /data/adb/ksu/bin/xr-hz "$HZ_MODE" </dev/null >/dev/null 2>&1 || true
+      echo "Applied refresh rate preference: $HZ_MODE"
+      ;;
+  esac
 fi
 
 # 5. Auto-launch AuraService so HUD & Air Mouse IMU work immediately on boot

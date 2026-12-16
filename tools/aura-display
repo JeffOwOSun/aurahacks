@@ -161,8 +161,9 @@ def main():
         if not serial:
             devs = subprocess.check_output(["adb", "devices", "-l"], text=True)
             for line in devs.splitlines():
-                if "axrpuck" in line or "Android_XR_Puck" in line:
-                    serial = line.split()[0]
+                parts = line.split()
+                if len(parts) >= 2 and parts[1] == "device" and ("axrpuck" in line or "Android_XR_Puck" in line):
+                    serial = parts[0]
                     break
         if not serial:
             raise SystemExit("Puck not found in 'adb devices -l'. Pass serial as arg2.")
