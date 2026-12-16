@@ -29,6 +29,17 @@ int cmd_ota_status(int argc, char **argv);
 int cmd_ota_prepare(int argc, char **argv);
 int cmd_all(int argc, char **argv);
 
+/* Direct buffer entrypoints for unit testing Dec 14 OTA WiredMirror fixes */
+int dpin_patch_chi_override_buf(const uint8_t *raw, size_t len,
+                                uint8_t **out_buf, size_t *out_len,
+                                uint64_t *out_patch_off, int *out_skipped,
+                                int *out_already_patched,
+                                char *err, size_t err_cap);
+int dpin_patch_xr_extensions_jar_buf(const uint8_t *raw, size_t len,
+                                     uint8_t **out_buf, size_t *out_len,
+                                     uint32_t *out_code_off, int *out_already_patched,
+                                     char *err, size_t err_cap);
+
 /* =========================================================================
  * Shared zero-dependency utilities (static inline so standalone unit tests
  * can compile any single *_patcher.c / ota_boot.c without linking main.c).
