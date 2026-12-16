@@ -152,7 +152,8 @@ static void print_all_usage(void) {
             "[--modules hz,dpin,curved,input] [--hooks|--pic <sf_hooks_pic.bin>] [--preset C] "
             "[--status-out <patch_status.json>] [--build-fp <fingerprint>] "
             "[--in-sf-so <path>] [--in-fw <path>] [--in-sm <path>] [--in-chi <path>] "
-            "[--in-ovr <path>] [--in-sf-bin <path>] [--in-libsf <path>] [--in-policy <path>] "
+            "[--in-ovr <path>] [--in-chi-override <path>] [--in-xr-ext <path>] "
+            "[--in-sf-bin <path>] [--in-libsf <path>] [--in-policy <path>] "
             "[--skip-sf] [--skip-curved] [--skip-input] [--skip-dpin] [--skip-hz]\n");
 }
 
@@ -163,14 +164,18 @@ int cmd_all(int argc, char **argv) {
     const char *status_out = NULL;
     const char *build_fp = "";
 
-    const char *in_sf_so  = "/system_ext/lib64/libspaceflinger_jni_vulkan.so";
-    const char *in_fw     = "/vendor/firmware/lt7911_fw.bin";
-    const char *in_sm     = "/vendor/lib64/camera/com.qti.sensormodule.longxunlt7911uxc.bin";
-    const char *in_chi    = "/vendor/lib64/com.qti.chiusecaseselector.so";
-    const char *in_ovr    = "/vendor/etc/camera/camxoverridesettings.txt";
-    const char *in_sf_bin = "/system/bin/surfaceflinger";
-    const char *in_libsf  = "/system/lib64/libsurfaceflinger.so";
-    const char *in_policy = "/product/etc/xr/runtime_policy_config.json";
+    const char *in_sf_so      = "/system_ext/lib64/libspaceflinger_jni_vulkan.so";
+    const char *in_fw         = "/vendor/firmware/lt7911_fw.bin";
+    const char *in_sm         = "/vendor/lib64/camera/com.qti.sensormodule.longxunlt7911uxc.bin";
+    const char *in_chi        = "/vendor/lib64/com.qti.chiusecaseselector.so";
+    const char *in_ovr        = "/vendor/etc/camera/camxoverridesettings.txt";
+    const char *in_chi_ovr    = "/vendor/lib64/hw/com.qti.chi.override.so";
+    const char *in_xr_ext     = "/system_ext/framework/com.android.extensions.xr.jar";
+    const char *in_sf_bin     = "/system/bin/surfaceflinger";
+    const char *in_libsf      = "/system/lib64/libsurfaceflinger.so";
+    const char *in_policy     = "/product/etc/xr/runtime_policy_config.json";
+    bool explicit_chi_ovr = false;
+    bool explicit_xr_ext  = false;
 
     bool en_hz = true, en_dpin = true, en_curved = true, en_input = true;
 
@@ -200,6 +205,12 @@ int cmd_all(int argc, char **argv) {
             in_chi = argv[++i];
         } else if (strcmp(argv[i], "--in-ovr") == 0 && i + 1 < argc) {
             in_ovr = argv[++i];
+        } else if (strcmp(argv[i], "--in-chi-override") == 0 && i + 1 < argc) {
+            in_chi_ovr = argv[++i];
+            explicit_chi_ovr = true;
+        } else if (strcmp(argv[i], "--in-xr-ext") == 0 && i + 1 < argc) {
+            in_xr_ext = argv[++i];
+            explicit_xr_ext = true;
         } else if (strcmp(argv[i], "--in-sf-bin") == 0 && i + 1 < argc) {
             in_sf_bin = argv[++i];
         } else if (strcmp(argv[i], "--in-libsf") == 0 && i + 1 < argc) {
@@ -283,18 +294,33 @@ int cmd_all(int argc, char **argv) {
     if (!en_dpin) {
         dpin_json = make_status_json("disabled", "disabled by --modules");
     } else {
-        char *dpin_argv[] = {
-            "dpin",
-            "--preset", (char *)preset,
-            "--in-fw", (char *)in_fw,
-            "--in-sm", (char *)in_sm,
-            "--in-chi", (char *)in_chi,
-            "--in-ovr", (char *)in_ovr,
-            "--out-dir", dpin_dir,
-            "--json-out", dpin_json_path,
-            NULL
-        };
-        int rc = cmd_dpin(15, dpin_argv);
+        char *dpin_argv[24];
+        int dpin_argc = 0;
+        dpin_argv[dpin_argc++] = "dpin";
+        dpin_argv[dpin_argc++] = "--preset";
+        dpin_argv[dpin_argc++] = (char *)preset;
+        dpin_argv[dpin_argc++] = "--in-fw";
+        dpin_argv[dpin_argc++] = (char *)in_fw;
+        dpin_argv[dpin_argc++] = "--in-sm";
+        dpin_argv[dpin_argc++] = (char *)in_sm;
+        dpin_argv[dpin_argc++] = "--in-chi";
+        dpin_argv[dpin_argc++] = (char *)in_chi;
+        dpin_argv[dpin_argc++] = "--in-ovr";
+        dpin_argv[dpin_argc++] = (char *)in_ovr;
+        if (explicit_chi_ovr || (in_chi_ovr && access(in_chi_ovr, R_OK) == 0)) {
+            dpin_argv[dpin_argc++] = "--in-chi-override";
+            dpin_argv[dpin_argc++] = (char *)in_chi_ovr;
+        }
+        if (explicit_xr_ext || (in_xr_ext && access(in_xr_ext, R_OK) == 0)) {
+            dpin_argv[dpin_argc++] = "--in-xr-ext";
+            dpin_argv[dpin_argc++] = (char *)in_xr_ext;
+        }
+        dpin_argv[dpin_argc++] = "--out-dir";
+        dpin_argv[dpin_argc++] = dpin_dir;
+        dpin_argv[dpin_argc++] = "--json-out";
+        dpin_argv[dpin_argc++] = dpin_json_path;
+        dpin_argv[dpin_argc] = NULL;
+        int rc = cmd_dpin(dpin_argc, dpin_argv);
         if (rc != 0) failures++;
         dpin_json = read_trimmed_json(dpin_json_path, rc == 0 ? "ok" : "failed",
                                       rc == 0 ? "" : "dpin patcher failed");

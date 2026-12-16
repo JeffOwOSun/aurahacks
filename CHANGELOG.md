@@ -14,7 +14,7 @@ All notable releases of **AuraHacks** for XREAL Aura Compute Puck (`axrpuck`) ar
 
 ### Display & Wired Mirroring
 - **90 Hz Hardware Unlock + Live Hardware Hz Watchdog**: Unlocks 60/72/90 Hz OLED output and automatically recovers from lock-screen / Doze 60 Hz fallback, displaying true hardware panel Hz live in the app.
-- **DP-In 4K60 / 16:10 / 21:9 / 32:9 + HDCP 1.4/2.2**: Single 4-lane HBR2 EDID (`2560×1600@60`, `1920×1200@90`, `3440×1440@60/90`, `3840×1080@60`, `3840×2160@60`) with safe in-app hardware EDID flash and 1-tap restore.
+- **DP-In 4K60 / 16:10 / 21:9 / 32:9 + HDCP 1.4/2.2**: Single 4-lane HBR2 EDID (`2560×1600@60`, `1920×1200@90`, `3440×1440@60/90`, `3840×1080@60`, `3840×2160@60`) with safe in-app hardware EDID flash and 1-tap restore. Includes Dec 14 OTA `WiredMirrorGen3` v773 fixes: structural `com.qti.chi.override.so` `CbYCrY_422_I -> RAW8` patch (restores `3840×1080` 32:9 without `-38 ENOSYS`), in-place `com.android.extensions.xr.jar` aspect-ratio unlock (removes hardcoded 16:9 lock), and event-driven `xr-dpin-watch` auto-resizing (zero black bars on 16:10 and true ultrawide 21:9/32:9 windows).
 - **Curved Spatial Panels & Crisp 4K Supersampling**: Live 1000R–3000R curvature, curved resize handles, per-window curvature overrides, and crisp supersampling.
 - **WiredMirror Native USB HID Desktop Control + Auto Cursor Hide**: Aim and click on your Mac/PC desktop directly from the glasses via USB-C `/dev/hidg0` while automatically hiding the duplicate Android hand cursor over the mirrored window.
 

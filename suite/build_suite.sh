@@ -474,11 +474,12 @@ EOF_XRHZ
 # Generate CLI wrapper: system/bin/xr-dpin-watch
 cat > "$STAGE/system/bin/xr-dpin-watch" <<'EOF_DPINWATCH'
 #!/system/bin/sh
-# xr-dpin-watch: Event-driven DP-In refresh-rate auto-matcher (0% idle CPU)
+# xr-dpin-watch: Event-driven DP-In refresh-rate & aspect-ratio auto-matcher (0% idle CPU)
 STATE_DIR="/dev/.xr_60_90_unlock_state"
 STATE_ENV="$STATE_DIR/state.env"
 MANUAL_FILE="$STATE_DIR/manual_hz"
 PID_FILE="$STATE_DIR/watcher.pid"
+STREAM_INFO="/sys/devices/platform/soc/soc:lt7911uxc/lt7911_stream_info"
 
 mkdir -p "$STATE_DIR"
 
@@ -493,10 +494,33 @@ map_fps_to_hz() {
     }'
 }
 
+read_stream_dims() {
+    if [ -r "$STREAM_INFO" ]; then
+        SYS_STATE="$(awk -F= '/^STATE=/{print $2}' "$STREAM_INFO" 2>/dev/null || true)"
+        SYS_FPS="$(awk -F= '/^FPS=/{print $2}' "$STREAM_INFO" 2>/dev/null || true)"
+        SYS_W="$(awk -F= '/^WIDTH=/{print $2}' "$STREAM_INFO" 2>/dev/null || true)"
+        SYS_H="$(awk -F= '/^HEIGHT=/{print $2}' "$STREAM_INFO" 2>/dev/null || true)"
+        case "$SYS_STATE" in
+            VIDEO_READY|VIDEO_AUDIO_READY|DP_TRAINING_SUCCESS|HDR_STR_READY)
+                if awk -v f="${SYS_FPS:-0}" 'BEGIN{exit !(f+0 > 0)}'; then
+                    DPIN_FPS="$SYS_FPS"
+                fi
+                if [ "${SYS_W:-0}" -ge 640 ] 2>/dev/null && [ "${SYS_H:-0}" -ge 360 ] 2>/dev/null; then
+                    DPIN_W="$SYS_W"
+                    DPIN_H="$SYS_H"
+                fi
+                ;;
+        esac
+    fi
+}
+
 seed_initial_state() {
     WM_UID="10102"
     CAM_OPEN="0"
     DPIN_FPS="0"
+    DPIN_W="0"
+    DPIN_H="0"
+    LAST_ASPECT_KEY="${LAST_ASPECT_KEY:-}"
     if dumpsys media.camera 2>/dev/null | grep -q 'Camera ID: 5,.*Client Package Name: com.google.android.apps.vr.wiredmirror'; then
         CAM_OPEN="1"
     fi
@@ -504,30 +528,86 @@ seed_initial_state() {
     if [ -n "$DETECTED_UID" ] && [ "$DETECTED_UID" -gt 0 ] 2>/dev/null; then
         WM_UID="$DETECTED_UID"
     fi
-    STREAM_INFO="/sys/devices/platform/soc/soc:lt7911uxc/lt7911_stream_info"
-    if [ -r "$STREAM_INFO" ]; then
-        SYS_STATE="$(awk -F= '/^STATE=/{print $2}' "$STREAM_INFO" 2>/dev/null)"
-        SYS_FPS="$(awk -F= '/^FPS=/{print $2}' "$STREAM_INFO" 2>/dev/null)"
-        case "$SYS_STATE" in
-            VIDEO_READY|VIDEO_AUDIO_READY|DP_TRAINING_SUCCESS|HDR_STR_READY)
-                if awk -v f="${SYS_FPS:-0}" 'BEGIN{exit !(f+0 > 0)}'; then
-                    DPIN_FPS="$SYS_FPS"
-                fi
-                ;;
-        esac
-    fi
+    read_stream_dims
 }
 
 write_state_env() {
     TMP_ENV="$STATE_ENV.tmp.$$"
     {
         echo "DPIN_FPS=\"$DPIN_FPS\""
+        echo "DPIN_W=\"${DPIN_W:-0}\""
+        echo "DPIN_H=\"${DPIN_H:-0}\""
         echo "CAM_OPEN=\"$CAM_OPEN\""
         echo "WM_UID=\"$WM_UID\""
         echo "TARGET_HZ=\"$TARGET_HZ\""
         echo "APPLIED_MODE=\"$APPLIED_MODE\""
+        echo "LAST_ASPECT_KEY=\"${LAST_ASPECT_KEY:-}\""
     } > "$TMP_ENV"
     mv -f "$TMP_ENV" "$STATE_ENV"
+}
+
+sync_wiredmirror_aspect() {
+    FORCE_AR="${1:-0}"
+    [ "${DPIN_W:-0}" -ge 640 ] 2>/dev/null || return 0
+    [ "${DPIN_H:-0}" -ge 360 ] 2>/dev/null || return 0
+    WM_LINE="$(am stack list 2>/dev/null | grep -E 'com\.google\.android\.apps\.vr\.wiredmirror' | head -n 1 || true)"
+    [ -n "$WM_LINE" ] || return 0
+    TASK_ID="$(printf '%s\n' "$WM_LINE" | sed -n 's/.*taskId=\([0-9][0-9]*\).*/\1/p')"
+    [ -n "$TASK_ID" ] || return 0
+
+    WANT_KEY="${TASK_ID}:${DPIN_W}x${DPIN_H}"
+    NEED_RESIZE="0"
+    if [ "$FORCE_AR" = "1" ] || [ "$WANT_KEY" != "${LAST_ASPECT_KEY:-}" ]; then
+        NEED_RESIZE="1"
+    else
+        CUR_WH="$(printf '%s\n' "$WM_LINE" | awk '
+            match($0, /bounds=\[-?[0-9]+,-?[0-9]+\]\[-?[0-9]+,-?[0-9]+\]/) {
+                s = substr($0, RSTART + 8, RLENGTH - 9)
+                gsub(/\]\[/, ",", s)
+                split(s, a, ",")
+                print (a[3] - a[1]), (a[4] - a[2])
+            }')"
+        if [ -n "$CUR_WH" ]; then
+            CW="${CUR_WH%% *}"
+            CH="${CUR_WH##* }"
+            if [ "${CW:-0}" -gt 100 ] 2>/dev/null && [ "${CH:-0}" -gt 100 ] 2>/dev/null; then
+                if awk -v cw="$CW" -v ch="$CH" -v dw="$DPIN_W" -v dh="$DPIN_H" 'BEGIN {
+                    ca = cw / ch; da = dw / dh; d = ca - da; if (d < 0) d = -d;
+                    exit !(d / da > 0.025)
+                }'; then
+                    NEED_RESIZE="1"
+                fi
+            fi
+        fi
+    fi
+    [ "$NEED_RESIZE" = "1" ] || return 0
+
+    MAX_W=3408; MAX_H=2364; MIN_W=513; MIN_H=792
+    TW="$DPIN_W"; TH="$DPIN_H"
+    if [ "$TW" -gt "$MAX_W" ]; then
+        TH=$(( (TH * MAX_W + TW / 2) / TW ))
+        TW="$MAX_W"
+    fi
+    if [ "$TH" -gt "$MAX_H" ]; then
+        TW=$(( (TW * MAX_H + TH / 2) / TH ))
+        TH="$MAX_H"
+    fi
+    if [ "$TH" -lt "$MIN_H" ]; then
+        TW=$(( (TW * MIN_H + TH / 2) / TH ))
+        TH="$MIN_H"
+        [ "$TW" -gt "$MAX_W" ] && TW="$MAX_W"
+    fi
+    if [ "$TW" -lt "$MIN_W" ]; then
+        TH=$(( (TH * MIN_W + TW / 2) / TW ))
+        TW="$MIN_W"
+        [ "$TH" -gt "$MAX_H" ] && TH="$MAX_H"
+    fi
+    TOP=32
+    BOTTOM=$(( TOP + TH ))
+    if am task resize "$TASK_ID" 0 "$TOP" "$TW" "$BOTTOM" >/dev/null 2>&1; then
+        LAST_ASPECT_KEY="$WANT_KEY"
+        write_state_env
+    fi
 }
 
 apply_state() {
@@ -588,7 +668,9 @@ if [ "${1:-}" = "--reapply" ]; then
     else
         CAM_OPEN="0"
     fi
+    read_stream_dims
     apply_state 1
+    [ "$CAM_OPEN" = "1" ] && sync_wiredmirror_aspect 0
     exit 0
 fi
 
@@ -601,8 +683,10 @@ fi
 echo "$$" > "$PID_FILE"
 
 APPLIED_MODE="idle"
+LAST_ASPECT_KEY=""
 seed_initial_state
 apply_state 1
+[ "$CAM_OPEN" = "1" ] && sync_wiredmirror_aspect 0
 
 while true; do
     logcat -b main,system -v brief -T 1 DisplayPortInManagerService:V Camera2ClientBase:I *:S 2>/dev/null | \
@@ -615,15 +699,27 @@ while true; do
             *"DisplayPortInManagerService"*": Received DP-In UEvent:"*)
                 EV_STATE="$(printf '%s\n' "$line" | sed -n 's/.*STATE=\([^,}]*\).*/\1/p')"
                 EV_FPS="$(printf '%s\n' "$line" | sed -n 's/.*FPS=\([0-9.]*\).*/\1/p')"
+                EV_W="$(printf '%s\n' "$line" | sed -n 's/.*WIDTH=\([0-9]*\).*/\1/p')"
+                EV_H="$(printf '%s\n' "$line" | sed -n 's/.*HEIGHT=\([0-9]*\).*/\1/p')"
                 case "$EV_STATE" in
                     VIDEO_READY|VIDEO_AUDIO_READY)
                         if [ -n "$EV_FPS" ] && awk -v f="$EV_FPS" 'BEGIN{exit !(f+0 > 0)}'; then
                             DPIN_FPS="$EV_FPS"
-                            apply_state 0
                         fi
+                        if [ "${EV_W:-0}" -ge 640 ] 2>/dev/null && [ "${EV_H:-0}" -ge 360 ] 2>/dev/null; then
+                            DPIN_W="$EV_W"
+                            DPIN_H="$EV_H"
+                        else
+                            read_stream_dims
+                        fi
+                        apply_state 0
+                        sync_wiredmirror_aspect 0
                         ;;
                     DISCONNECT|VIDEO_OR_AUDIO_NOT_READY|DP_TRAINING_FAILED|UNKNOWN)
                         DPIN_FPS="0"
+                        DPIN_W="0"
+                        DPIN_H="0"
+                        LAST_ASPECT_KEY=""
                         apply_state 0
                         ;;
                 esac
@@ -632,7 +728,9 @@ while true; do
                 CAM_OPEN="1"
                 EV_UID="$(printf '%s\n' "$line" | sed -n 's/.*UID \([0-9]*\).*/\1/p')"
                 [ -n "$EV_UID" ] && WM_UID="$EV_UID"
+                read_stream_dims
                 apply_state 0
+                sync_wiredmirror_aspect 0
                 ;;
             *"Camera2ClientBase"*"Camera Id 5 completed. Client was: com.google.android.apps.vr.wiredmirror"*)
                 CAM_OPEN="0"
@@ -643,6 +741,7 @@ while true; do
     sleep 2
     seed_initial_state
     apply_state 0
+    [ "$CAM_OPEN" = "1" ] && sync_wiredmirror_aspect 0
 done
 EOF_DPINWATCH
 
@@ -668,6 +767,8 @@ show_status() {
     echo "=== Active Mounted Firmware SHA-256 ==="
     sha256sum "$FW_DST" 2>/dev/null || true
     [ -f "$CACHED_FW" ] && echo "Cached Preset C FW: $(sha256sum "$CACHED_FW")"
+    echo "=== Active DP-In Bind Mounts ==="
+    mount | grep -E "lt7911|chiusecaseselector|chi\.override|camxoverridesettings|extensions\.xr" || true
     echo "=== Live Stream & DP Link Info ==="
     cat "$SYS_DIR/lt7911_stream_info" 2>/dev/null || true
     cat "$SYS_DIR/lt7911_dp_traning" 2>/dev/null | head -n 6 || true
@@ -690,7 +791,7 @@ do_sharpen() {
         echo "WiredMirrorGen3 task not running."
         exit 1
     fi
-    MAX_W=3408; MAX_H=2364
+    MAX_W=3408; MAX_H=2364; MIN_W=513; MIN_H=792
     TW="$W"; TH="$H"
     if [ "$TW" -gt "$MAX_W" ]; then
         TH=$(( (TH * MAX_W + TW / 2) / TW ))
@@ -699,6 +800,16 @@ do_sharpen() {
     if [ "$TH" -gt "$MAX_H" ]; then
         TW=$(( (TW * MAX_H + TH / 2) / TH ))
         TH="$MAX_H"
+    fi
+    if [ "$TH" -lt "$MIN_H" ]; then
+        TW=$(( (TW * MIN_H + TH / 2) / TH ))
+        TH="$MIN_H"
+        [ "$TW" -gt "$MAX_W" ] && TW="$MAX_W"
+    fi
+    if [ "$TW" -lt "$MIN_W" ]; then
+        TH=$(( (TH * MIN_W + TW / 2) / TW ))
+        TW="$MIN_W"
+        [ "$TH" -gt "$MAX_H" ] && TH="$MAX_H"
     fi
     TOP=32
     BOTTOM=$(( TOP + TH ))
@@ -873,6 +984,23 @@ EOF_HZ_SVC
             cp "$STAGE/system/bin/dpin-edid"     "$sdir/system/bin/dpin-edid"
             cp "$STAGE/system/bin/xr-dpin-watch" "$sdir/system/bin/xr-dpin-watch"
             cli_list="dpin-edid xr-dpin-watch"
+            cat > "$sdir/service.sh" <<'EOF_DPIN_SVC'
+#!/system/bin/sh
+MODDIR="${0%/*}"
+DATA_DIR="/data/adb/aurahacks"
+[ -f "$MODDIR/disable" ] || [ -f "$MODDIR/remove" ] && exit 0
+[ -d /data/adb/modules/aurahacks_suite ] && [ ! -f /data/adb/modules/aurahacks_suite/disable ] && exit 0
+[ -d /data/adb/modules/aura_refresh_rate ] && [ ! -f /data/adb/modules/aura_refresh_rate/disable ] && exit 0
+mkdir -p "$DATA_DIR"
+i=0
+while [ "$(getprop sys.boot_completed)" != "1" ] && [ "$i" -lt 90 ]; do
+    sleep 1; i=$((i + 1))
+done
+sleep 2
+if [ -x "$MODDIR/system/bin/xr-dpin-watch" ]; then
+    setsid "$MODDIR/system/bin/xr-dpin-watch" </dev/null >>"$DATA_DIR/dpin_watch.log" 2>&1 &
+fi
+EOF_DPIN_SVC
             ;;
         curved)
             cp "$BUILD/sf_hooks_pic.bin"         "$sdir/files/sf_hooks_pic.bin"

@@ -42,6 +42,9 @@ Reverse engineering of `lontium-lt7911uxc.ko`, `dpin_cci_util.ko`, `lt7911_fw.bi
 3. **6-Mode CamX `sensormodule` Expansion + `maxRAWSizes=8` + CHI `TargetRange`**:
    - Stock Camera ID 5 captures LT7911UXC YUV422 8-bit (`MIPI DT=0x1E`, 2 B/px) as 8-bit `RAW8`, so CamX stream width = `2 × video width`.
    - Preset C cleanly expands the QTI Parameter Parser V6.1.2 binary from 3 modes (`7,773 B`) to **6 modes (`11,073 B`)** (`3840×1080`, `6880×1440`, `7680×1080`, `3840×1200`, `5120×1600`, `7680×2160`), binds `/vendor/etc/camera/camxoverridesettings.txt` with `maxRAWSizes=8`, and patches 240 `TargetRange` `maxWidth` caps in `com.qti.chiusecaseselector.so` to `8192`.
+4. **Dec 14 OTA (`WiredMirrorGen3` v773) Compatibility (`com.qti.chi.override.so` + `com.android.extensions.xr.jar` + `xr-dpin-watch`)**:
+   - **32:9 (`3840×1080`) `CbYCrY_422_I -> RAW8` fix**: Dec 14 OTA switched `WiredMirrorGen3` to zero-copy `fmt=0x120 (CbYCrY_422_I)` and added a conversion guard in `/vendor/lib64/hw/com.qti.chi.override.so` that skips conversion whenever the sensor advertises both `1×W` and `2×W` (`3840×1080` & `7680×1080`), failing `configureStreams` with `-38 (ENOSYS)`. `aurahacks-patcher dpin` structurally locates that unique ARM64 `cbnz` guard and patches it to `NOP` (skipping cleanly on OTAs without the wrapper).
+   - **16:10 / 21:9 / 32:9 zero-black-bar aspect unlock**: Dec 14 OTA `WiredMirrorGen3` v773 hardcodes `1.77778f` (16:9) in `XrExtensions.setPreferredAspectRatio(...)`. `aurahacks-patcher dpin` structurally patches `/system_ext/framework/com.android.extensions.xr.jar` in-place (zero size change, dynamic DEX symbol lookup, strictly scoped to `com.google.android.apps.vr.wiredmirror`) to clear the hardcoded 16:9 lock, and `xr-dpin-watch` automatically resizes the `WiredMirrorGen3` task to exact `16:10`, `21:9`, `32:9`, or `16:9` bounds on every DP-In stream change.
 
 ---
 

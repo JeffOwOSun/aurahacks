@@ -282,6 +282,332 @@ static void test_dpin_fail_closed_synthetic(const char *base_tmp) {
     free(jbuf);
 }
 
+static size_t build_synth_chi_override_elf(uint8_t *buf, size_t cap,
+                                           bool with_anchor, int num_seqs) {
+    assert(cap >= 4096u);
+    memset(buf, 0, 4096u);
+    /* Minimal 64-bit LE ELF header + 1 PT_LOAD PF_X segment covering [0..4096) */
+    buf[0] = 0x7Fu; buf[1] = 'E'; buf[2] = 'L'; buf[3] = 'F';
+    buf[4] = 2u; buf[5] = 1u; buf[6] = 1u;
+    patcher_wr16le(buf + 16u, 3u);   /* ET_DYN */
+    patcher_wr16le(buf + 18u, 183u); /* EM_AARCH64 */
+    patcher_wr32le(buf + 20u, 1u);
+    patcher_wr64le(buf + 32u, 64u);  /* e_phoff */
+    patcher_wr16le(buf + 52u, 64u);  /* e_ehsize */
+    patcher_wr16le(buf + 54u, 56u);  /* e_phentsize */
+    patcher_wr16le(buf + 56u, 1u);   /* e_phnum */
+
+    /* Program header 0 at offset 64 */
+    patcher_wr32le(buf + 64u + 0u, 1u);    /* PT_LOAD */
+    patcher_wr32le(buf + 64u + 4u, 5u);    /* PF_R | PF_X */
+    patcher_wr64le(buf + 64u + 8u, 0u);    /* p_offset */
+    patcher_wr64le(buf + 64u + 32u, 4096u);/* p_filesz */
+    patcher_wr64le(buf + 64u + 40u, 4096u);/* p_memsz */
+
+    /* Exact Dec 14 OTA ARM64 instruction sequence (10 insns, 40 bytes) */
+    static const uint32_t SEQ[10] = {
+        0x6B10041Fu, /* 0x1b0118: cmp  w0, w16, lsl #1 */
+        0x1A9F17E1u, /* 0x1b011c: cset w1, eq */
+        0x6B10001Fu, /* 0x1b0120: cmp  w0, w16 */
+        0x1A9F17E2u, /* 0x1b0124: cset w2, eq */
+        0x2A010129u, /* 0x1b0128: orr  w9, w9, w1 */
+        0x2A02014Au, /* 0x1b012c: orr  w10, w10, w2 */
+        0x17FFFFF1u, /* 0x1b0130: b    loop */
+        0x7100053Fu, /* 0x1b0134: cmp  w9, #1 */
+        0x54FFF9A1u, /* 0x1b0138: b.ne skip (-51 insns) */
+        0x35FFF98Au  /* 0x1b013c: cbnz w10, skip (-52 insns -> SAME target!) */
+    };
+    for (int s = 0; s < num_seqs; s++) {
+        size_t base = 0x200u + (size_t)s * 0x100u;
+        for (size_t k = 0; k < 10u; k++) {
+            patcher_wr32le(buf + base + k * 4u, SEQ[k]);
+        }
+    }
+    if (with_anchor) {
+        const char *msg = "Configuring CbYCrY_422_I stream %p %ux%u as RAW8 %ux%u";
+        memcpy(buf + 0x800u, msg, strlen(msg) + 1u);
+    }
+    return 4096u;
+}
+
+static void test_chi_override_synthetic(void) {
+    uint8_t elf[4096];
+    uint8_t *out = NULL, *out2 = NULL;
+    size_t out_len = 0, out2_len = 0;
+    uint64_t off = 0, off2 = 0;
+    int skipped = 0, already = 0;
+    char err[256];
+
+    /* 1. Stock Dec 14 OTA pattern -> patches cbnz to NOP (0xD503201F) */
+    size_t n = build_synth_chi_override_elf(elf, sizeof(elf), true, 1);
+    CHECK(dpin_patch_chi_override_buf(elf, n, &out, &out_len, &off, &skipped, &already, err, sizeof(err)) == 0,
+          "synth chi.override.so stock patch succeeds");
+    CHECK(skipped == 0 && already == 0 && out != NULL && out_len == n,
+          "synth chi.override.so reports patched (not skipped/already)");
+    CHECK(off == 0x200u + 9u * 4u, "synth chi.override.so exact cbnz offset");
+    CHECK(out && patcher_rd32le(out + off) == 0xD503201Fu, "synth chi.override.so patched cbnz -> NOP");
+
+    /* 2. Idempotent re-run */
+    CHECK(dpin_patch_chi_override_buf(out, out_len, &out2, &out2_len, &off2, &skipped, &already, err, sizeof(err)) == 0,
+          "synth chi.override.so 2nd run idempotent succeeds");
+    CHECK(skipped == 0 && already == 1 && off2 == off && out2_len == out_len &&
+          memcmp(out, out2, out_len) == 0,
+          "synth chi.override.so 2nd run byte-identical");
+    free(out);
+    free(out2);
+
+    /* 3. Pre-Dec-14 OTA without anchor string -> skips cleanly */
+    n = build_synth_chi_override_elf(elf, sizeof(elf), false, 0);
+    CHECK(dpin_patch_chi_override_buf(elf, n, &out, &out_len, &off, &skipped, &already, err, sizeof(err)) == 0,
+          "synth chi.override.so without anchor skips cleanly");
+    CHECK(skipped == 1 && out == NULL, "synth chi.override.so skipped=1 and out=NULL");
+
+    /* 4. Fail-closed: anchor present, 0 matches */
+    n = build_synth_chi_override_elf(elf, sizeof(elf), true, 0);
+    CHECK(dpin_patch_chi_override_buf(elf, n, &out, &out_len, &off, &skipped, &already, err, sizeof(err)) != 0,
+          "synth chi.override.so anchor with 0 matches fails closed");
+
+    /* 5. Fail-closed: anchor present, 2 duplicate matches */
+    n = build_synth_chi_override_elf(elf, sizeof(elf), true, 2);
+    CHECK(dpin_patch_chi_override_buf(elf, n, &out, &out_len, &off, &skipped, &already, err, sizeof(err)) != 0,
+          "synth chi.override.so anchor with 2 matches fails closed");
+}
+
+static size_t wr_uleb(uint8_t *dst, uint32_t v) {
+    size_t n = 0;
+    do {
+        uint8_t b = (uint8_t)(v & 0x7Fu);
+        v >>= 7;
+        if (v) b |= 0x80u;
+        dst[n++] = b;
+    } while (v);
+    return n;
+}
+
+static size_t build_synth_xr_ext_jar(uint8_t *jar, size_t cap, bool valid_anchor) {
+    /* Minimal valid STORED ZIP wrapping a minimal valid DEX with all 5 symbols */
+    static const char *const STRS[] = {
+        "F",
+        "I",
+        "Landroid/app/Activity;",
+        "Landroid/content/Context;",
+        "Landroid/extensions/xr/XrExtensions;",
+        "Landroid/extensions/xr/function/Consumer;",
+        "Ljava/lang/Object;",
+        "Ljava/lang/String;",
+        "Ljava/util/Objects;",
+        "Ljava/util/concurrent/Executor;",
+        "V",
+        "[Ljava/lang/Object;",
+        "getPackageName",
+        "hash",
+        "requireNonNull",
+        "setPreferredAspectRatio"
+    };
+    const uint32_t nstr = (uint32_t)(sizeof(STRS) / sizeof(STRS[0]));
+    /* type_ids map 1:1 to STRS[0..11] */
+    const uint32_t ntype = 12u;
+
+    uint8_t dex[4096];
+    memset(dex, 0, sizeof(dex));
+    memcpy(dex, "dex\n035\0", 8u);
+    patcher_wr32le(dex + 36u, 112u);        /* header_size */
+    patcher_wr32le(dex + 40u, 0x12345678u); /* endian_tag */
+
+    uint32_t str_ids_off   = 112u;
+    uint32_t type_ids_off  = str_ids_off + nstr * 4u;
+    uint32_t proto_ids_off = type_ids_off + ntype * 4u;
+    uint32_t meth_ids_off  = proto_ids_off + 4u * 12u;
+    uint32_t cls_defs_off  = meth_ids_off + 4u * 8u;
+    uint32_t data_pos      = (cls_defs_off + 32u + 3u) & ~3u;
+
+    /* Strings */
+    for (uint32_t i = 0; i < nstr; i++) {
+        patcher_wr32le(dex + str_ids_off + i * 4u, data_pos);
+        size_t slen = strlen(STRS[i]);
+        data_pos += (uint32_t)wr_uleb(dex + data_pos, (uint32_t)slen);
+        memcpy(dex + data_pos, STRS[i], slen + 1u);
+        data_pos += (uint32_t)(slen + 1u);
+    }
+    /* Types */
+    for (uint32_t i = 0; i < ntype; i++) {
+        patcher_wr32le(dex + type_ids_off + i * 4u, i);
+    }
+    data_pos = (data_pos + 3u) & ~3u;
+
+    /* Type lists for protos */
+    /* proto 0: (Ljava/lang/Object;)Ljava/lang/Object; */
+    uint32_t tl0 = data_pos;
+    patcher_wr32le(dex + data_pos, 1u); data_pos += 4u;
+    patcher_wr16le(dex + data_pos, 6u); data_pos += 2u; /* Object */
+    data_pos = (data_pos + 3u) & ~3u;
+
+    /* proto 1: ()Ljava/lang/String; -> no params */
+    /* proto 2: ([Ljava/lang/Object;)I */
+    uint32_t tl2 = data_pos;
+    patcher_wr32le(dex + data_pos, 1u); data_pos += 4u;
+    patcher_wr16le(dex + data_pos, 11u); data_pos += 2u; /* [Object */
+    data_pos = (data_pos + 3u) & ~3u;
+
+    /* proto 3: (Activity, F, Executor, Consumer)V */
+    uint32_t tl3 = data_pos;
+    patcher_wr32le(dex + data_pos, 4u); data_pos += 4u;
+    patcher_wr16le(dex + data_pos, 2u); data_pos += 2u; /* Activity */
+    patcher_wr16le(dex + data_pos, 0u); data_pos += 2u; /* F */
+    patcher_wr16le(dex + data_pos, 9u); data_pos += 2u; /* Executor */
+    patcher_wr16le(dex + data_pos, 5u); data_pos += 2u; /* Consumer */
+    data_pos = (data_pos + 3u) & ~3u;
+
+    /* Protos (shorty_idx unused by lookup, set to 0) */
+    patcher_wr32le(dex + proto_ids_off + 0u * 12u + 4u, 6u); patcher_wr32le(dex + proto_ids_off + 0u * 12u + 8u, tl0);
+    patcher_wr32le(dex + proto_ids_off + 1u * 12u + 4u, 7u); patcher_wr32le(dex + proto_ids_off + 1u * 12u + 8u, 0u);
+    patcher_wr32le(dex + proto_ids_off + 2u * 12u + 4u, 1u); patcher_wr32le(dex + proto_ids_off + 2u * 12u + 8u, tl2);
+    patcher_wr32le(dex + proto_ids_off + 3u * 12u + 4u, 10u); patcher_wr32le(dex + proto_ids_off + 3u * 12u + 8u, tl3);
+
+    /* Methods:
+     * 0: Objects.requireNonNull(Object)Object (cls=8, proto=0, name=14)
+     * 1: Context.getPackageName()String       (cls=3, proto=1, name=12)
+     * 2: Objects.hash([Object)I               (cls=8, proto=2, name=13)
+     * 3: XrExtensions.setPreferredAspectRatio (cls=4, proto=3, name=15)
+     */
+    patcher_wr16le(dex + meth_ids_off + 0u * 8u + 0u, 8u); patcher_wr16le(dex + meth_ids_off + 0u * 8u + 2u, 0u); patcher_wr32le(dex + meth_ids_off + 0u * 8u + 4u, 14u);
+    patcher_wr16le(dex + meth_ids_off + 1u * 8u + 0u, 3u); patcher_wr16le(dex + meth_ids_off + 1u * 8u + 2u, 1u); patcher_wr32le(dex + meth_ids_off + 1u * 8u + 4u, 12u);
+    patcher_wr16le(dex + meth_ids_off + 2u * 8u + 0u, 8u); patcher_wr16le(dex + meth_ids_off + 2u * 8u + 2u, 2u); patcher_wr32le(dex + meth_ids_off + 2u * 8u + 4u, 13u);
+    patcher_wr16le(dex + meth_ids_off + 3u * 8u + 0u, 4u); patcher_wr16le(dex + meth_ids_off + 3u * 8u + 2u, 3u); patcher_wr32le(dex + meth_ids_off + 3u * 8u + 4u, 15u);
+
+    /* code_item for setPreferredAspectRatio: 8 regs, 5 ins, 0 tries, 32 insns */
+    uint32_t code_off = data_pos;
+    patcher_wr16le(dex + code_off + 0u, 8u);  /* registers_size */
+    patcher_wr16le(dex + code_off + 2u, 5u);  /* ins_size */
+    patcher_wr16le(dex + code_off + 4u, 5u);  /* outs_size */
+    patcher_wr16le(dex + code_off + 6u, 0u);  /* tries_size */
+    patcher_wr32le(dex + code_off + 12u, 32u);/* insns_size */
+    /* 00..11: 18 NOPs simulating debugLogApi; 12..14: invoke-static {v4}, requireNonNull */
+    if (valid_anchor) {
+        patcher_wr16le(dex + code_off + 16u + 18u * 2u, 0x1071u);
+        patcher_wr16le(dex + code_off + 16u + 19u * 2u, 0u); /* meth 0 */
+        patcher_wr16le(dex + code_off + 16u + 20u * 2u, 4u); /* v4 */
+    }
+    patcher_wr16le(dex + code_off + 16u + 31u * 2u, 0x000Eu); /* return-void */
+    data_pos = code_off + 16u + 32u * 2u;
+
+    /* class_data_item */
+    uint32_t cdata_off = data_pos;
+    data_pos += (uint32_t)wr_uleb(dex + data_pos, 0u); /* static_fields */
+    data_pos += (uint32_t)wr_uleb(dex + data_pos, 0u); /* instance_fields */
+    data_pos += (uint32_t)wr_uleb(dex + data_pos, 0u); /* direct_methods */
+    data_pos += (uint32_t)wr_uleb(dex + data_pos, 1u); /* virtual_methods */
+    data_pos += (uint32_t)wr_uleb(dex + data_pos, 3u); /* method_idx_diff = 3 */
+    data_pos += (uint32_t)wr_uleb(dex + data_pos, 1u); /* ACC_PUBLIC */
+    data_pos += (uint32_t)wr_uleb(dex + data_pos, code_off);
+    data_pos = (data_pos + 3u) & ~3u;
+
+    /* class_def 0: XrExtensions (type=4) */
+    patcher_wr32le(dex + cls_defs_off + 0u, 4u);
+    patcher_wr32le(dex + cls_defs_off + 24u, cdata_off);
+
+    uint32_t dex_sz = data_pos;
+    patcher_wr32le(dex + 32u, dex_sz);
+    patcher_wr32le(dex + 56u, nstr);  patcher_wr32le(dex + 60u, str_ids_off);
+    patcher_wr32le(dex + 64u, ntype); patcher_wr32le(dex + 68u, type_ids_off);
+    patcher_wr32le(dex + 72u, 4u);    patcher_wr32le(dex + 76u, proto_ids_off);
+    patcher_wr32le(dex + 88u, 4u);    patcher_wr32le(dex + 92u, meth_ids_off);
+    patcher_wr32le(dex + 96u, 1u);    patcher_wr32le(dex + 100u, cls_defs_off);
+
+    /* Wrap dex into a minimal STORED ZIP */
+    const char *fname = "classes.dex";
+    uint16_t fnlen = 11u;
+    size_t pos = 0;
+    assert(cap >= 30u + fnlen + dex_sz + 46u + fnlen + 22u);
+
+    /* Local File Header */
+    patcher_wr32le(jar + pos + 0u, 0x04034B50u);
+    patcher_wr16le(jar + pos + 4u, 20u);
+    patcher_wr16le(jar + pos + 8u, 0u); /* STORED */
+    patcher_wr32le(jar + pos + 18u, dex_sz);
+    patcher_wr32le(jar + pos + 22u, dex_sz);
+    patcher_wr16le(jar + pos + 26u, fnlen);
+    memcpy(jar + pos + 30u, fname, fnlen);
+    pos += 30u + fnlen;
+    memcpy(jar + pos, dex, dex_sz);
+    pos += dex_sz;
+
+    /* Central Directory */
+    uint32_t cd_off = (uint32_t)pos;
+    patcher_wr32le(jar + pos + 0u, 0x02014B50u);
+    patcher_wr16le(jar + pos + 4u, 20u);
+    patcher_wr16le(jar + pos + 6u, 20u);
+    patcher_wr16le(jar + pos + 10u, 0u); /* STORED */
+    patcher_wr32le(jar + pos + 20u, dex_sz);
+    patcher_wr32le(jar + pos + 24u, dex_sz);
+    patcher_wr16le(jar + pos + 28u, fnlen);
+    patcher_wr32le(jar + pos + 42u, 0u); /* lfh_off */
+    memcpy(jar + pos + 46u, fname, fnlen);
+    pos += 46u + fnlen;
+    uint32_t cd_sz = (uint32_t)(pos - cd_off);
+
+    /* EOCD */
+    patcher_wr32le(jar + pos + 0u, 0x06054B50u);
+    patcher_wr16le(jar + pos + 8u, 1u);
+    patcher_wr16le(jar + pos + 10u, 1u);
+    patcher_wr32le(jar + pos + 12u, cd_sz);
+    patcher_wr32le(jar + pos + 16u, cd_off);
+    pos += 22u;
+    return pos;
+}
+
+static void test_xr_extensions_jar_synthetic(void) {
+    uint8_t jar[8192];
+    uint8_t *out = NULL, *out2 = NULL;
+    size_t out_len = 0, out2_len = 0;
+    uint32_t coff = 0, coff2 = 0;
+    int already = 0;
+    char err[256];
+
+    /* 1. Valid synthetic JAR -> patches in-place */
+    size_t n = build_synth_xr_ext_jar(jar, sizeof(jar), true);
+    CHECK(dpin_patch_xr_extensions_jar_buf(jar, n, &out, &out_len, &coff, &already, err, sizeof(err)) == 0,
+          "synth xr_ext.jar stock patch succeeds");
+    CHECK(already == 0 && out != NULL && out_len == n && coff > 0u,
+          "synth xr_ext.jar preserves size and returns code_off");
+
+    /* Verify exact emitted opcodes inside patched DEX */
+    const uint8_t *pdex = out + 30u + 11u;
+    const uint8_t *pins = pdex + coff + 16u;
+    CHECK(patcher_rd16le(pins + 0u * 2u) == 0x1071u && patcher_rd16le(pins + 2u * 2u) == 4u,
+          "synth xr_ext.jar emits requireNonNull(v4) at 00");
+    CHECK(patcher_rd16le(pins + 3u * 2u) == 0x106Eu && patcher_rd16le(pins + 5u * 2u) == 4u,
+          "synth xr_ext.jar emits getPackageName(v4) at 03");
+    CHECK(patcher_rd16le(pins + 15u * 2u) == 0x0114u &&
+          patcher_rd16le(pins + 16u * 2u) == 0x1340u &&
+          patcher_rd16le(pins + 17u * 2u) == 0x1912u,
+          "synth xr_ext.jar emits WIREDMIRROR_OBJECTS_HASH 0x19121340 at 0f");
+    CHECK(patcher_rd16le(pins + 18u * 2u) == 0x1033u && patcher_rd16le(pins + 19u * 2u) == 3u,
+          "synth xr_ext.jar emits if-ne v0, v1, +3 at 12");
+    CHECK(patcher_rd16le(pins + 20u * 2u) == 0x0512u,
+          "synth xr_ext.jar emits const/4 v5, #0 (0.0f -> CLEARED) at 14");
+
+    /* Verify LFH and CD CRC-32 match and are non-zero */
+    uint32_t lfh_crc = patcher_rd32le(out + 14u);
+    uint32_t cd_off = patcher_rd32le(out + out_len - 6u);
+    uint32_t cd_crc = patcher_rd32le(out + cd_off + 16u);
+    CHECK(lfh_crc != 0u && lfh_crc == cd_crc, "synth xr_ext.jar LFH and CD CRC-32 updated identically");
+
+    /* 2. Idempotent 2nd run */
+    CHECK(dpin_patch_xr_extensions_jar_buf(out, out_len, &out2, &out2_len, &coff2, &already, err, sizeof(err)) == 0,
+          "synth xr_ext.jar 2nd run idempotent succeeds");
+    CHECK(already == 1 && coff2 == coff && out2_len == out_len &&
+          memcmp(out, out2, out_len) == 0,
+          "synth xr_ext.jar 2nd run byte-identical");
+    free(out);
+    free(out2);
+
+    /* 3. Missing requireNonNull anchor -> fails closed */
+    n = build_synth_xr_ext_jar(jar, sizeof(jar), false);
+    CHECK(dpin_patch_xr_extensions_jar_buf(jar, n, &out, &out_len, &coff, &already, err, sizeof(err)) != 0,
+          "synth xr_ext.jar missing anchor fails closed");
+}
+
 static void test_real_ota(const char *ota_dir, const char *ref_dir, const char *base_tmp) {
     char in_fw[1024], in_sm[1024], in_chi[1024], in_ovr[1024];
     char in_sf[1024], in_libsf[1024], in_pol[1024];
@@ -449,6 +775,8 @@ int main(int argc, char **argv) {
 
     test_hz_synthetic(tmp_dir);
     test_dpin_fail_closed_synthetic(tmp_dir);
+    test_chi_override_synthetic();
+    test_xr_extensions_jar_synthetic();
 
     if (ota_dir && *ota_dir) {
         test_real_ota(ota_dir, ref_dir, tmp_dir);

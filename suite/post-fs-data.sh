@@ -193,7 +193,7 @@ file_sha() {
     if [ "$EN_DPIN" = "1" ] || [ "$EN_HZ" = "1" ]; then
         mkdir -p "$STAGE"
         umount "$STAGE" 2>/dev/null || true
-        mount -t tmpfs -o size=32M,mode=0755,suid,exec tmpfs "$STAGE"
+        mount -t tmpfs -o size=48M,mode=0755,suid,exec tmpfs "$STAGE"
         STAGE_READY="$?"
         echo "Mounted tmpfs $STAGE (rc=$STAGE_READY)"
     fi
@@ -351,6 +351,8 @@ file_sha() {
     DP_SM="/vendor/lib64/camera/com.qti.sensormodule.longxunlt7911uxc.bin"
     DP_CHI="/vendor/lib64/com.qti.chiusecaseselector.so"
     DP_OVR="/vendor/etc/camera/camxoverridesettings.txt"
+    DP_CHI_OVR="/vendor/lib64/hw/com.qti.chi.override.so"
+    DP_XR_EXT="/system_ext/framework/com.android.extensions.xr.jar"
     DP_DIR="$CACHE_DIR/dpin"
     DP_STAMP="$DP_DIR/stamp"
     DP_PSHA="$DP_DIR/patched.sha256"
@@ -369,15 +371,29 @@ file_sha() {
         DPIN_STATUS="failed"
         DPIN_REASON="aurahacks-patcher missing"
     else
-        DPIN_STOCK_SHA="$(sha256sum "$DP_FW" "$DP_SM" "$DP_CHI" "$DP_OVR" 2>/dev/null | sha256sum | awk '{print $1}')"
-        DP_WANT="${DPIN_STOCK_SHA}:${PATCHER_SHA}"
+        DP_HAS_CHI_OVR=0
+        DP_HAS_XR_EXT=0
+        [ -f "$DP_CHI_OVR" ] && DP_HAS_CHI_OVR=1
+        [ -f "$DP_XR_EXT" ] && DP_HAS_XR_EXT=1
+
+        set -- "$DP_FW" "$DP_SM" "$DP_CHI" "$DP_OVR"
+        [ "$DP_HAS_CHI_OVR" = "1" ] && set -- "$@" "$DP_CHI_OVR"
+        [ "$DP_HAS_XR_EXT" = "1" ] && set -- "$@" "$DP_XR_EXT"
+        DPIN_STOCK_SHA="$(sha256sum "$@" 2>/dev/null | sha256sum | awk '{print $1}')"
+        DP_WANT="${DPIN_STOCK_SHA}:${PATCHER_SHA}:v2"
         DP_HAVE="$(cat "$DP_STAMP" 2>/dev/null || true)"
+        DP_CACHE_OK=0
         if [ "$DP_HAVE" = "$DP_WANT" ] \
            && [ -f "$DP_DIR/lt7911_fw.bin" ] \
            && [ -f "$DP_DIR/com.qti.sensormodule.longxunlt7911uxc.bin" ] \
            && [ -f "$DP_DIR/com.qti.chiusecaseselector.so" ] \
            && [ -f "$DP_DIR/camxoverridesettings.txt" ] \
            && [ -f "$DP_PSHA" ]; then
+            if [ "$DP_HAS_XR_EXT" != "1" ] || [ -f "$DP_DIR/com.android.extensions.xr.jar" ]; then
+                DP_CACHE_OK=1
+            fi
+        fi
+        if [ "$DP_CACHE_OK" = "1" ]; then
             DPIN_STATUS="cached"
             DPIN_PATCHED_SHA="$(cat "$DP_PSHA" 2>/dev/null || true)"
             echo "[dpin] Cache hit ($DPIN_PATCHED_SHA)"
@@ -387,19 +403,26 @@ file_sha() {
                   "$DP_DIR/com.qti.sensormodule.longxunlt7911uxc.bin" \
                   "$DP_DIR/com.qti.chiusecaseselector.so" \
                   "$DP_DIR/camxoverridesettings.txt" \
+                  "$DP_DIR/com.qti.chi.override.so" \
+                  "$DP_DIR/com.android.extensions.xr.jar" \
                   "$DP_STAMP" "$DP_PSHA" "$DP_RES"
-            if "$PATCHER" dpin --preset C \
+            set -- "$PATCHER" dpin --preset C \
                 --in-fw "$DP_FW" --in-sm "$DP_SM" --in-chi "$DP_CHI" --in-ovr "$DP_OVR" \
-                --out-dir "$DP_DIR" --json-out "$DP_RES"; then
+                --out-dir "$DP_DIR" --json-out "$DP_RES"
+            [ "$DP_HAS_CHI_OVR" = "1" ] && set -- "$@" --in-chi-override "$DP_CHI_OVR"
+            [ "$DP_HAS_XR_EXT" = "1" ] && set -- "$@" --in-xr-ext "$DP_XR_EXT"
+            if "$@"; then
                 if [ -f "$DP_DIR/lt7911_fw.bin" ] \
                    && [ -f "$DP_DIR/com.qti.sensormodule.longxunlt7911uxc.bin" ] \
                    && [ -f "$DP_DIR/com.qti.chiusecaseselector.so" ] \
                    && [ -f "$DP_DIR/camxoverridesettings.txt" ]; then
-                    DPIN_PATCHED_SHA="$(sha256sum \
-                        "$DP_DIR/lt7911_fw.bin" \
+                    set -- "$DP_DIR/lt7911_fw.bin" \
                         "$DP_DIR/com.qti.sensormodule.longxunlt7911uxc.bin" \
                         "$DP_DIR/com.qti.chiusecaseselector.so" \
-                        "$DP_DIR/camxoverridesettings.txt" 2>/dev/null | sha256sum | awk '{print $1}')"
+                        "$DP_DIR/camxoverridesettings.txt"
+                    [ -f "$DP_DIR/com.qti.chi.override.so" ] && set -- "$@" "$DP_DIR/com.qti.chi.override.so"
+                    [ -f "$DP_DIR/com.android.extensions.xr.jar" ] && set -- "$@" "$DP_DIR/com.android.extensions.xr.jar"
+                    DPIN_PATCHED_SHA="$(sha256sum "$@" 2>/dev/null | sha256sum | awk '{print $1}')"
                     printf '%s' "$DP_WANT" > "$DP_STAMP"
                     printf '%s' "$DPIN_PATCHED_SHA" > "$DP_PSHA"
                     DPIN_STATUS="ok"
@@ -418,6 +441,7 @@ file_sha() {
 
         if [ "$DPIN_STATUS" = "ok" ] || [ "$DPIN_STATUS" = "cached" ]; then
             DP_MOUNT_ERR=0
+            DP_MOUNT_CNT=4
             cp -f "$DP_DIR/com.qti.sensormodule.longxunlt7911uxc.bin" "$STAGE/com.qti.sensormodule.longxunlt7911uxc.bin"
             chown 0:0 "$STAGE/com.qti.sensormodule.longxunlt7911uxc.bin"
             chmod 0644 "$STAGE/com.qti.sensormodule.longxunlt7911uxc.bin"
@@ -442,12 +466,30 @@ file_sha() {
             chcon u:object_r:vendor_configs_file:s0 "$STAGE/camxoverridesettings.txt"
             mount --bind "$STAGE/camxoverridesettings.txt" "$DP_OVR" || DP_MOUNT_ERR=1
 
+            if [ -f "$DP_DIR/com.qti.chi.override.so" ] && [ -f "$DP_CHI_OVR" ]; then
+                cp -f "$DP_DIR/com.qti.chi.override.so" "$STAGE/com.qti.chi.override.so"
+                chown 0:0 "$STAGE/com.qti.chi.override.so"
+                chmod 0644 "$STAGE/com.qti.chi.override.so"
+                chcon u:object_r:vendor_file:s0 "$STAGE/com.qti.chi.override.so"
+                mount --bind "$STAGE/com.qti.chi.override.so" "$DP_CHI_OVR" || DP_MOUNT_ERR=1
+                DP_MOUNT_CNT=$((DP_MOUNT_CNT + 1))
+            fi
+
+            if [ -f "$DP_DIR/com.android.extensions.xr.jar" ] && [ -f "$DP_XR_EXT" ]; then
+                cp -f "$DP_DIR/com.android.extensions.xr.jar" "$STAGE/com.android.extensions.xr.jar"
+                chown 0:0 "$STAGE/com.android.extensions.xr.jar"
+                chmod 0644 "$STAGE/com.android.extensions.xr.jar"
+                chcon u:object_r:system_file:s0 "$STAGE/com.android.extensions.xr.jar"
+                mount --bind "$STAGE/com.android.extensions.xr.jar" "$DP_XR_EXT" || DP_MOUNT_ERR=1
+                DP_MOUNT_CNT=$((DP_MOUNT_CNT + 1))
+            fi
+
             if [ "$DP_MOUNT_ERR" != "0" ]; then
                 DPIN_STATUS="failed"
                 DPIN_REASON="one or more DP-In bind mounts failed"
                 echo "[dpin] ERROR: $DPIN_REASON"
             else
-                echo "[dpin] Bind-mounted all 4 Preset C files cleanly"
+                echo "[dpin] Bind-mounted all $DP_MOUNT_CNT Preset C files cleanly"
             fi
         fi
     fi
