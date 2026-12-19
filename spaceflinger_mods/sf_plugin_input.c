@@ -86,9 +86,6 @@ extern int plt_connect(int fd, const void *addr, uint32_t addrlen);
 extern long plt_write(int fd, const void *buf, uint64_t count);
 extern int plt_close(int fd);
 extern void plt_mouse_update_pos_scale(void *mouse_platform, const uint8_t *raycast_state);
-extern void plt_drawspace_ctor(void *ds, uint64_t entity, uint32_t duration_frames, uint32_t vertex_space);
-extern void plt_drawspace_line(void *ds, const vec3f *p0, const vec3f *p1, const uint8_t rgba[4]);
-extern void plt_drawspace_dtor(void *ds);
 extern void plt_registry_get_hand_tracking(void); /* indirect x8 return: StatusOr<ref<IOpenXrHandTrackingActions>> */
 #ifndef SF_LEGACY_FIXED_VA
 extern void plt_vkb_apply_user_offset(void *vkb_helper, ImpTransformF *vkb_trs,

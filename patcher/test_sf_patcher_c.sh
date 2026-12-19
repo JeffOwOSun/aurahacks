@@ -165,7 +165,7 @@ for key, path in [("o5", o5_in), ("dec", dec_in)]:
     stocks[key] = (raw, hashlib.sha256(raw).hexdigest(), *resolve_symbols_independently(raw))
 
 MODE_EXPECT = {
-    "curved":       (1, 40, 11, 11, 16, "ok",       "disabled"),
+    "curved":       (1, 43, 11, 11, 16, "ok",       "disabled"),
     "input":        (2, 30,  9,  5,  9, "disabled", "ok"),
     "curved,input": (3, 58, 20, 16, 25, "ok",       "ok"),
 }
@@ -341,7 +341,7 @@ for key in ("o5", "dec"):
     with open(f"{w}/{key}_fb_curved.json") as f:
         d = json.load(f)
     assert d["status"] == "partial" and d["active"] == "curved"
-    assert d["callees_resolved"] == 40 and d["hooks_patched"] == 11 and d["abi_checks"] == 11
+    assert d["callees_resolved"] == 43 and d["hooks_patched"] == 11 and d["abi_checks"] == 11
     assert d["curved"]["status"] == "ok" and d["curved"]["hooks_patched"] == 11 and d["curved"]["abi_checks_passed"] is True
     assert d["input"]["status"] == "failed" and "AxrifMouseSourceState" in d["input"]["reason"]
     assert os.path.exists(f"{w}/{key}_fb_curved.so")
@@ -350,7 +350,7 @@ for key in ("o5", "dec"):
         d = json.load(f)
     assert d["status"] == "failed" and d["curved"]["status"] == "failed" and d["input"]["status"] == "failed"
 
-    print(f"  [PASS] {key.upper():3s} single-plugin fallback: curved-drift->input (9 hooks/30 tramps), input-drift->curved (11 hooks/40 tramps), both->fail-closed")
+    print(f"  [PASS] {key.upper():3s} single-plugin fallback: curved-drift->input (9 hooks/30 tramps), input-drift->curved (11 hooks/43 tramps), both->fail-closed")
 PY
 
 # Verify suite/post-fs-data.sh's exact sed JSON parsers work on our JSON output

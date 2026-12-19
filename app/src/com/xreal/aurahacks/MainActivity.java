@@ -141,15 +141,21 @@ public class MainActivity extends Activity {
     private TextView ssLiveValTv;
     private SharpnessPreviewView sharpnessPreview;
     private XrWidgets.XrSegmentedBar ssSegBar;
-    private final LinearLayout[] tilePresetCards = new LinearLayout[5];
-    private final ImageView[] tilePresetIcons = new ImageView[5];
-    private final TextView[] tilePresetLabels = new TextView[5];
-    private TextView tileDistValTv;
-    private XrWidgets.XrSlider tileDistSlider;
-    private TextView tileWrapValTv;
-    private XrWidgets.XrSlider tileWrapSlider;
-    private XrWidgets.XrSegmentedBar tileGapSegBar;
-    private boolean userDraggingTileSlider = false;
+    private View snapRingAnchor;
+    private XrWidgets.XrSwitch ringEnSwitch;
+    private LinearLayout ringSubControls;
+    private TextView ringDistValTv;
+    private XrWidgets.XrStatusChip ringZoneChip;
+    private XrWidgets.XrSlider ringDistSlider;
+    private final LinearLayout[] ringSlotCards = new LinearLayout[3];
+    private final TextView[] ringSlotAppTvs = new TextView[3];
+    private final TextView[] ringSlotTagTvs = new TextView[3];
+    private TextView btnRingRecenter;
+    private TextView btnRingClear;
+    private XrWidgets.XrSwitch snapFarSwitch;
+    private XrWidgets.XrSegmentedBar snapGapSegBar;
+    private boolean userDraggingRingSlider = false;
+    private long lastRingSliderSyncMs = 0L;
     private LinearLayout windowListContainer;
     private TextView curvedDiagText;
 
@@ -644,12 +650,15 @@ public class MainActivity extends Activity {
         LinearLayout actionRow1 = new LinearLayout(this);
         actionRow1.setOrientation(LinearLayout.HORIZONTAL);
 
-        TextView btnOpenDock = XrWidgets.makeButton(this, getString(R.string.quick_act_workspace_dock),
+        TextView btnPreviewRing = XrWidgets.makeButton(this, getString(R.string.quick_act_preview_ring),
                 R.drawable.ic_xr_dock, XrWidgets.BTN_TONAL, false);
-        btnOpenDock.setOnClickListener(v -> launchWorkspaceDock());
+        btnPreviewRing.setOnClickListener(v -> {
+            AuraService.sendRingCmd(this, "SHOW", 0);
+            selectPage(PAGE_CURVED, snapRingAnchor);
+        });
         LinearLayout.LayoutParams a1l = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         a1l.rightMargin = dp(12);
-        actionRow1.addView(btnOpenDock, a1l);
+        actionRow1.addView(btnPreviewRing, a1l);
 
         TextView btnOpenOverlay = XrWidgets.makeButton(this, getString(R.string.quick_act_curved_overlay),
                 R.drawable.ic_xr_layers, XrWidgets.BTN_SECONDARY, false);
@@ -1137,155 +1146,178 @@ public class MainActivity extends Activity {
         card2.addView(ovRow);
         page.addView(card2);
 
-        // Card 3: Spatial Window Tiling (Option A — 5 Presets + Distance/Arc/Spacing + Floating Dock)
-        TextView btnLaunchDock = XrWidgets.makeButton(this, getString(R.string.curved_tiling_launch_dock),
+        // Card 3: Direct Spatial Snapping & Near Arm's-Reach 3-Panel Carry-Along Snapping Ring
+        TextView btnPreviewRingHdr = XrWidgets.makeButton(this, getString(R.string.snap_btn_preview_ring),
                 R.drawable.ic_xr_dock, XrWidgets.BTN_TONAL, true);
-        btnLaunchDock.setOnClickListener(v -> launchWorkspaceDock());
-        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.curved_sec_tiling), btnLaunchDock));
+        btnPreviewRingHdr.setOnClickListener(v -> AuraService.sendRingCmd(this, "SHOW", 0));
+        page.addView(XrWidgets.makeSectionHeader(this, getString(R.string.snap_sec_title), btnPreviewRingHdr));
 
-        LinearLayout tileCard = XrWidgets.makePrefCard(this);
-        LinearLayout tileBlock = XrWidgets.makePrefBlock(this);
+        LinearLayout snapCard = XrWidgets.makePrefCard(this);
+        snapRingAnchor = snapCard;
+        boolean initRingEn = Prefs.getBool(this, Prefs.KEY_RING_EN, true);
+        int initRingDist = Math.max(34, Math.min(72, Prefs.getInt(this, Prefs.KEY_RING_DIST_CM, 46)));
+        boolean initSnapEn = Prefs.getBool(this, Prefs.KEY_SNAP_EN, true);
+        int initSnapGap = Math.max(1, Math.min(8, Prefs.getInt(this, Prefs.KEY_SNAP_GAP_CM, 3)));
 
-        TextView tileSub = makeRowSubtitle(getString(R.string.curved_tiling_sub));
-        tileSub.setSingleLine(false);
-        LinearLayout.LayoutParams tslp = new LinearLayout.LayoutParams(
+        ringEnSwitch = XrWidgets.addToggleRow(this, snapCard, false, 0,
+                getString(R.string.snap_ring_en_title),
+                getString(R.string.snap_ring_en_sub),
+                initRingEn, null,
+                (sw, checked) -> {
+                    Prefs.putBool(this, Prefs.KEY_RING_EN, checked);
+                    syncService();
+                    refreshAllStatus();
+                }).sw;
+
+        ringSubControls = new LinearLayout(this);
+        ringSubControls.setOrientation(LinearLayout.VERTICAL);
+
+        XrWidgets.addInsetDivider(this, ringSubControls);
+        LinearLayout ringDistBlock = XrWidgets.makePrefBlock(this);
+        LinearLayout rdHdr = new LinearLayout(this);
+        rdHdr.setOrientation(LinearLayout.HORIZONTAL);
+        rdHdr.setGravity(Gravity.CENTER_VERTICAL);
+        rdHdr.addView(makeRowTitle(getString(R.string.snap_ring_dist_title)),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        ringZoneChip = new XrWidgets.XrStatusChip(this);
+        LinearLayout.LayoutParams zclp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        zclp.rightMargin = dp(10);
+        rdHdr.addView(ringZoneChip, zclp);
+
+        ringDistValTv = new TextView(this);
+        ringDistValTv.setText(String.format(Locale.US, "%.2f m", initRingDist / 100f));
+        ringDistValTv.setTextColor(XrTheme.OK_FG);
+        ringDistValTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        ringDistValTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        rdHdr.addView(ringDistValTv);
+        ringDistBlock.addView(rdHdr);
+
+        ringDistSlider = new XrWidgets.XrSlider(this);
+        ringDistSlider.configure(34, 72, 2, initRingDist, 38, 46, 56, 68);
+        ringDistSlider.setOnValueChangeListener(new XrWidgets.XrSlider.OnValueChangeListener() {
+            @Override
+            public void onValueChanged(XrWidgets.XrSlider slider, int v, boolean fromUser) {
+                if (fromUser) userDraggingRingSlider = true;
+                updateRingDistReadout(v);
+                if (fromUser) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastRingSliderSyncMs >= 80L) {
+                        lastRingSliderSyncMs = now;
+                        Prefs.putInt(MainActivity.this, Prefs.KEY_RING_DIST_CM, v);
+                        syncService();
+                    }
+                }
+            }
+
+            @Override
+            public void onTrackingStopped(XrWidgets.XrSlider slider, int v) {
+                userDraggingRingSlider = false;
+                Prefs.putInt(MainActivity.this, Prefs.KEY_RING_DIST_CM, v);
+                updateRingDistReadout(v);
+                syncService();
+            }
+        });
+        ringDistBlock.addView(ringDistSlider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // Active 3-slot strip (Left / Center / Right) + Recenter / Release all
+        LinearLayout slotsHdr = new LinearLayout(this);
+        slotsHdr.setOrientation(LinearLayout.HORIZONTAL);
+        slotsHdr.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rshlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tslp.bottomMargin = dp(14);
-        tileBlock.addView(tileSub, tslp);
+        rshlp.topMargin = dp(12);
+        rshlp.bottomMargin = dp(8);
 
-        LinearLayout tilePresetRow = new LinearLayout(this);
-        tilePresetRow.setOrientation(LinearLayout.HORIZONTAL);
-        final int[] pIcons = {
-                R.drawable.ic_tile_1x1, R.drawable.ic_tile_1x2, R.drawable.ic_tile_3up,
-                R.drawable.ic_tile_2x2, R.drawable.ic_tile_1x2v
-        };
-        final int[] pLabels = {
-                R.string.dock_preset_1x1, R.string.dock_preset_1x2, R.string.dock_preset_3up,
-                R.string.dock_preset_2x2, R.string.dock_preset_1x2v
-        };
-        for (int i = 0; i < 5; i++) {
-            final int presetId = i + 1;
-            LinearLayout pc = new LinearLayout(this);
-            pc.setOrientation(LinearLayout.VERTICAL);
-            pc.setGravity(Gravity.CENTER);
-            pc.setPadding(dp(8), dp(10), dp(8), dp(10));
-            pc.setClickable(true);
-            pc.setFocusable(true);
+        TextView slotsLbl = makeRowSubtitle(getString(R.string.snap_ring_slots_label));
+        slotsHdr.addView(slotsLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            ImageView iv = new ImageView(this);
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(22), dp(22));
-            ilp.bottomMargin = dp(6);
-            pc.addView(iv, ilp);
+        btnRingRecenter = XrWidgets.makeButton(this, getString(R.string.snap_btn_recenter_ring),
+                0, XrWidgets.BTN_SECONDARY, true);
+        btnRingRecenter.setOnClickListener(v -> AuraService.sendRingCmd(this, "RECENTER", 0));
+        LinearLayout.LayoutParams rclp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rclp.rightMargin = dp(8);
+        slotsHdr.addView(btnRingRecenter, rclp);
 
-            TextView tv = new TextView(this);
-            tv.setText(getString(pLabels[i]));
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            tv.setGravity(Gravity.CENTER_HORIZONTAL);
-            tv.setSingleLine(true);
-            tv.setEllipsize(TextUtils.TruncateAt.END);
-            pc.addView(tv);
+        btnRingClear = XrWidgets.makeButton(this, getString(R.string.snap_btn_clear_ring),
+                0, XrWidgets.BTN_SECONDARY, true);
+        btnRingClear.setOnClickListener(v -> AuraService.sendRingCmd(this, "CLEAR", 0));
+        slotsHdr.addView(btnRingClear);
+        ringDistBlock.addView(slotsHdr, rshlp);
 
-            pc.setOnClickListener(v -> {
-                Prefs.putInt(this, Prefs.KEY_TILE_PRESET, presetId);
-                updatePage4TilePresetCards(presetId);
-                applySavedTileLayout();
+        LinearLayout slotsRow = new LinearLayout(this);
+        slotsRow.setOrientation(LinearLayout.HORIZONTAL);
+        final int[] slotTags = {R.string.snap_slot_left, R.string.snap_slot_center, R.string.snap_slot_right};
+        for (int i = 0; i < 3; i++) {
+            final int slotIdx = i;
+            LinearLayout sc = new LinearLayout(this);
+            sc.setOrientation(LinearLayout.VERTICAL);
+            sc.setGravity(Gravity.CENTER);
+            sc.setPadding(dp(10), dp(10), dp(10), dp(10));
+            sc.setClickable(true);
+            sc.setFocusable(true);
+
+            TextView tagTv = new TextView(this);
+            tagTv.setText(getString(slotTags[i]));
+            tagTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            tagTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            tagTv.setSingleLine(true);
+            sc.addView(tagTv);
+
+            TextView appTv = new TextView(this);
+            appTv.setText(getString(R.string.snap_slot_empty));
+            appTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            appTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            appTv.setSingleLine(true);
+            appTv.setEllipsize(TextUtils.TruncateAt.END);
+            appTv.setPadding(0, dp(3), 0, 0);
+            sc.addView(appTv);
+
+            sc.setOnClickListener(v -> {
+                int[] tids = AuraService.getRingTidsSnapshot();
+                if (slotIdx < tids.length && tids[slotIdx] > 0) {
+                    AuraService.sendRingCmd(this, "REM", tids[slotIdx]);
+                } else {
+                    AuraService.sendRingCmd(this, "SHOW", 0);
+                }
             });
 
-            tilePresetCards[i] = pc;
-            tilePresetIcons[i] = iv;
-            tilePresetLabels[i] = tv;
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, dp(64), 1f);
-            if (i < 4) clp.rightMargin = dp(8);
-            tilePresetRow.addView(pc, clp);
+            ringSlotCards[i] = sc;
+            ringSlotTagTvs[i] = tagTv;
+            ringSlotAppTvs[i] = appTv;
+            LinearLayout.LayoutParams sclp = new LinearLayout.LayoutParams(0, dp(60), 1f);
+            if (i < 2) sclp.rightMargin = dp(8);
+            slotsRow.addView(sc, sclp);
         }
-        tileBlock.addView(tilePresetRow, new LinearLayout.LayoutParams(
+        ringDistBlock.addView(slotsRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        tileCard.addView(tileBlock);
+        ringSubControls.addView(ringDistBlock);
+        snapCard.addView(ringSubControls);
 
-        XrWidgets.addInsetDivider(this, tileCard);
-        LinearLayout tileGeomBlock = XrWidgets.makePrefBlock(this);
-        int initDist = Math.max(110, Math.min(230, Prefs.getInt(this, Prefs.KEY_TILE_DIST_CM, 165)));
-        int initWrap = Math.max(0, Math.min(100, Prefs.getInt(this, Prefs.KEY_TILE_WRAP_PCT, 85)));
-        int initGap = Math.max(1, Math.min(10, Prefs.getInt(this, Prefs.KEY_TILE_GAP_CM, 3)));
+        snapFarSwitch = XrWidgets.addToggleRow(this, snapCard, true, 0,
+                getString(R.string.snap_far_en_title),
+                getString(R.string.snap_far_en_sub),
+                initSnapEn, null,
+                (sw, checked) -> {
+                    Prefs.putBool(this, Prefs.KEY_SNAP_EN, checked);
+                    syncService();
+                    refreshAllStatus();
+                }).sw;
 
-        LinearLayout tdHdr = new LinearLayout(this);
-        tdHdr.setOrientation(LinearLayout.HORIZONTAL);
-        tdHdr.addView(makeRowTitle(getString(R.string.dock_dist_label)),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        tileDistValTv = new TextView(this);
-        tileDistValTv.setText(String.format(Locale.US, "%.2f m", initDist / 100f));
-        tileDistValTv.setTextColor(XrTheme.PRIMARY);
-        tileDistValTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        tileDistValTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        tdHdr.addView(tileDistValTv);
-        tileGeomBlock.addView(tdHdr);
-
-        tileDistSlider = new XrWidgets.XrSlider(this);
-        tileDistSlider.configure(110, 230, 5, initDist, 130, 165, 200);
-        tileDistSlider.setOnValueChangeListener(new XrWidgets.XrSlider.OnValueChangeListener() {
-            @Override
-            public void onValueChanged(XrWidgets.XrSlider slider, int v, boolean fromUser) {
-                if (fromUser) userDraggingTileSlider = true;
-                tileDistValTv.setText(String.format(Locale.US, "%.2f m", v / 100f));
-            }
-
-            @Override
-            public void onTrackingStopped(XrWidgets.XrSlider slider, int v) {
-                userDraggingTileSlider = false;
-                Prefs.putInt(MainActivity.this, Prefs.KEY_TILE_DIST_CM, v);
-                applySavedTileLayout();
-            }
-        });
-        tileGeomBlock.addView(tileDistSlider, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        LinearLayout twHdr = new LinearLayout(this);
-        twHdr.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams twhlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        twhlp.topMargin = dp(8);
-        twHdr.addView(makeRowTitle(getString(R.string.dock_wrap_label)),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        tileWrapValTv = new TextView(this);
-        tileWrapValTv.setText(initWrap + "%");
-        tileWrapValTv.setTextColor(XrTheme.PRIMARY);
-        tileWrapValTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        tileWrapValTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        twHdr.addView(tileWrapValTv);
-        tileGeomBlock.addView(twHdr, twhlp);
-
-        tileWrapSlider = new XrWidgets.XrSlider(this);
-        tileWrapSlider.configure(0, 100, 5, initWrap, 0, 50, 85, 100);
-        tileWrapSlider.setOnValueChangeListener(new XrWidgets.XrSlider.OnValueChangeListener() {
-            @Override
-            public void onValueChanged(XrWidgets.XrSlider slider, int v, boolean fromUser) {
-                if (fromUser) userDraggingTileSlider = true;
-                tileWrapValTv.setText(v + "%");
-            }
-
-            @Override
-            public void onTrackingStopped(XrWidgets.XrSlider slider, int v) {
-                userDraggingTileSlider = false;
-                Prefs.putInt(MainActivity.this, Prefs.KEY_TILE_WRAP_PCT, v);
-                applySavedTileLayout();
-            }
-        });
-        tileGeomBlock.addView(tileWrapSlider, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
+        XrWidgets.addInsetDivider(this, snapCard);
+        LinearLayout gapBlock = XrWidgets.makePrefBlock(this);
         LinearLayout gapRow = new LinearLayout(this);
         gapRow.setOrientation(LinearLayout.HORIZONTAL);
         gapRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams grlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        grlp.topMargin = dp(10);
-        gapRow.addView(makeRowTitle(getString(R.string.dock_gap_label)),
+        gapRow.addView(makeRowTitle(getString(R.string.snap_gap_title)),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         final int[] gapVals = {2, 3, 5};
-        int initGapIdx = initGap <= 2 ? 0 : (initGap >= 5 ? 2 : 1);
-        tileGapSegBar = new XrWidgets.XrSegmentedBar(
+        int initGapIdx = initSnapGap <= 2 ? 0 : (initSnapGap >= 5 ? 2 : 1);
+        snapGapSegBar = new XrWidgets.XrSegmentedBar(
                 this,
                 new String[]{
                         getString(R.string.dock_gap_tight),
@@ -1293,25 +1325,18 @@ public class MainActivity extends Activity {
                         getString(R.string.dock_gap_airy)
                 },
                 initGapIdx, true);
-        tileGapSegBar.setOnSegmentSelectedListener((idx, label) -> {
-            tileGapSegBar.setSelectedIndex(idx);
-            Prefs.putInt(this, Prefs.KEY_TILE_GAP_CM, gapVals[Math.max(0, Math.min(2, idx))]);
-            applySavedTileLayout();
+        snapGapSegBar.setOnSegmentSelectedListener((idx, label) -> {
+            snapGapSegBar.setSelectedIndex(idx);
+            Prefs.putInt(this, Prefs.KEY_SNAP_GAP_CM, gapVals[Math.max(0, Math.min(2, idx))]);
+            syncService();
         });
-        LinearLayout.LayoutParams gblp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        gblp.rightMargin = dp(10);
-        gapRow.addView(tileGapSegBar, gblp);
+        gapRow.addView(snapGapSegBar);
+        gapBlock.addView(gapRow);
+        snapCard.addView(gapBlock);
+        page.addView(snapCard);
 
-        TextView btnTileNow = XrWidgets.makeButton(this, getString(R.string.curved_tiling_apply_now),
-                0, XrWidgets.BTN_PRIMARY, true);
-        btnTileNow.setOnClickListener(v -> applySavedTileLayout());
-        gapRow.addView(btnTileNow);
-        tileGeomBlock.addView(gapRow, grlp);
-        tileCard.addView(tileGeomBlock);
-        page.addView(tileCard);
-
-        updatePage4TilePresetCards(Math.max(1, Math.min(5, Prefs.getInt(this, Prefs.KEY_TILE_PRESET, 2))));
+        updateRingDistReadout(initRingDist);
+        refreshSnappingRingUi();
 
         // Card 4: Per-Window Independent Settings (Real 40dp Native App Icons, Zero Task #)
         TextView btnRefWin = XrWidgets.makeButton(this, getString(R.string.curved_refresh_windows), R.drawable.ic_xr_refresh, XrWidgets.BTN_SECONDARY, true);
@@ -2376,6 +2401,22 @@ public class MainActivity extends Activity {
             AuraService.sendFollowMode(this, task.taskId, idx);
         });
         followRow.addView(followSeg);
+
+        boolean inRing = AuraService.isTaskInRing(task.taskId);
+        TextView ringBtn = XrWidgets.makeButton(
+                this,
+                getString(inRing ? R.string.snap_win_in_ring : R.string.snap_win_add_ring),
+                inRing ? R.drawable.ic_xr_check : 0,
+                inRing ? XrWidgets.BTN_TONAL : XrWidgets.BTN_SECONDARY,
+                true);
+        ringBtn.setOnClickListener(v -> {
+            boolean nowIn = AuraService.isTaskInRing(task.taskId);
+            AuraService.sendRingCmd(this, nowIn ? "REM" : "ADD", task.taskId);
+        });
+        LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rblp.leftMargin = dp(8);
+        followRow.addView(ringBtn, rblp);
         wrap.addView(followRow, frlp);
 
         return wrap;
@@ -2569,19 +2610,8 @@ public class MainActivity extends Activity {
             setSubtreeEnabled(wiredMouseSubControls, wmHidOn);
         }
 
-        // Page 4 Spatial Window Tiling sync
-        if (!userDraggingTileSlider) {
-            int p = Math.max(1, Math.min(5, Prefs.getInt(this, Prefs.KEY_TILE_PRESET, AuraService.lastTilePreset)));
-            int d = Math.max(110, Math.min(230, Prefs.getInt(this, Prefs.KEY_TILE_DIST_CM, AuraService.lastTileDistCm)));
-            int g = Math.max(1, Math.min(10, Prefs.getInt(this, Prefs.KEY_TILE_GAP_CM, AuraService.lastTileGapCm)));
-            int w = Math.max(0, Math.min(100, Prefs.getInt(this, Prefs.KEY_TILE_WRAP_PCT, AuraService.lastTileWrapPct)));
-            updatePage4TilePresetCards(p);
-            if (tileDistSlider != null) tileDistSlider.setValueQuiet(d);
-            if (tileDistValTv != null) tileDistValTv.setText(String.format(Locale.US, "%.2f m", d / 100f));
-            if (tileWrapSlider != null) tileWrapSlider.setValueQuiet(w);
-            if (tileWrapValTv != null) tileWrapValTv.setText(w + "%");
-            if (tileGapSegBar != null) tileGapSegBar.setSelectedIndex(g <= 2 ? 0 : (g >= 5 ? 2 : 1));
-        }
+        // Page 4 Direct Spatial Snapping & Carry-Along Ring sync
+        refreshSnappingRingUi();
 
         // Page 5 Pointer & Touch sync
         if (pointerHeaderChip != null) {
@@ -3138,44 +3168,73 @@ public class MainActivity extends Activity {
         try { startForegroundService(i); } catch (Throwable ignored) {}
     }
 
-    private void launchWorkspaceDock() {
-        try {
-            Intent i = new Intent(this, WorkspaceDockActivity.class);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
-        } catch (Throwable ignored) {}
+    private void updateRingDistReadout(int distCm) {
+        if (ringDistValTv != null) {
+            ringDistValTv.setText(String.format(Locale.US, "%.2f m", distCm / 100f));
+        }
+        if (ringZoneChip != null) {
+            boolean pokeZone = (distCm <= 54);
+            ringZoneChip.setState(
+                    pokeZone ? XrWidgets.STATUS_OK : XrWidgets.STATUS_NEUTRAL,
+                    getString(pokeZone ? R.string.snap_ring_zone_poke : R.string.snap_ring_zone_mid),
+                    false);
+        }
     }
 
-    private void applySavedTileLayout() {
-        int p = Math.max(1, Math.min(5, Prefs.getInt(this, Prefs.KEY_TILE_PRESET, 2)));
-        int d = Math.max(110, Math.min(230, Prefs.getInt(this, Prefs.KEY_TILE_DIST_CM, 165)));
-        int g = Math.max(1, Math.min(10, Prefs.getInt(this, Prefs.KEY_TILE_GAP_CM, 3)));
-        int w = Math.max(0, Math.min(100, Prefs.getInt(this, Prefs.KEY_TILE_WRAP_PCT, 85)));
-        AuraService.sendTileApply(this, p, d, g, w, 0);
-    }
+    private void refreshSnappingRingUi() {
+        boolean ringEn = Prefs.getBool(this, Prefs.KEY_RING_EN, AuraService.lastRingEn);
+        int ringDist = Math.max(34, Math.min(72, Prefs.getInt(this, Prefs.KEY_RING_DIST_CM, AuraService.lastRingDistCm)));
+        boolean snapEn = Prefs.getBool(this, Prefs.KEY_SNAP_EN, AuraService.lastSnapEn);
+        int snapGap = Math.max(1, Math.min(8, Prefs.getInt(this, Prefs.KEY_SNAP_GAP_CM, AuraService.lastSnapGapCm)));
 
-    private void updatePage4TilePresetCards(int selectedPreset) {
-        final int[] pIcons = {
-                R.drawable.ic_tile_1x1, R.drawable.ic_tile_1x2, R.drawable.ic_tile_3up,
-                R.drawable.ic_tile_2x2, R.drawable.ic_tile_1x2v
-        };
-        for (int i = 0; i < 5; i++) {
-            boolean active = ((i + 1) == selectedPreset);
-            int bg = active ? XrTheme.PRIMARY_CONTAINER : XrTheme.SURFACE_LOW;
-            int hover = active ? XrTheme.PRIMARY_CONTAINER_HOVER : XrTheme.SURFACE_HIGH;
-            int border = active ? 0x66A8C7FA : XrTheme.OUTLINE_VARIANT;
-            int iconTint = active ? XrTheme.PRIMARY : XrTheme.ON_SURFACE_VARIANT;
-            int textColor = active ? XrTheme.ON_PRIMARY_CONTAINER : XrTheme.ON_SURFACE;
-            if (tilePresetCards[i] != null) {
-                tilePresetCards[i].setBackground(XrTheme.interactiveBg(this, bg, hover, border, XrTheme.GAZE_HALO, 14, 1f));
+        if (ringEnSwitch != null) ringEnSwitch.setCheckedQuiet(ringEn);
+        if (ringSubControls != null) {
+            ringSubControls.setAlpha(ringEn ? 1f : 0.42f);
+            setSubtreeEnabled(ringSubControls, ringEn);
+        }
+        if (!userDraggingRingSlider) {
+            if (ringDistSlider != null) ringDistSlider.setValueQuiet(ringDist);
+            updateRingDistReadout(ringDist);
+        }
+        if (snapFarSwitch != null) snapFarSwitch.setCheckedQuiet(snapEn);
+        if (snapGapSegBar != null) snapGapSegBar.setSelectedIndex(snapGap <= 2 ? 0 : (snapGap >= 5 ? 2 : 1));
+
+        int[] tids = AuraService.getRingTidsSnapshot();
+        int activeCount = 0;
+        Locale loc = LocaleHelper.getActiveLocale(this);
+        PanelState ps = AuraService.latestPanelState;
+        for (int i = 0; i < 3; i++) {
+            int tid = tids[i];
+            boolean filled = (tid > 0);
+            if (filled) activeCount++;
+            String appName = getString(R.string.snap_slot_empty);
+            if (filled && ps != null && ps.tasks != null) {
+                for (PanelState.TaskEntry t : ps.tasks) {
+                    if (t.taskId == tid) {
+                        appName = UiLabels.friendlyAppName(t.pkg, resolvePmLabel(t.pkg), loc);
+                        break;
+                    }
+                }
+                if (appName.equals(getString(R.string.snap_slot_empty))) {
+                    appName = "#" + tid;
+                }
             }
-            if (tilePresetIcons[i] != null) {
-                tilePresetIcons[i].setImageDrawable(XrTheme.tintedIcon(this, pIcons[i], iconTint, 22));
+            if (ringSlotCards[i] != null) {
+                int bg = filled ? XrTheme.OK_BG : XrTheme.SURFACE_LOW;
+                int hover = filled ? 0x3381C995 : XrTheme.SURFACE_HIGH;
+                int border = filled ? 0x6681C995 : XrTheme.OUTLINE_VARIANT;
+                ringSlotCards[i].setBackground(XrTheme.interactiveBg(this, bg, hover, border, XrTheme.GAZE_HALO, 14, 1f));
             }
-            if (tilePresetLabels[i] != null) {
-                tilePresetLabels[i].setTextColor(textColor);
+            if (ringSlotTagTvs[i] != null) {
+                ringSlotTagTvs[i].setTextColor(filled ? XrTheme.OK_FG : XrTheme.ON_SURFACE_VARIANT);
+            }
+            if (ringSlotAppTvs[i] != null) {
+                ringSlotAppTvs[i].setText(appName);
+                ringSlotAppTvs[i].setTextColor(filled ? XrTheme.ON_SURFACE : XrTheme.ON_SURFACE_VARIANT);
             }
         }
+        if (btnRingRecenter != null) btnRingRecenter.setVisibility(activeCount > 0 ? View.VISIBLE : View.GONE);
+        if (btnRingClear != null) btnRingClear.setVisibility(activeCount > 0 ? View.VISIBLE : View.GONE);
     }
 
     private void syncService() {

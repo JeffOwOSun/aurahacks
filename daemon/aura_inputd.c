@@ -2086,6 +2086,7 @@ static void apply_bypass_charging(int enable, int end_pct) {
 #define VKB_CONF_FILE       "/data/adb/aurahacks/vkb.conf"
 #define WORKSPACE_CONF_FILE "/data/adb/aurahacks/workspace.conf"
 #define POKE_CONF_FILE      "/data/adb/aurahacks/poke.conf"
+#define SNAPPING_CONF_FILE  "/data/adb/aurahacks/snapping.conf"
 #define MAX_PANEL_RULES 48
 #define MAX_PANEL_TASKS 32
 #define MAX_FOLLOW_TASKS 8
@@ -2107,6 +2108,14 @@ static int g_poke_en = 1;
 static int g_poke_min_dist_cm = 32;
 static int g_poke_hover_cm = 9;
 static int g_poke_touch_mm = 8;
+
+static pthread_mutex_t g_snap_mu = PTHREAD_MUTEX_INITIALIZER;
+static int g_ring_en = 1;
+static int g_ring_dist_cm = 46;    // [34..72]
+static int g_snap_en = 1;
+static int g_snap_gap_cm = 3;      // [1..8]
+static unsigned int g_ring_cmd_seq = 0;
+static int g_ring_tids[3] = {0, 0, 0};
 
 static pthread_mutex_t g_follow_mu = PTHREAD_MUTEX_INITIALIZER;
 static FollowTaskEntry g_follow_tasks[MAX_FOLLOW_TASKS];
@@ -3575,6 +3584,150 @@ static void load_and_apply_poke_conf(void) {
     pthread_mutex_unlock(&g_poke_mu);
 
     apply_poke_props(en, md, hv, tm);
+}
+
+// ---------------- Direct Spatial Snapping & 3-Panel Carry-Along Ring (snapping.conf) ----------------
+
+static void save_snapping_conf(int ring_en, int ring_dist_cm, int snap_en, int snap_gap_cm) {
+    mkdir(PANEL_CONF_DIR, 0755);
+    char tmp_path[128];
+    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", SNAPPING_CONF_FILE);
+    FILE *fp = fopen(tmp_path, "w");
+    if (!fp) return;
+    fprintf(fp, "ring_en=%d\nring_dist_cm=%d\nsnap_en=%d\nsnap_gap_cm=%d\n",
+            ring_en, ring_dist_cm, snap_en, snap_gap_cm);
+    fclose(fp);
+    rename(tmp_path, SNAPPING_CONF_FILE);
+}
+
+static void apply_snapping_props(int ring_en, int ring_dist_cm, int snap_en, int snap_gap_cm) {
+    char s_rdist[16], s_gap[16];
+    snprintf(s_rdist, sizeof(s_rdist), "%d", ring_dist_cm);
+    snprintf(s_gap, sizeof(s_gap), "%d", snap_gap_cm);
+    panel_prop_set("debug.aurahacks.ring_en", ring_en ? "1" : "0");
+    panel_prop_set("debug.aurahacks.ring_dist_cm", s_rdist);
+    panel_prop_set("debug.aurahacks.snap_en", snap_en ? "1" : "0");
+    panel_prop_set("debug.aurahacks.snap_gap_cm", s_gap);
+}
+
+static void send_snap_stat(void) {
+    int ren, rdist, sen, gap, t0, t1, t2;
+    pthread_mutex_lock(&g_snap_mu);
+    ren = g_ring_en;
+    rdist = g_ring_dist_cm;
+    sen = g_snap_en;
+    gap = g_snap_gap_cm;
+    t0 = g_ring_tids[0];
+    t1 = g_ring_tids[1];
+    t2 = g_ring_tids[2];
+    pthread_mutex_unlock(&g_snap_mu);
+    char line[128];
+    snprintf(line, sizeof(line), "SNAP_STAT %d %d %d %d %d,%d,%d\n",
+             ren, rdist, sen, gap, t0, t1, t2);
+    send_client_line(line);
+}
+
+static void sync_ring_tids_from_logcat(void) {
+    FILE *fp = popen("logcat -d -s AuraHacksSF:I -t 80 2>/dev/null", "r");
+    if (!fp) return;
+    int found = 0, lt0 = 0, lt1 = 0, lt2 = 0;
+    char line[256];
+    while (fgets(line, sizeof(line), fp)) {
+        char *p = strstr(line, "ring_state:");
+        if (!p) continue;
+        int cnt = 0, a = 0, b = 0, c = 0;
+        if (sscanf(p, "ring_state: count=%d tids=%d,%d,%d", &cnt, &a, &b, &c) == 4) {
+            lt0 = (cnt > 0 && a > 0) ? a : 0;
+            lt1 = (cnt > 1 && b > 0) ? b : 0;
+            lt2 = (cnt > 2 && c > 0) ? c : 0;
+            found = 1;
+        }
+    }
+    pclose(fp);
+    if (found) {
+        pthread_mutex_lock(&g_snap_mu);
+        g_ring_tids[0] = lt0;
+        g_ring_tids[1] = lt1;
+        g_ring_tids[2] = lt2;
+        pthread_mutex_unlock(&g_snap_mu);
+    }
+}
+
+static void *snap_get_worker(void *arg) {
+    (void)arg;
+    sync_ring_tids_from_logcat();
+    send_snap_stat();
+    return NULL;
+}
+
+static void load_and_apply_snapping_conf(void) {
+    int ring_en = 1, ring_dist_cm = 46, snap_en = 1, snap_gap_cm = 3;
+    FILE *fp = fopen(SNAPPING_CONF_FILE, "r");
+    if (fp) {
+        char line[128];
+        while (fgets(line, sizeof(line), fp)) {
+            if (strncmp(line, "ring_en=", 8) == 0) ring_en = atoi(line + 8) != 0 ? 1 : 0;
+            else if (strncmp(line, "ring_dist_cm=", 13) == 0) ring_dist_cm = atoi(line + 13);
+            else if (strncmp(line, "snap_en=", 8) == 0) snap_en = atoi(line + 8) != 0 ? 1 : 0;
+            else if (strncmp(line, "snap_gap_cm=", 12) == 0) snap_gap_cm = atoi(line + 12);
+        }
+        fclose(fp);
+    }
+    ring_dist_cm = clamp_int_range(ring_dist_cm, 34, 72);
+    snap_gap_cm = clamp_int_range(snap_gap_cm, 1, 8);
+
+    pthread_mutex_lock(&g_snap_mu);
+    g_ring_en = ring_en;
+    g_ring_dist_cm = ring_dist_cm;
+    g_snap_en = snap_en;
+    g_snap_gap_cm = snap_gap_cm;
+    g_ring_tids[0] = g_ring_tids[1] = g_ring_tids[2] = 0;
+    pthread_mutex_unlock(&g_snap_mu);
+
+    panel_prop_set("debug.aurahacks.ring_cmd", "");
+    apply_snapping_props(ring_en, ring_dist_cm, snap_en, snap_gap_cm);
+}
+
+static void handle_ring_cmd(const char *action, int tid) {
+    unsigned int seq = 0;
+    char prop_val[64] = "";
+
+    pthread_mutex_lock(&g_snap_mu);
+    seq = ++g_ring_cmd_seq;
+    if (strcmp(action, "SHOW") == 0) {
+        snprintf(prop_val, sizeof(prop_val), "%u:SHOW", seq);
+    } else if (strcmp(action, "CLEAR") == 0) {
+        snprintf(prop_val, sizeof(prop_val), "%u:CLEAR", seq);
+        g_ring_tids[0] = g_ring_tids[1] = g_ring_tids[2] = 0;
+    } else if (strcmp(action, "RECENTER") == 0) {
+        snprintf(prop_val, sizeof(prop_val), "%u:RECENTER", seq);
+    } else if (strcmp(action, "ADD") == 0 && tid > 0) {
+        snprintf(prop_val, sizeof(prop_val), "%u:ADD:%d", seq, tid);
+        int dup = 0;
+        for (int i = 0; i < 3; i++) {
+            if (g_ring_tids[i] == tid) { dup = 1; break; }
+        }
+        if (!dup) {
+            if (g_ring_tids[0] <= 0) g_ring_tids[0] = tid;
+            else if (g_ring_tids[1] <= 0) g_ring_tids[1] = tid;
+            else g_ring_tids[2] = tid;
+        }
+    } else if (strcmp(action, "REM") == 0 && tid > 0) {
+        snprintf(prop_val, sizeof(prop_val), "%u:REM:%d", seq, tid);
+        int out[3] = {0, 0, 0}, n = 0;
+        for (int i = 0; i < 3; i++) {
+            if (g_ring_tids[i] > 0 && g_ring_tids[i] != tid) out[n++] = g_ring_tids[i];
+        }
+        g_ring_tids[0] = out[0]; g_ring_tids[1] = out[1]; g_ring_tids[2] = out[2];
+    }
+    pthread_mutex_unlock(&g_snap_mu);
+
+    if (prop_val[0] != '\0') {
+        panel_prop_set("debug.aurahacks.ring_cmd", prop_val);
+        haptic_enqueue(HAP_CLICK, 0.70f);
+        fprintf(stderr, "[aura_inputd] RING_CMD %s\n", prop_val);
+    }
+    send_snap_stat();
 }
 
 static int query_home_space_tasks(PanelTaskInfo *tasks, int max_tasks,
@@ -5617,6 +5770,48 @@ static void handle_client_command(const char *line) {
         return;
     }
 
+    // Direct Spatial Snapping & Near 3-Panel Carry-Along Snapping Ring:
+    // "SNAP_CFG <ring_en> <ring_dist_cm> <snap_en> <snap_gap_cm>"
+    // "SNAP_GET" / "RING_GET"
+    // "RING_CMD <SHOW|CLEAR|RECENTER|ADD|REM> [tid]"
+    if (strncmp(line, "SNAP_CFG ", 9) == 0) {
+        int ren = 1, rdist = 46, sen = 1, gap = 3;
+        if (sscanf(line + 9, "%d %d %d %d", &ren, &rdist, &sen, &gap) == 4) {
+            ren = (ren != 0) ? 1 : 0;
+            sen = (sen != 0) ? 1 : 0;
+            rdist = clamp_int_range(rdist, 34, 72);
+            gap = clamp_int_range(gap, 1, 8);
+            pthread_mutex_lock(&g_snap_mu);
+            g_ring_en = ren;
+            g_ring_dist_cm = rdist;
+            g_snap_en = sen;
+            g_snap_gap_cm = gap;
+            if (!ren) { g_ring_tids[0] = g_ring_tids[1] = g_ring_tids[2] = 0; }
+            pthread_mutex_unlock(&g_snap_mu);
+            apply_snapping_props(ren, rdist, sen, gap);
+            save_snapping_conf(ren, rdist, sen, gap);
+            fprintf(stderr, "[aura_inputd] SNAP_CFG ring=%d R=%dcm snap=%d gap=%dcm\n",
+                    ren, rdist, sen, gap);
+            send_snap_stat();
+        }
+        return;
+    }
+    if (strcmp(line, "SNAP_GET") == 0 || strcmp(line, "RING_GET") == 0) {
+        if (!spawn_detached_worker(snap_get_worker, NULL)) {
+            send_snap_stat();
+        }
+        return;
+    }
+    if (strncmp(line, "RING_CMD ", 9) == 0) {
+        char act[16] = "";
+        int tid = 0;
+        int parsed = sscanf(line + 9, "%15s %d", act, &tid);
+        if (parsed >= 1) {
+            handle_ring_cmd(act, (parsed >= 2) ? tid : 0);
+        }
+        return;
+    }
+
     // Root 60/72/90Hz refresh rate switcher + live hardware readout: "HZ <auto|60|72|90>" / "HZ_GET"
     if (strcmp(line, "HZ_GET") == 0) {
         pthread_mutex_lock(&g_hz_mu);
@@ -5998,6 +6193,7 @@ int main(void) {
     load_and_apply_vkb_conf();
     load_workspace_conf();
     load_and_apply_poke_conf();
+    load_and_apply_snapping_conf();
     panel_prop_set("debug.aurahacks.follow_tasks", "");
     if (g_wm_hid_enabled) {
         ensure_usb_hid_gadget_attached(true);

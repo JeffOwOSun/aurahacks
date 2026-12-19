@@ -1403,6 +1403,150 @@ class TestSpaceFlingerPatcherV2(unittest.TestCase):
                     ang_err = math.degrees(math.acos(max(-1.0, min(1.0, sum(a * b for a, b in zip(b_v, to_eye))))))
                     self.assertLess(ang_err, 0.2)
 
+    def test_v4_native_follow_mode_ownership_guard(self):
+        """Regression guard: Hook 19 MUST never detach Android XR native Follow Mode."""
+        def simulate_hook19_follow(slot, desired, rh_has_comp):
+            actions = []
+            if desired > 0:
+                if desired != slot["applied_follow"] or not rh_has_comp:
+                    actions.append(("apply", desired))
+                    slot["applied_follow"] = desired
+                slot["aurahacks_owned_follow"] = 1
+            elif slot["aurahacks_owned_follow"]:
+                actions.append(("apply", 0))
+                slot["applied_follow"] = 0
+                slot["aurahacks_owned_follow"] = 0
+            return actions
+
+        # 1. Native Android XR Follow Mode turns on (SetOptions sets applied_follow=1, owned=0)
+        slot = {"applied_follow": 1, "aurahacks_owned_follow": 0}
+        self.assertEqual(simulate_hook19_follow(slot, desired=0, rh_has_comp=True), [])
+        self.assertEqual(slot["applied_follow"], 1)  # Native Follow Mode untouched!
+        self.assertEqual(slot["aurahacks_owned_follow"], 0)
+
+        # 2. AuraHacks Follow Mode enables mode=2 -> marks owned=1 -> later clears cleanly
+        slot2 = {"applied_follow": 0, "aurahacks_owned_follow": 0}
+        self.assertEqual(simulate_hook19_follow(slot2, desired=2, rh_has_comp=False), [("apply", 2)])
+        self.assertEqual(slot2["aurahacks_owned_follow"], 1)
+        self.assertEqual(simulate_hook19_follow(slot2, desired=0, rh_has_comp=True), [("apply", 0)])
+        self.assertEqual(slot2["applied_follow"], 0)
+        self.assertEqual(slot2["aurahacks_owned_follow"], 0)
+        # Subsequent idle ticks perform zero redundant SetOptions/detach calls
+        self.assertEqual(simulate_hook19_follow(slot2, desired=0, rh_has_comp=False), [])
+
+    def test_v4_near_snapping_ring_invariants(self):
+        """Verify 3-panel arm's-reach Carry-Along Snapping Ring hysteresis, arc layout & yaw deadzone."""
+        DEADZONE = 0.78539816  # +-45 deg
+        MAX_HALF = 1.16
+
+        def wrap(a):
+            while a > math.pi:
+                a -= 2.0 * math.pi
+            while a < -math.pi:
+                a += 2.0 * math.pi
+            return a
+
+        def step_ring_yaw(anchor_yaw, head_yaw, dt=0.011):
+            dyaw = wrap(head_yaw - anchor_yaw)
+            excess = 0.0
+            if dyaw > DEADZONE:
+                excess = dyaw - DEADZONE
+            elif dyaw < -DEADZONE:
+                excess = dyaw + DEADZONE
+            if excess != 0.0:
+                anchor_yaw = wrap(anchor_yaw + excess * min(0.22, dt * 4.5))
+            return anchor_yaw
+
+        def ring_alphas(widths, R=0.46, gap=0.03):
+            w_cap = R * 0.92
+            ws = [max(0.24, min(w_cap, w)) for w in widths]
+            tot = sum(ws) + gap * (len(ws) - 1)
+            cur = -0.5 * tot
+            alphas = []
+            for w in ws:
+                alphas.append((cur + 0.5 * w) / R)
+                cur += w + gap
+            ma = max(abs(a) for a in alphas)
+            if ma > MAX_HALF:
+                sc = MAX_HALF / ma
+                alphas = [a * sc for a in alphas]
+            return alphas
+
+        # 1. Hysteresis band at default R=0.46m: enter=0.68m, exit=0.78m
+        enter_d = max(0.68, 0.46 + 0.14)
+        exit_d = enter_d + 0.10
+        self.assertAlmostEqual(enter_d, 0.68, places=5)
+        self.assertAlmostEqual(exit_d, 0.78, places=5)
+
+        # 2. Yaw deadzone: looking +-40 deg to read Left/Right panels does NOT move ring
+        self.assertAlmostEqual(step_ring_yaw(0.0, math.radians(40.0)), 0.0, places=6)
+        self.assertAlmostEqual(step_ring_yaw(0.0, math.radians(-40.0)), 0.0, places=6)
+        # Turning body to +80 deg smoothly pulls ring toward user
+        moved = step_ring_yaw(0.0, math.radians(80.0))
+        self.assertGreater(moved, 0.0)
+        self.assertLess(moved, math.radians(80.0))
+
+        # 3. 1/2/3-panel flush arc stays symmetric, monotonic, and within +-66.5 deg
+        a1 = ring_alphas([0.36])
+        self.assertAlmostEqual(a1[0], 0.0, places=6)
+        a2 = ring_alphas([0.34, 0.34])
+        self.assertAlmostEqual(a2[0], -a2[1], places=5)
+        a3 = ring_alphas([0.34, 0.36, 0.34])
+        self.assertLess(a3[0], a3[1])
+        self.assertLess(a3[1], a3[2])
+        self.assertAlmostEqual(a3[1], 0.0, places=5)
+        self.assertLessEqual(max(abs(x) for x in a3), MAX_HALF + 1e-6)
+        # Even oversized unscaled widths clamp cleanly without wrapping behind head
+        a3_big = ring_alphas([1.20, 1.20, 1.20], R=0.46)
+        self.assertLessEqual(max(abs(x) for x in a3_big), MAX_HALF + 1e-6)
+
+    def test_v4_far_wall_direct_snapping_and_reflow_invariants(self):
+        """Verify direct far-wall cluster column packing, 2x2 vertical stacking & live resize reflow."""
+        def layout_cluster(members, gap=0.03):
+            # members: list of (col, row, w, h)
+            cols = sorted(set(m[0] for m in members))
+            col_map = {c: i for i, c in enumerate(cols)}
+            col_w = [0.0] * len(cols)
+            for c, r, w, h in members:
+                ci = col_map[c]
+                col_w[ci] = max(col_w[ci], w)
+            tot_w = sum(col_w) + gap * (len(cols) - 1)
+            col_x = []
+            cur = -0.5 * tot_w
+            for cw in col_w:
+                col_x.append(cur + 0.5 * cw)
+                cur += cw + gap
+            out = []
+            for idx, (c, r, w, h) in enumerate(members):
+                ci = col_map[c]
+                peers = [j for j, m in enumerate(members) if j != idx and col_map[m[0]] == ci]
+                y = 0.0
+                if peers:
+                    p = peers[0]
+                    h_tot = h + gap + members[p][3]
+                    is_upper = (r > members[p][1]) or (r == members[p][1] and idx > p)
+                    y = (+0.5 * h_tot - 0.5 * h) if is_upper else (-0.5 * h_tot + 0.5 * h)
+                out.append((col_x[ci], y))
+            return out
+
+        # 1. 3-in-a-row flush -> widening center window reflows left & right neighbors with exact gap
+        before = layout_cluster([(0, 0, 0.70, 0.50), (1, 0, 0.70, 0.50), (2, 0, 0.70, 0.50)], gap=0.03)
+        after = layout_cluster([(0, 0, 0.70, 0.50), (1, 0, 1.30, 0.50), (2, 0, 0.70, 0.50)], gap=0.03)
+        self.assertAlmostEqual(after[1][0], 0.0, places=5)
+        self.assertLess(after[0][0], before[0][0] - 0.29)
+        self.assertGreater(after[2][0], before[2][0] + 0.29)
+        # Exact 3cm edge gap after reflow (zero overlap!)
+        gap_l = (after[1][0] - 0.65) - (after[0][0] + 0.35)
+        gap_r = (after[2][0] - 0.35) - (after[1][0] + 0.65)
+        self.assertAlmostEqual(gap_l, 0.03, places=5)
+        self.assertAlmostEqual(gap_r, 0.03, places=5)
+
+        # 2. Hero + stacked right side wing: exact vertical 3cm gap, zero overlap
+        stack = layout_cluster([(0, 0, 1.10, 0.70), (1, 0, 0.60, 0.35), (1, 1, 0.60, 0.45)], gap=0.03)
+        v_gap = (stack[2][1] - 0.225) - (stack[1][1] + 0.175)
+        self.assertAlmostEqual(v_gap, 0.03, places=5)
+        self.assertAlmostEqual(stack[0][1], 0.0, places=5)
+
 
 if __name__ == "__main__":
     unittest.main()

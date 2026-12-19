@@ -106,9 +106,9 @@ _Static_assert(sizeof(SfPicHeader) == SF_PIC_HEADER_SIZE, "SfPicHeader must be 1
     X(SF_TRAMP_WRITE, plt_write, "write", 0, SF_PLUGIN_INPUT) \
     X(SF_TRAMP_CLOSE, plt_close, "close", 0, SF_PLUGIN_INPUT) \
     X(SF_TRAMP_MOUSE_UPDATE_POS_SCALE, plt_mouse_update_pos_scale, "_ZN2ix6moohan5sysui13MousePlatform22UpdatePositionAndScaleERKNS1_12InputActions12RaycastStateE", 0, SF_PLUGIN_INPUT) \
-    X(SF_TRAMP_DRAWSPACE_CTOR, plt_drawspace_ctor, "_ZN3imp10debug_draw9DrawSpaceC2EN5utils6EntityEjNS0_11VertexSpaceE", 0, SF_PLUGIN_INPUT) \
-    X(SF_TRAMP_DRAWSPACE_LINE, plt_drawspace_line, "_ZN3imp10debug_draw9DrawSpace4LineERKN8filament4math7details5TVec3IfEES8_RKNS4_5TVec4IhEE", 0, SF_PLUGIN_INPUT) \
-    X(SF_TRAMP_DRAWSPACE_DTOR, plt_drawspace_dtor, "_ZN3imp10debug_draw9DrawSpaceD2Ev", 0, SF_PLUGIN_INPUT) \
+    X(SF_TRAMP_DRAWSPACE_CTOR, plt_drawspace_ctor, "_ZN3imp10debug_draw9DrawSpaceC2EN5utils6EntityEjNS0_11VertexSpaceE", 0, SF_PLUGIN_ALL) \
+    X(SF_TRAMP_DRAWSPACE_LINE, plt_drawspace_line, "_ZN3imp10debug_draw9DrawSpace4LineERKN8filament4math7details5TVec3IfEES8_RKNS4_5TVec4IhEE", 0, SF_PLUGIN_ALL) \
+    X(SF_TRAMP_DRAWSPACE_DTOR, plt_drawspace_dtor, "_ZN3imp10debug_draw9DrawSpaceD2Ev", 0, SF_PLUGIN_ALL) \
     X(SF_TRAMP_FRAMETIME_GET_DELTA_SECONDS, plt_frametime_get_delta_seconds, "_ZNK3imp9FrameTime15GetDeltaSecondsEv", 0, SF_PLUGIN_CURVED) \
     X(SF_TRAMP_HIGHLIGHT_SET_CURVATURE_RADIUS, plt_highlight_set_curvature_radius, "_ZN2ix6moohan5sysui15HighlightVisual24SetCurvatureRadiusMetersEf", 0, SF_PLUGIN_CURVED) \
     X(SF_TRAMP_HIGHLIGHT_SET_HIGHLIGHT_STATE, plt_highlight_set_highlight_state, "_ZN2ix6moohan5sysui15HighlightVisual17SetHighlightStateENS1_20HighlightVisualState11RenderStateE", 0, SF_PLUGIN_CURVED) \

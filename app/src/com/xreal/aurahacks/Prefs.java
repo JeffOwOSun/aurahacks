@@ -87,6 +87,12 @@ public final class Prefs {
     public static final String KEY_POKE_HOVER_CM = "near_poke_hover_cm";
     public static final String KEY_POKE_TOUCH_MM = "near_poke_touch_mm";
 
+    // Direct Spatial Snapping & Near Arm's-Reach 3-Panel Carry-Along Snapping Ring
+    public static final String KEY_RING_EN = "snap_ring_enabled";
+    public static final String KEY_RING_DIST_CM = "snap_ring_dist_cm";
+    public static final String KEY_SNAP_EN = "snap_far_enabled";
+    public static final String KEY_SNAP_GAP_CM = "snap_gap_cm";
+
     // Onboarding Quick Start dismissal
     public static final String KEY_QUICK_START_DISMISSED = "quick_start_dismissed";
 

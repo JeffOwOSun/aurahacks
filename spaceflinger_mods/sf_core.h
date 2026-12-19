@@ -155,6 +155,9 @@ extern CompHandle32 plt_camera_mgr_get_camera(void *cam_mgr);
 extern int plt_clock_gettime(int clk_id, Timespec64 *tp);
 extern int plt_log_print(int prio, const char *tag, const char *fmt, ...);
 extern void plt_status_unref(void *status_rep);
+extern void plt_drawspace_ctor(void *ds, uint64_t entity, uint32_t duration_frames, uint32_t vertex_space);
+extern void plt_drawspace_line(void *ds, const vec3f *p0, const vec3f *p1, const uint8_t rgba[4]);
+extern void plt_drawspace_dtor(void *ds);
 
 static inline float fabsf_inline(float v) {
     return v < 0.0f ? -v : v;
