@@ -626,4 +626,26 @@
     <string name="poke_cm_fmt">%1$d cm</string>
     <string name="poke_reload_note">拉近距离立即生效；手指感应距离将在下次重启眼镜后生效。</string>
     <string name="dock_btn_pull_near">拉近</string>
+
+    <!-- Direct Spatial Snapping & Near 3-Panel Carry-Along Snapping Ring -->
+    <string name="snap_sec_title">空间磁吸与随身三屏环</string>
+    <string name="snap_btn_preview_ring">预览随身环</string>
+    <string name="snap_ring_en_title">随身三屏磁吸环</string>
+    <string name="snap_ring_en_sub">拉近任意窗口至 0.68 m 内自动吸附至左/中/右三槽，走动时整排随身跟随；推出 0.78 m 脱离</string>
+    <string name="snap_ring_dist_title">随身环距离</string>
+    <string name="snap_ring_zone_poke">双指直触舒适区</string>
+    <string name="snap_ring_zone_mid">半臂悬浮区</string>
+    <string name="snap_ring_slots_label">当前随身环槽位（最多 3 屏）</string>
+    <string name="snap_slot_left">左槽</string>
+    <string name="snap_slot_center">中槽</string>
+    <string name="snap_slot_right">右槽</string>
+    <string name="snap_slot_empty">空位</string>
+    <string name="snap_btn_recenter_ring">居中重置</string>
+    <string name="snap_btn_clear_ring">全部释放</string>
+    <string name="snap_far_en_title">远景墙面自由磁吸拼贴</string>
+    <string name="snap_far_en_sub">拖动窗口贴近另一窗口的左/右/上/下边缘自动磁吸成组；单独调整宽度时邻窗自动无缝重排</string>
+    <string name="snap_gap_title">磁吸间距</string>
+    <string name="snap_win_add_ring">加入随身环</string>
+    <string name="snap_win_in_ring">已在随身环</string>
+    <string name="quick_act_preview_ring">预览随身三屏环</string>
 </resources>

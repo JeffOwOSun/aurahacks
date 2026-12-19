@@ -87,6 +87,9 @@ public class AuraService extends Service implements SensorEventListener {
     public static final String ACTION_TILE_APPLY = "com.xreal.aurahacks.TILE_APPLY";
     public static final String ACTION_TILE_GROUP = "com.xreal.aurahacks.TILE_GROUP";
     public static final String ACTION_TILE_NEAR = "com.xreal.aurahacks.TILE_NEAR";
+    public static final String ACTION_RING_CMD = "com.xreal.aurahacks.RING_CMD";
+    public static final String EXTRA_RING_ACTION = "ring_action";
+    public static final String EXTRA_RING_TID = "ring_tid";
     public static final String EXTRA_TILE_PRESET = "tile_preset";
     public static final String EXTRA_TILE_DIST_CM = "tile_dist_cm";
     public static final String EXTRA_TILE_GAP_CM = "tile_gap_cm";
@@ -144,6 +147,12 @@ public class AuraService extends Service implements SensorEventListener {
     public static volatile int lastTileGapCm = 3;
     public static volatile int lastTileWrapPct = 85;
     public static volatile int lastTiledCount = 0;
+    public static volatile boolean lastRingEn = true;
+    public static volatile int lastRingDistCm = 46;
+    public static volatile boolean lastSnapEn = true;
+    public static volatile int lastSnapGapCm = 3;
+    private static final Object ringLock = new Object();
+    private static final int[] lastRingTids = new int[]{0, 0, 0};
     public static volatile OtaState.OtaStatus latestOtaStatus = new OtaState.OtaStatus();
     public static volatile boolean otaPrepareBusy = false;
     public static volatile String otaPrepareMessage = "";
@@ -266,6 +275,50 @@ public class AuraService extends Service implements SensorEventListener {
         }
     }
 
+    public static int[] getRingTidsSnapshot() {
+        synchronized (ringLock) {
+            return new int[]{lastRingTids[0], lastRingTids[1], lastRingTids[2]};
+        }
+    }
+
+    public static boolean isTaskInRing(int taskId) {
+        if (taskId <= 0) return false;
+        synchronized (ringLock) {
+            return lastRingTids[0] == taskId || lastRingTids[1] == taskId || lastRingTids[2] == taskId;
+        }
+    }
+
+    public static int getActiveRingCount() {
+        synchronized (ringLock) {
+            int n = 0;
+            for (int t : lastRingTids) {
+                if (t > 0) n++;
+            }
+            return n;
+        }
+    }
+
+    public static void sendRingCmd(Context ctx, String action, int taskId) {
+        if (action == null || action.isEmpty()) return;
+        AuraService svc = activeInstance;
+        if (svc != null) {
+            svc.enqueueCmd(taskId > 0 ? ("RING_CMD " + action + " " + taskId) : ("RING_CMD " + action));
+        } else if (ctx != null) {
+            Intent i = new Intent(ctx, AuraService.class);
+            i.setAction(ACTION_RING_CMD);
+            i.putExtra(EXTRA_RING_ACTION, action);
+            i.putExtra(EXTRA_RING_TID, taskId);
+            try { ctx.startForegroundService(i); } catch (Throwable ignored) {}
+        }
+    }
+
+    public static void requestSnapState(Context ctx) {
+        AuraService svc = activeInstance;
+        if (svc != null) {
+            svc.enqueueCmd("SNAP_GET");
+        }
+    }
+
     public static void addPanelListener(Runnable r) {
         if (r != null && !panelListeners.contains(r)) panelListeners.add(r);
     }
@@ -278,6 +331,7 @@ public class AuraService extends Service implements SensorEventListener {
         AuraService svc = activeInstance;
         if (svc != null) {
             svc.enqueueCmd("PANEL_GET");
+            svc.enqueueCmd("SNAP_GET");
         } else if (ctx != null) {
             Intent i = new Intent(ctx, AuraService.class);
             i.setAction(ACTION_PANEL_GET);
@@ -583,6 +637,12 @@ public class AuraService extends Service implements SensorEventListener {
             if (tid > 0) {
                 enqueueCmd("TILE_NEAR " + tid + " " + d);
             }
+        } else if (ACTION_RING_CMD.equals(action) && intent != null) {
+            String ract = intent.getStringExtra(EXTRA_RING_ACTION);
+            int rtid = intent.getIntExtra(EXTRA_RING_TID, 0);
+            if (ract != null && !ract.isEmpty()) {
+                enqueueCmd(rtid > 0 ? ("RING_CMD " + ract + " " + rtid) : ("RING_CMD " + ract));
+            }
         } else if (ACTION_OTA_STATUS.equals(action)) {
             enqueueCmd("OTA_STATUS");
         } else if (ACTION_OTA_PREPARE.equals(action)) {
@@ -846,6 +906,11 @@ public class AuraService extends Service implements SensorEventListener {
                 + Prefs.getInt(this, Prefs.KEY_POKE_MIN_DIST_CM, 32) + " "
                 + Prefs.getInt(this, Prefs.KEY_POKE_HOVER_CM, 9) + " "
                 + Prefs.getInt(this, Prefs.KEY_POKE_TOUCH_MM, 8));
+        enqueueCmd("SNAP_CFG "
+                + (Prefs.getBool(this, Prefs.KEY_RING_EN, true) ? 1 : 0) + " "
+                + Prefs.getInt(this, Prefs.KEY_RING_DIST_CM, 46) + " "
+                + (Prefs.getBool(this, Prefs.KEY_SNAP_EN, true) ? 1 : 0) + " "
+                + Prefs.getInt(this, Prefs.KEY_SNAP_GAP_CM, 3));
     }
 
     private void enqueueCmd(String line) {
@@ -1152,6 +1217,7 @@ public class AuraService extends Service implements SensorEventListener {
                     enqueueCmd("PANEL_GET");
                     enqueueCmd("FOLLOW_GET");
                     enqueueCmd("TILE_GET");
+                    enqueueCmd("SNAP_GET");
                     enqueueCmd("DIM_QUERY");
                     enqueueCmd("OTA_STATUS");
                     enqueueCmd("DPIN_EDID_STATUS");
@@ -1487,6 +1553,28 @@ public class AuraService extends Service implements SensorEventListener {
             }
             notifyPanelListeners();
             notifyUi();
+        } else if (line.startsWith("SNAP_STAT ")) {
+            String[] p = line.substring(10).trim().split("\\s+");
+            if (p.length >= 5) {
+                try {
+                    lastRingEn = Integer.parseInt(p[0]) != 0;
+                    lastRingDistCm = Math.max(34, Math.min(72, Integer.parseInt(p[1])));
+                    lastSnapEn = Integer.parseInt(p[2]) != 0;
+                    lastSnapGapCm = Math.max(1, Math.min(8, Integer.parseInt(p[3])));
+                    String[] ts = p[4].split(",");
+                    synchronized (ringLock) {
+                        for (int i = 0; i < 3; i++) {
+                            lastRingTids[i] = (i < ts.length) ? Math.max(0, Integer.parseInt(ts[i].trim())) : 0;
+                        }
+                    }
+                    Prefs.putBool(this, Prefs.KEY_RING_EN, lastRingEn);
+                    Prefs.putInt(this, Prefs.KEY_RING_DIST_CM, lastRingDistCm);
+                    Prefs.putBool(this, Prefs.KEY_SNAP_EN, lastSnapEn);
+                    Prefs.putInt(this, Prefs.KEY_SNAP_GAP_CM, lastSnapGapCm);
+                    notifyPanelListeners();
+                    notifyUi();
+                } catch (Throwable ignored) {}
+            }
         } else if (line.startsWith("VKB_STAT ") || line.startsWith("POKE_STAT ") || line.startsWith("TILE_NEAR_OK ")) {
             notifyUi();
         } else if (line.startsWith("TILE_STAT ")) {

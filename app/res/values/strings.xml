@@ -626,4 +626,26 @@
     <string name="poke_cm_fmt">%1$d cm</string>
     <string name="poke_reload_note">Pull distance applies immediately; finger hover range applies after restarting your glasses.</string>
     <string name="dock_btn_pull_near">Pull near</string>
+
+    <!-- Direct Spatial Snapping & Near 3-Panel Carry-Along Snapping Ring -->
+    <string name="snap_sec_title">Spatial snapping &amp; carry-along ring</string>
+    <string name="snap_btn_preview_ring">Preview ring</string>
+    <string name="snap_ring_en_title">3-panel carry-along snapping ring</string>
+    <string name="snap_ring_en_sub">Pull any window within 0.68 m to snap into Left / Center / Right arm\'s-reach slots; walks with you automatically</string>
+    <string name="snap_ring_dist_title">Carry-along ring distance</string>
+    <string name="snap_ring_zone_poke">2-finger poke zone</string>
+    <string name="snap_ring_zone_mid">Mid-arm reach</string>
+    <string name="snap_ring_slots_label">Active carry-along slots (max 3)</string>
+    <string name="snap_slot_left">Left</string>
+    <string name="snap_slot_center">Center</string>
+    <string name="snap_slot_right">Right</string>
+    <string name="snap_slot_empty">Empty</string>
+    <string name="snap_btn_recenter_ring">Recenter</string>
+    <string name="snap_btn_clear_ring">Release all</string>
+    <string name="snap_far_en_title">Far-wall direct magnetic snapping</string>
+    <string name="snap_far_en_sub">Drag windows edge-to-edge (left/right/top/bottom) to snap into a curved group; resizing one reflows neighbors</string>
+    <string name="snap_gap_title">Magnetic snap gap</string>
+    <string name="snap_win_add_ring">+ Ring</string>
+    <string name="snap_win_in_ring">In Ring</string>
+    <string name="quick_act_preview_ring">Preview carry-along ring</string>
 </resources>

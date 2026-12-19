@@ -712,9 +712,9 @@ SF_PIC_TRAMP_PLUGINS = (
     SF_PLUGIN_INPUT,   # 26 plt_write
     SF_PLUGIN_INPUT,   # 27 plt_close
     SF_PLUGIN_INPUT,   # 28 plt_mouse_update_pos_scale
-    SF_PLUGIN_INPUT,   # 29 plt_drawspace_ctor
-    SF_PLUGIN_INPUT,   # 30 plt_drawspace_line
-    SF_PLUGIN_INPUT,   # 31 plt_drawspace_dtor
+    SF_PLUGIN_ALL,     # 29 plt_drawspace_ctor
+    SF_PLUGIN_ALL,     # 30 plt_drawspace_line
+    SF_PLUGIN_ALL,     # 31 plt_drawspace_dtor
     SF_PLUGIN_CURVED,  # 32 plt_frametime_get_delta_seconds
     SF_PLUGIN_CURVED,  # 33 plt_highlight_set_curvature_radius
     SF_PLUGIN_CURVED,  # 34 plt_highlight_set_highlight_state

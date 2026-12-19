@@ -21,29 +21,22 @@ public class WorkspaceDockTileService extends TileService {
     @Override
     public void onClick() {
         super.onClick();
-        Intent launch = new Intent(this, WorkspaceDockActivity.class);
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        PendingIntent pi = PendingIntent.getActivity(
-                this,
-                2025,
-                launch,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
-        try {
-            startActivityAndCollapse(pi);
-        } catch (Throwable ignored) {}
+        AuraService.sendRingCmd(this, "SHOW", 0);
+        updateTile();
     }
 
     private void updateTile() {
         Tile tile = getQsTile();
         if (tile == null) return;
+        int ringCount = AuraService.getActiveRingCount();
         int followCount = AuraService.getActiveFollowCount();
+        int active = Math.max(ringCount, followCount);
         tile.setIcon(Icon.createWithResource(this, R.drawable.ic_xr_dock));
-        tile.setLabel(getString(R.string.tile_dock_label));
-        tile.setSubtitle(followCount > 0
-                ? getString(R.string.dock_tiled_count, AuraService.lastTiledCount > 0 ? AuraService.lastTiledCount : followCount)
-                : getString(R.string.tile_dock_sub));
-        tile.setState(followCount > 0 ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
+        tile.setLabel(getString(R.string.snap_ring_en_title));
+        tile.setSubtitle(ringCount > 0
+                ? getString(R.string.dock_tiled_count, ringCount)
+                : getString(R.string.snap_btn_preview_ring));
+        tile.setState(active > 0 ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
         tile.updateTile();
     }
 }
